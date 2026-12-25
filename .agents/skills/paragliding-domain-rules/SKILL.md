@@ -1,40 +1,58 @@
 ---
 name: paragliding-domain-rules
-description: Domain reference for SkyPilot's paragliding meteorology, wind speed/gust limits, launch direction scoring, site discovery tiers, and caching conventions.
+description: Domain reference for SkyPilot's paragliding meteorology, wind speed/gust/spread limits, launch direction scoring, site-local date rules, 3-tier site discovery, and caching conventions.
 ---
 
 # Paragliding Domain Rules & Weather Conventions
 
-Use this skill whenever working on `server/utils/windUtils.js`, `server/tools/`, `server/services/aiVerdict.js`, or `client/src/services/aiOrchestrator.js`.
+Use this skill whenever working on `server/utils/windUtils.js`, `shared/pilotProfile.js`, `server/tools/`, `server/services/aiVerdict.js`, or `client/src/services/aiOrchestrator.js`.
 
-## 1. Wind Speed & Gust Thresholds (`server/utils/windUtils.js`)
+## 1. Wind Speed, Gust & Gust Spread Thresholds (`server/utils/windUtils.js`)
 
-All wind speeds in SkyPilot are normalized to **mph** (Open-Meteo is queried with `wind_speed_unit: 'mph'`).
+All wind speeds in SkyPilot are normalized to **mph** (Open-Meteo is queried with `wind_speed_unit: 'mph'`, and `getWeather.js` reports `units.windSpeed = 'mph'`). Exact constants live in `WIND_THRESHOLDS`:
 
-- **Standard / Thermaling Launch**:
-  - Ideal: `4–15 mph` (`GO`)
-  - Max flyable speed: `18 mph` (`15–18 mph` is `MARGINAL`)
-  - Max gust speed: `22 mph`
-  - Max gust spread (`gust - speed`): `10 mph` (`> 7 mph` is `MARGINAL`)
-- **Ridge Soaring Launch (`siteTypes.ridgeSoaring = true`)**:
-  - Ideal: `8–18 mph` (`GO`)
-  - Max flyable speed: `22 mph`
-  - Max gust speed: `26 mph`
+- **Thermaling Only (`thermaling: true, ridgeSoaring: false`)**:
+  - Min/Max sustained speed: `0–16 mph`
+  - Max gusts: `24 mph`
+- **Ridge Soaring Only (`ridgeSoaring: true, thermaling: false`)**:
+  - Min/Max sustained speed: `10–25 mph`
+  - Max gusts: `30 mph`
+- **General / Mixed Launch (default, including sites with both flags)**:
+  - Min/Max sustained speed: `3–25 mph`
+  - Max gusts: `31 mph`
+- **Gust Spread (`gustsMph - speedMph`) — Mechanical Turbulence / Rotor Guard**:
+  - `> 12 mph`: `flyable: false`, category `DANGEROUS_GUST_SPREAD` -> `NO_GO`
+  - `> 8 mph`: `flyable: true`, category `GUSTY` -> flagged as an issue (`MARGINAL` or `NO_GO`)
 
 ## 2. Launch Wind Direction Scoring (`windDirections`)
 
-Sites specify workable cardinal directions (`N`, `NE`, `E`, `SE`, `S`, `SW`, `W`, `NW`) with values:
-- `2`: Good / primary launch direction (`windScore = 1.0`)
-- `1`: Acceptable / cross-launch direction (`windScore = 0.6`)
-- `0` or omitted: Unworkable / lee-side rotor hazard (`windScore = 0.0` -> `NO_GO`)
+Sites specify cardinal directions (`N`, `NE`, `E`, `SE`, `S`, `SW`, `W`, `NW`) with integer scores:
+- `2`: Good / primary launch direction (`getSiteWindScore` returns `2`)
+- `1`: Acceptable / cross-launch direction (`getSiteWindScore` returns `1` -> at best `MARGINAL`)
+- `0` or omitted: Unworkable / lee-side rotor hazard (`getSiteWindScore` returns `0` -> `NO_GO`)
 
-## 3. 3-Tier Site Discovery (`server/tools/getSites.js`)
+> **CRITICAL SAFETY RULE**: NEVER pass `Object.keys(site.windDirections)` to an LLM! That includes `0` (lee-side rotor) directions. Always call `formatSupportedWindDirections(site.windDirections)` from `shared/pilotProfile.js`.
 
-Because ParaglidingEarth frequently blocks cloud IPs (HTTP 403) or undergoes maintenance (HTTP 503), `getSites.js` uses a 3-tier resilient pipeline:
-1. **Tier 1**: ParaglidingEarth API (`http://www.paraglidingearth.com/api/geojson/getAroundLatLngSites.php`) with browser `User-Agent` and 3.5s timeout.
-2. **Tier 2**: OpenStreetMap Overpass API (`sport=free_flying` nodes/ways within radius) merged with nearby curated sites.
-3. **Tier 3**: Curated fallback database (`server/data/fallbackSites.json`) filtered by Haversine distance.
+## 3. Site-Local Date Convention (No UTC Drift)
 
-## 4. Weather Cache Key Convention (`server/services/cache.js`)
+Open-Meteo is queried with `timezone: 'auto'`, returning site-local ISO timestamps (`YYYY-MM-DDTHH:MM`). Always derive `today` from `weather.current?.time?.slice(0, 10)` (or `days[0].date`), NEVER `new Date().toISOString().slice(0, 10)` (which flips to tomorrow after 4pm Pacific Time!).
 
-Always pass a composite key `${lat.toFixed(2)},${lng.toFixed(2)},${models},${forecastDays}` to `cache.getWeather(cacheKey)` and `cache.setWeather(cacheKey, data)` so 2-day chat weather lookups and 7-day forecast lookups never collide.
+## 4. Pilot Profile Calibration (`shared/pilotProfile.js`)
+
+Pilot profiles use `{ certification, flyingStyle, wingType, experience }`:
+- `student` / `p2`: Conservative limits (MARGINAL > 10 mph, NO_GO > 13 mph or gusts > 15 mph).
+- `p3`: Standard limits.
+- `p4` / `comp`: Experienced thresholds + XC/thermal cycle analysis.
+Both Cloud BYOK (`server/services/aiVerdict.js`, `server/services/gemini.js`) and Client WebAI (`client/src/services/aiOrchestrator.js`) MUST use `shared/pilotProfile.js`.
+
+## 5. 3-Tier Site Discovery (`server/tools/getSites.js`)
+
+1. **Tier 1**: ParaglidingEarth GeoJSON API (browser `User-Agent`, 3.5s timeout, 5-min circuit breaker on 403/503).
+2. **Tier 2**: OpenStreetMap Overpass API (`sport=free_flying`, 6.5s timeout, 2-min circuit breaker) merged with nearby curated sites.
+3. **Tier 3**: Curated fallback database (`server/data/fallbackSites.json`) filtered by Haversine distance (in **km**).
+
+## 6. Weather & Verdict Cache Conventions
+
+- **Weather (`server/services/cache.js`)**: Composite key `${lat},${lng},${models},${forecastDays}` (10-min TTL) so 2-day chat lookups and 7-day forecast lookups never collide.
+- **Sites (`server/services/cache.js`)**: 1-hour TTL.
+- **AI Verdicts (`server/services/aiVerdict.js`)**: Bounded `NodeCache` (6-hour TTL, `maxKeys: 500`) keyed by provider, model, coords, site-local date, and `profileCacheKey()`.

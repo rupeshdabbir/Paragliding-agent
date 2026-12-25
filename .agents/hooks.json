@@ -1,0 +1,30 @@
+{
+  "skypilot-secret-and-git-guard": {
+    "PreToolUse": [
+      {
+        "matcher": "edit_file|write_file|run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./hooks/guard-secrets.mjs",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  },
+  "skypilot-post-edit-guardrails": {
+    "PostToolUse": [
+      {
+        "matcher": "edit_file|write_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./hooks/post-edit-check.mjs",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -5,6 +5,7 @@ import { getWeatherDeclaration, getWeather } from '../tools/getWeather.js';
 import { analyzeFlyingConditionsDeclaration, analyzeFlyingConditions } from '../tools/analyzeFlyingConditions.js';
 import { SYSTEM_PROMPT, buildContextStr } from '../services/gemini.js';
 import { resolveProviderModel } from '../config/aiCatalog.js';
+import { parseAIRequestHeaders, parsePilotProfileHeader } from '../utils/validation.js';
 
 const router = express.Router();
 
@@ -25,24 +26,24 @@ router.post('/', async (req, res) => {
 
     // Hard truncate to prevent massive prompt-stuffing OOM attacks
     const safeMessage = message.slice(0, 2000);
+    const safeHistory = Array.isArray(history) ? history.slice(-20) : [];
 
-    const provider = (req.headers['x-ai-provider'] || 'gemini').toLowerCase();
-    const preferredModel = req.headers['x-ai-model'] || null;
-    const apiKey = req.headers['x-ai-api-key'] || req.headers['x-gemini-api-key'] || null;
+    const { provider, preferredModel, apiKey } = parseAIRequestHeaders(req);
+    if (provider === 'webai') {
+        return res.status(400).json({
+            error: 'WebAI runs locally in your browser via aiOrchestrator and does not use /api/chat.',
+        });
+    }
 
     try {
-        let pilotProfile = null;
-        const profileHeader = req.headers['x-pilot-profile'];
-        if (profileHeader && profileHeader.trim()) {
-            try { pilotProfile = JSON.parse(profileHeader); } catch { /* ignore malformed */ }
-        }
+        const pilotProfile = parsePilotProfileHeader(req);
 
         const contextStr = buildContextStr(location, pilotProfile);
         const systemPrompt = SYSTEM_PROMPT + contextStr;
 
-        const normalizedHistory = (history || []).map(m => ({
+        const normalizedHistory = safeHistory.map(m => ({
             role: m.role === 'user' ? 'user' : 'model',
-            content: m.content,
+            content: String(m.content || '').slice(0, 4000),
         }));
 
         const toolHandlers = {

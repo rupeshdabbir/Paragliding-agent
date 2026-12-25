@@ -1,6 +1,7 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { getAIHeaders, isWebAIActive, getAIModel } from '../utils/aiHeaders.jsx';
 import { runLocalChatAgent } from '../services/aiOrchestrator.js';
+import { trackEvent } from '../utils/analytics.js';
 
 const THINKING_STEPS = [
     'Checking wind conditions ⛰️',
@@ -76,9 +77,7 @@ export function useChat() {
         }));
 
         try {
-            import('posthog-js').then(({ default: posthog }) => {
-                posthog.capture('chat_message_sent', { hasLocation: !!location });
-            });
+            trackEvent('chat_message_sent', { hasLocation: !!location });
             const pilotProfile = localStorage.getItem('skypilot_pilot_profile') || '';
 
             // Branch 1: Free On-Device WebAI (WebLLM via WebGPU or Chrome Built-in Gemini Nano)

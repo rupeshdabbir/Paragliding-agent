@@ -5,6 +5,7 @@ import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
 import { cache } from '../services/cache.js';
 import { getSites, haversineKm } from '../tools/getSites.js';
+import { parseBoundedNumber } from '../utils/validation.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 let FALLBACK_SITES = [];
@@ -32,8 +33,12 @@ router.get('/', async (req, res) => {
     if (cached) return res.json(cached);
 
     try {
-        const refLat = req.query.lat ? parseFloat(req.query.lat) : 37.7749;
-        const refLng = req.query.lng ? parseFloat(req.query.lng) : -122.4194;
+        const parsedLat = req.query.lat ? Number(req.query.lat) : NaN;
+        const parsedLng = req.query.lng ? Number(req.query.lng) : NaN;
+        const hasValidRef = Number.isFinite(parsedLat) && Number.isFinite(parsedLng) && Math.abs(parsedLat) <= 90 && Math.abs(parsedLng) <= 180;
+        const refLat = hasValidRef ? parsedLat : 37.7749;
+        const refLng = hasValidRef ? parsedLng : -122.4194;
+        const maxLimit = parseBoundedNumber(limit, 8, { min: 1, max: 25, integer: true });
 
         const siteResults = new Map();
 
@@ -48,7 +53,7 @@ router.get('/', async (req, res) => {
         });
 
         let searchPoints = [];
-        if (req.query.lat && req.query.lng) {
+        if (hasValidRef) {
             searchPoints.push({ lat: refLat, lng: refLng, source: 'local_map' });
         }
 
@@ -88,7 +93,7 @@ router.get('/', async (req, res) => {
                 if (!aMatch && bMatch) return 1;
                 return (a.distanceFromSearch || 0) - (b.distanceFromSearch || 0);
             })
-            .slice(0, parseInt(limit, 10));
+            .slice(0, maxLimit);
 
         const response = { results, query };
         cache.setSearch(cacheKey, response);

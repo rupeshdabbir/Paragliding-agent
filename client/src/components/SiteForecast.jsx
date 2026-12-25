@@ -6,6 +6,7 @@ import { formatProfileSummary, isProfileComplete } from '../hooks/usePilotProfil
 import { getAIHeaders, hasActiveKey, getAIProvider, isWebAIActive, PROVIDERS } from '../utils/aiHeaders.jsx';
 import { generateLocalWeeklyVerdicts } from '../services/aiOrchestrator.js';
 import { subscribeWebAiState } from '../services/webAiEngine.js';
+import { trackEvent } from '../utils/analytics.js';
 
 const RATING_COLOR = { GO: 'var(--color-go)', MARGINAL: 'var(--color-marginal)', NO_GO: 'var(--color-no-go)' };
 const RATING_BG = { GO: 'var(--color-rating-go-bg)', MARGINAL: 'var(--color-rating-marginal-bg)', NO_GO: 'var(--color-rating-nogo-bg)' };
@@ -547,9 +548,7 @@ export default function SiteForecast({ site, onClose, onVerdictReady, isFavorite
 
         setLoading(true); setError(null);
         try {
-            import('posthog-js').then(({ default: posthog }) => {
-                posthog.capture('forecast_requested', { model: weatherModel });
-            });
+            trackEvent('forecast_requested', { model: weatherModel });
             const aiHeaders = getAIHeaders();
             const pilotProfile = localStorage.getItem('skypilot_pilot_profile') || '';
             const params = new URLSearchParams({
@@ -559,6 +558,7 @@ export default function SiteForecast({ site, onClose, onVerdictReady, isFavorite
             });
             if (site.name) params.set('siteName', site.name);
             if (site.altitude) params.set('siteAlt', String(site.altitude));
+            if (site.description) params.set('siteDesc', site.description.slice(0, 600));
             if (site.windDirections) params.set('windDirs', JSON.stringify(site.windDirections));
             if (site.siteTypes) params.set('siteTypes', JSON.stringify(site.siteTypes));
 
@@ -841,15 +841,15 @@ export default function SiteForecast({ site, onClose, onVerdictReady, isFavorite
                                     <h4 style={{ margin: 0, fontSize: '1rem', fontWeight: 700, color: 'var(--color-text-heading)' }}>Unlock AI Verdicts</h4>
                                 </div>
                                 <p style={{ margin: 0, fontSize: '0.85rem', color: 'var(--color-text-muted)', lineHeight: 1.5 }}>
-                                    You are currently viewing basic rule-based forecasts. Connect your API key to unlock precision AI weather intelligence and safety recommendations.
+                                    You are currently viewing basic rule-based forecasts. Enable 100% free On-Device WebAI or connect a Cloud API key to unlock precision weather intelligence and safety recommendations.
                                 </p>
                                 <div style={{ fontSize: '0.75rem', color: 'var(--color-text-dim)', background: 'var(--color-surface-3)', padding: '8px 12px', borderRadius: 8, border: '1px solid var(--color-border-subtle)' }}>
-                                    ℹ️ <strong>Recommendation:</strong> Google Gemini offers a generous free tier perfect for personal use.{' '}
-                                    <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener noreferrer" style={{ color: 'var(--color-sky)', textDecoration: 'none' }}>Get a free key →</a>
+                                    ℹ️ <strong>Tip:</strong> Try zero-key <strong>On-Device WebAI</strong> in Settings, or grab a free-tier{' '}
+                                    <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener noreferrer" style={{ color: 'var(--color-sky)', textDecoration: 'none' }}>Google Gemini key →</a>
                                 </div>
                                 <div style={{ fontSize: '0.7rem', color: 'var(--color-text-dim)', textAlign: 'center', marginTop: 2, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
                                     <span style={{ fontSize: '1rem' }}>🔒</span>
-                                    <span><strong>Privacy first:</strong> Your key is stored <strong>only</strong> in your browser and never sent to our servers.</span>
+                                    <span><strong>Privacy first:</strong> WebAI runs in your browser and Cloud keys stay strictly in your browser&apos;s local storage.</span>
                                 </div>
                                 <button
                                     onClick={() => window.dispatchEvent(new Event('open-settings'))}
@@ -865,7 +865,7 @@ export default function SiteForecast({ site, onClose, onVerdictReady, isFavorite
                                     onMouseEnter={e => { e.currentTarget.style.background = 'var(--color-border-base)'; }}
                                     onMouseLeave={e => { e.currentTarget.style.background = 'var(--color-surface-3)'; }}
                                 >
-                                    <Key size={14} /> Connect API Key
+                                    <Key size={14} /> Open AI Model Studio
                                 </button>
                             </div>
                         ) : null}
@@ -1023,7 +1023,7 @@ export default function SiteForecast({ site, onClose, onVerdictReady, isFavorite
                                                 onMouseEnter={e => { e.currentTarget.style.background = 'var(--color-sky-dim)'; }}
                                                 onMouseLeave={e => { e.currentTarget.style.background = 'transparent'; }}
                                             >
-                                                <Key size={14} /> Connect API Key
+                                                <Key size={14} /> Open AI Model Studio
                                             </button>
                                         </div>
                                     );

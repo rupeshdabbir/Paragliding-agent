@@ -85,7 +85,7 @@ export async function detectWebAiCapabilities({ forceRefresh = false } = {}) {
       const webAiModels = PROVIDER_MODELS.webai || [];
       await Promise.all(
         webAiModels
-          .filter(m => m.executionMode === 'client-webgpu')
+          .filter(m => m.executionTarget === 'client-webgpu')
           .map(async (m) => {
             try {
               const isCached = await hasModelInCache(m.id);

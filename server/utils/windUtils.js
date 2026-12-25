@@ -1,61 +1,118 @@
 /**
- * Wind utility functions for paragliding condition analysis
+ * Wind utility functions for paragliding condition analysis.
+ * All wind speeds are normalized to mph (Open-Meteo queried with wind_speed_unit=mph).
  */
 
+export const WIND_THRESHOLDS = {
+  general: { minSpeed: 3, maxSpeed: 25, maxGusts: 31, label: 'general paragliding' },
+  thermaling: { minSpeed: 0, maxSpeed: 16, maxGusts: 24, label: 'thermaling' },
+  ridgeSoaring: { minSpeed: 10, maxSpeed: 25, maxGusts: 30, label: 'ridge soaring' },
+  gustSpread: { marginal: 8, dangerous: 12 },
+};
+
 /**
- * Convert wind degrees (0-360) to cardinal direction
+ * Convert wind degrees (0-360, handles negative or >360 safely) to 8-point cardinal direction.
  */
 export function degreesToCardinal(degrees) {
   const dirs = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
-  const index = Math.round(degrees / 45) % 8;
+  const normalized = ((Number(degrees) % 360) + 360) % 360;
+  const index = Math.round(normalized / 45) % 8;
   return dirs[index];
 }
 
 /**
- * Get the site's wind rating for the current wind direction (0, 1, or 2)
- * 0 = not suitable, 1 = marginal, 2 = good
+ * Get the site's wind rating for the current wind direction (0, 1, or 2).
+ * 0 = not suitable (lee-side / cross-rotor), 1 = marginal, 2 = good/ideal.
  */
-export function getSiteWindScore(siteProperties, windDegrees) {
+export function getSiteWindScore(siteProperties = {}, windDegrees) {
   const cardinal = degreesToCardinal(windDegrees);
-  const score = parseInt(siteProperties[cardinal] || '0', 10);
-  return score;
+  const score = parseInt(siteProperties?.[cardinal] || '0', 10);
+  return Number.isFinite(score) ? score : 0;
 }
 
 /**
- * Determine if wind speed is flyable based on site type
- * Soaring: Needs 10-25 mph, gusts < 30
- * Thermaling: Needs 0-16 mph, gusts < 24
- * Default: Needs 4-25 mph, gusts < 31
+ * Determine if wind speed, gusts, and gust spread are flyable based on site type.
+ * - Ridge Soaring only: 10–25 mph, gusts <= 30 mph
+ * - Thermaling only:     0–16 mph, gusts <= 24 mph
+ * - General / Mixed:     3–25 mph, gusts <= 31 mph
+ * - Gust spread (gust - speed): > 12 mph = DANGEROUS_GUST_SPREAD (NO_GO), > 8 mph = GUSTY (MARGINAL)
  */
 export function isWindSpeedFlyable(speedMph, gustsMph, siteTypes = {}) {
-  let minSpeed = 3;
-  let maxSpeed = 25;
-  let maxGusts = 31;
-  let siteProfile = 'general paragliding';
+  let profile = WIND_THRESHOLDS.general;
 
-  if (siteTypes.thermaling && !siteTypes.ridgeSoaring) {
-    minSpeed = 0; // Can launch in nil wind for thermaling
-    maxSpeed = 16; // Strong winds + thermals = blowback
-    maxGusts = 24;
-    siteProfile = 'thermaling';
-  } else if (siteTypes.ridgeSoaring && !siteTypes.thermaling) {
-    minSpeed = 10; // Need more wind to stay up
-    maxSpeed = 25;
-    maxGusts = 30;
-    siteProfile = 'ridge soaring';
+  if (siteTypes?.thermaling && !siteTypes?.ridgeSoaring) {
+    profile = WIND_THRESHOLDS.thermaling;
+  } else if (siteTypes?.ridgeSoaring && !siteTypes?.thermaling) {
+    profile = WIND_THRESHOLDS.ridgeSoaring;
   }
 
-  const tooCalm = speedMph < minSpeed;
-  const tooStrong = speedMph > maxSpeed;
-  const gustsTooStrong = gustsMph > maxGusts;
+  const { minSpeed, maxSpeed, maxGusts, label: siteProfile } = profile;
+  const speed = Number(speedMph) || 0;
+  const gusts = Number(gustsMph) || 0;
+  const gustSpread = Math.max(0, gusts - speed);
 
-  if (gustsTooStrong) return { flyable: false, category: 'DANGEROUS_GUSTS', reason: `Gusts of ${gustsMph.toFixed(0)} mph are too strong for ${siteProfile} (limit: ${maxGusts} mph)` };
-  if (tooStrong) return { flyable: false, category: 'TOO_STRONG', reason: `Wind speed ${speedMph.toFixed(0)} mph is too strong for ${siteProfile} (limit: ${maxSpeed} mph)` };
-  if (tooCalm) return { flyable: false, category: 'TOO_CALM', reason: `Wind speed ${speedMph.toFixed(0)} mph is too light for ${siteProfile} (minimum: ${minSpeed} mph)` };
-
-  if (speedMph > maxSpeed * 0.75) return { flyable: true, category: 'STRONG', reason: `Wind ${speedMph.toFixed(0)} mph — strong for ${siteProfile}, experienced pilots only` };
-  if (speedMph > minSpeed + 2) return { flyable: true, category: 'MODERATE', reason: `Wind ${speedMph.toFixed(0)} mph — good moderate conditions for ${siteProfile}` };
-  return { flyable: true, category: 'LIGHT', reason: `Wind ${speedMph.toFixed(0)} mph — light conditions for ${siteProfile}` };
+  if (gusts > maxGusts) {
+    return {
+      flyable: false,
+      category: 'DANGEROUS_GUSTS',
+      gustSpread,
+      reason: `Gusts of ${gusts.toFixed(0)} mph are too strong for ${siteProfile} (limit: ${maxGusts} mph)`,
+    };
+  }
+  if (gustSpread > WIND_THRESHOLDS.gustSpread.dangerous) {
+    return {
+      flyable: false,
+      category: 'DANGEROUS_GUST_SPREAD',
+      gustSpread,
+      reason: `Severe gust spread (${gustSpread.toFixed(0)} mph: ${speed.toFixed(0)}G${gusts.toFixed(0)} mph) indicates mechanical turbulence/rotor`,
+    };
+  }
+  if (speed > maxSpeed) {
+    return {
+      flyable: false,
+      category: 'TOO_STRONG',
+      gustSpread,
+      reason: `Wind speed ${speed.toFixed(0)} mph is too strong for ${siteProfile} (limit: ${maxSpeed} mph)`,
+    };
+  }
+  if (speed < minSpeed) {
+    return {
+      flyable: false,
+      category: 'TOO_CALM',
+      gustSpread,
+      reason: `Wind speed ${speed.toFixed(0)} mph is too light for ${siteProfile} (minimum: ${minSpeed} mph)`,
+    };
+  }
+  if (gustSpread > WIND_THRESHOLDS.gustSpread.marginal) {
+    return {
+      flyable: true,
+      category: 'GUSTY',
+      gustSpread,
+      reason: `Gusty conditions (${speed.toFixed(0)}G${gusts.toFixed(0)} mph, spread ${gustSpread.toFixed(0)} mph) — exercise caution`,
+    };
+  }
+  if (speed > maxSpeed * 0.75) {
+    return {
+      flyable: true,
+      category: 'STRONG',
+      gustSpread,
+      reason: `Wind ${speed.toFixed(0)} mph — strong for ${siteProfile}, experienced pilots only`,
+    };
+  }
+  if (speed > minSpeed + 2) {
+    return {
+      flyable: true,
+      category: 'MODERATE',
+      gustSpread,
+      reason: `Wind ${speed.toFixed(0)} mph — good moderate conditions for ${siteProfile}`,
+    };
+  }
+  return {
+    flyable: true,
+    category: 'LIGHT',
+    gustSpread,
+    reason: `Wind ${speed.toFixed(0)} mph — light conditions for ${siteProfile}`,
+  };
 }
 
 /**
@@ -81,8 +138,10 @@ export function scoreFlyingConditions({ windScore, windCheck, cloudCover, visibi
     positives.push('Wind direction is ideal for this site');
   }
 
-  // Wind speed check
+  // Wind speed & gust spread check
   if (!windCheck.flyable) {
+    issues.push(windCheck.reason);
+  } else if (windCheck.category === 'GUSTY') {
     issues.push(windCheck.reason);
   } else {
     positives.push(windCheck.reason);
@@ -117,8 +176,9 @@ export function scoreFlyingConditions({ windScore, windCheck, cloudCover, visibi
 
   // Determine overall rating
   const criticalIssues = issues.filter(i =>
-    i.includes('precipitation') && !i.includes('Light') ||
+    (i.includes('precipitation') && !i.includes('Light')) ||
     i.includes('DANGEROUS') ||
+    i.includes('Severe gust spread') ||
     i.includes('Visibility too low') ||
     (i.includes('not suitable') && !windCheck.flyable)
   );

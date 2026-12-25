@@ -51,7 +51,7 @@ export async function analyzeFlyingConditions({
         if (targetSites.length === 0) targetSites = sites;
     }
 
-    const today = new Date().toISOString().slice(0, 10);
+    const today = weather.current?.time?.slice(0, 10) || new Date().toISOString().slice(0, 10);
 
     // Only fetch 7-day extended weather for AI verdict if a cloud API key is available
     let extendedWeather7d = null;
@@ -96,8 +96,8 @@ export async function analyzeFlyingConditions({
                 ruleBasedRating: conditions.rating,
                 windDirection: windCardinal,
                 windScore,
-                windSpeedKmh: windSpeed,
-                gustsKmh: windGusts,
+                windSpeedMph: windSpeed,
+                gustsMph: windGusts,
                 windCategory: windCheck.category,
                 cloudCover,
                 visibilityM: visibility,
@@ -122,8 +122,8 @@ export async function analyzeFlyingConditions({
         currentConditions: {
             windDirection: windCardinal,
             windDegrees: windDir,
-            windSpeedKmh: windSpeed,
-            gustsKmh: windGusts,
+            windSpeedMph: windSpeed,
+            gustsMph: windGusts,
             cloudCover,
             visibilityMi: visibility / 1609.34,
             precipitation,

@@ -5,14 +5,9 @@ import { useRegisterSW } from 'virtual:pwa-register/react';
 import App from './App.jsx';
 import UpdateToast from './components/UpdateToast.jsx';
 import './index.css';
-import posthog from 'posthog-js';
+import { initAnalytics } from './utils/analytics.js';
 
-if (import.meta.env.VITE_POSTHOG_KEY) {
-    posthog.init(import.meta.env.VITE_POSTHOG_KEY, {
-        api_host: import.meta.env.VITE_POSTHOG_HOST || 'https://us.i.posthog.com',
-        person_profiles: 'identified_only',
-    });
-}
+initAnalytics();
 
 function AppWithSW() {
     const { needRefresh: [needRefresh], updateServiceWorker } = useRegisterSW({

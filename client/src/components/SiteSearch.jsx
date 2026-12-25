@@ -8,24 +8,46 @@ export default function SiteSearch({ onSiteSelect, center, placeholder = 'Search
     const [open, setOpen] = useState(false);
     const inputRef = useRef(null);
     const debounceRef = useRef(null);
+    const abortRef = useRef(null);
+    const centerRef = useRef(center);
+
+    useEffect(() => {
+        centerRef.current = center;
+    }, [center]);
 
     const doSearch = useCallback(async (q) => {
-        if (q.length < 2) { setResults([]); setOpen(false); return; }
+        if (abortRef.current) abortRef.current.abort();
+        if (q.length < 2) { setResults([]); setOpen(false); setLoading(false); return; }
+
+        const controller = new AbortController();
+        abortRef.current = controller;
         setLoading(true);
         try {
             let url = `/api/search?q=${encodeURIComponent(q)}&limit=8`;
-            if (center && center.length === 2) {
-                url += `&lat=${center[0]}&lng=${center[1]}`;
+            const currentCenter = centerRef.current;
+            if (currentCenter && currentCenter.length === 2) {
+                url += `&lat=${currentCenter[0]}&lng=${currentCenter[1]}`;
             }
-            const res = await fetch(url);
+            const res = await fetch(url, { signal: controller.signal });
+            if (!res.ok) throw new Error(`Search failed (${res.status})`);
             const data = await res.json();
             setResults(data.results || []);
             setOpen(true);
         } catch (err) {
+            if (err.name === 'AbortError') return;
             console.error('Search error:', err);
         } finally {
-            setLoading(false);
+            if (abortRef.current === controller) {
+                setLoading(false);
+            }
         }
+    }, []);
+
+    useEffect(() => {
+        return () => {
+            clearTimeout(debounceRef.current);
+            if (abortRef.current) abortRef.current.abort();
+        };
     }, []);
 
     const handleChange = (e) => {

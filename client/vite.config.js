@@ -17,10 +17,13 @@ export default defineConfig({
             workbox: {
                 cleanupOutdatedCaches: true,
                 clientsClaim: true,
-                maximumFileSizeToCacheInBytes: 10 * 1024 * 1024,
+                // Exclude multi-megabyte WebLLM runtime/worker chunks from initial PWA precache
+                // so first-visit downloads stay lean (<1 MB) while WebLLM caches lazily when enabled.
+                globIgnores: ['**/webLlmWorker*.js', '**/web-llm*.js'],
+                maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
             },
             devOptions: {
-                enabled: true
+                enabled: true,
             },
             manifest: {
                 name: 'SkyPilot',
@@ -33,16 +36,16 @@ export default defineConfig({
                     {
                         src: 'pwa-192x192.png',
                         sizes: '192x192',
-                        type: 'image/png'
+                        type: 'image/png',
                     },
                     {
                         src: 'pwa-512x512.png',
                         sizes: '512x512',
-                        type: 'image/png'
-                    }
-                ]
-            }
-        })
+                        type: 'image/png',
+                    },
+                ],
+            },
+        }),
     ],
     server: {
         port: 5173,
@@ -55,5 +58,14 @@ export default defineConfig({
     },
     build: {
         outDir: 'dist',
+        rollupOptions: {
+            output: {
+                manualChunks(id) {
+                    if (id.includes('@mlc-ai/web-llm')) return 'web-llm';
+                    if (id.includes('node_modules/leaflet') || id.includes('node_modules/react-leaflet')) return 'leaflet-vendor';
+                    if (id.includes('node_modules/react-dom') || id.includes('node_modules/react-router')) return 'react-vendor';
+                },
+            },
+        },
     },
 });

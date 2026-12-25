@@ -525,7 +525,7 @@ export default function SettingsModal({ open, onClose }) {
                                                     padding: '2px 7px', borderRadius: 6,
                                                     background: 'var(--color-surface-3)', color: 'var(--color-text-secondary)',
                                                 }}>
-                                                    {m.downloadSize}
+                                                    {m.downloadSizeLabel}
                                                 </span>
 
                                                 {isCached && m.id !== 'chrome-built-in' && (

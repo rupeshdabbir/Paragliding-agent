@@ -185,7 +185,7 @@ export default function OnboardingStepper({ onComplete }) {
                             <div style={{ display: 'grid', gap: 14, marginBottom: 32 }}>
                                 {[
                                     { icon: <Map size={20} color="var(--color-sky)" />, title: 'Interactive Map & Launch Sites', desc: 'Discover launches worldwide with live flyability verdicts' },
-                                    { icon: <CloudLightning size={20} color="#a855f7" />, title: 'Next-Gen AI Forecasts', desc: 'Powered by Gemini 3.7 Flash, 3.5 Flash-Lite, or free local WebAI' },
+                                    { icon: <CloudLightning size={20} color="#a855f7" />, title: 'Next-Gen AI Forecasts', desc: 'Powered by Gemini 3.8 Flash, 3.5 Flash-Lite, or free local WebAI' },
                                     { icon: <ShieldCheck size={20} color="#22c55e" />, title: '100% Private & Local Ready', desc: 'Use zero-key browser AI or store your own cloud API key locally' }
                                 ].map((feature, i) => (
                                     <div key={i} style={{
@@ -385,7 +385,7 @@ export default function OnboardingStepper({ onComplete }) {
                                                         </div>
                                                     </div>
                                                     <span style={{ fontSize: '0.65rem', fontFamily: 'monospace', color: 'var(--color-text-secondary)' }}>
-                                                        {m.downloadSize}
+                                                        {m.downloadSizeLabel}
                                                     </span>
                                                 </div>
                                             );

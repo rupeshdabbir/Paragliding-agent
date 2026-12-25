@@ -2,6 +2,7 @@ import express from 'express';
 import { getSites } from '../tools/getSites.js';
 import { getExtendedWeather } from '../tools/getWeather.js';
 import { getRegionalComparativeVerdict } from '../services/aiVerdict.js';
+import { parseCoordinates, parseBoundedNumber, parseAIRequestHeaders, parsePilotProfileHeader } from '../utils/validation.js';
 
 const router = express.Router();
 
@@ -11,11 +12,12 @@ const router = express.Router();
  */
 router.get('/', async (req, res) => {
     const { lat, lng, radius = 80, favorites } = req.query;
-    if (!lat || !lng) return res.status(400).json({ error: 'lat and lng are required' });
+    const coords = parseCoordinates(lat, lng);
+    if (coords.error) return res.status(400).json({ error: coords.error });
 
-    const fLat = parseFloat(lat);
-    const fLng = parseFloat(lng);
-    const fRadius = parseFloat(radius);
+    const fLat = coords.lat;
+    const fLng = coords.lng;
+    const fRadius = parseBoundedNumber(radius, 80, { min: 5, max: 300 });
 
     try {
         let favSites = [];
@@ -71,14 +73,8 @@ router.get('/', async (req, res) => {
 
         const validSitesData = sitesWithWeather.filter(d => d !== null);
 
-        const apiKey = req.headers['x-ai-api-key'] || req.headers['x-gemini-api-key'] || null;
-        const provider = (req.headers['x-ai-provider'] || 'gemini').toLowerCase();
-        const preferredModel = req.headers['x-ai-model'] || null;
-        let pilotProfile = null;
-        const profileHeader = req.headers['x-pilot-profile'];
-        if (profileHeader && profileHeader.trim()) {
-            try { pilotProfile = JSON.parse(profileHeader); } catch { /* ignore */ }
-        }
+        const { apiKey, provider, preferredModel } = parseAIRequestHeaders(req);
+        const pilotProfile = parsePilotProfileHeader(req);
 
         const brief = await getRegionalComparativeVerdict(validSitesData, apiKey, pilotProfile, provider, preferredModel);
 

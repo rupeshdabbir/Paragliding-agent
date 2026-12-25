@@ -1,25 +1,32 @@
 import express from 'express';
-import { analyzeFlyingConditions } from '../tools/analyzeFlyingConditions.js';
 import { getSites } from '../tools/getSites.js';
 import { getWeather } from '../tools/getWeather.js';
+import { getSiteWindScore, isWindSpeedFlyable, scoreFlyingConditions } from '../utils/windUtils.js';
+import { parseCoordinates, parseBoundedNumber } from '../utils/validation.js';
 
 const router = express.Router();
 
 // GET /api/sites?lat=&lng=&distance=&limit=
 router.get('/', async (req, res) => {
-    const { lat, lng, distance = 50, limit = 10 } = req.query;
-    if (!lat || !lng) return res.status(400).json({ error: 'lat and lng are required' });
+    const coords = parseCoordinates(req.query.lat, req.query.lng);
+    if (coords.error) return res.status(400).json({ error: coords.error });
+
+    const distance = parseBoundedNumber(req.query.distance, 50, { min: 1, max: 500 });
+    const limit = parseBoundedNumber(req.query.limit, 10, { min: 1, max: 50, integer: true });
 
     try {
-        const sites = await getSites({ lat: parseFloat(lat), lng: parseFloat(lng), distance: parseFloat(distance), limit: parseInt(limit) });
+        const [sites, weather] = await Promise.all([
+            getSites({ lat: coords.lat, lng: coords.lng, distance, limit }),
+            getWeather({ lat: coords.lat, lng: coords.lng }),
+        ]);
 
-        // Enrich each site with current weather + analysis
-        const weather = await getWeather({ lat: parseFloat(lat), lng: parseFloat(lng) });
-        const { getSiteWindScore, isWindSpeedFlyable, scoreFlyingConditions } = await import('../utils/windUtils.js');
+        // Use site-local date from Open-Meteo (timezone: 'auto') rather than server UTC date,
+        // preventing after-4pm Pacific mismatches with /api/forecast.
+        const today =
+            weather.current?.time?.slice(0, 10) ||
+            weather.hourly?.times?.[0]?.slice(0, 10) ||
+            new Date().toISOString().slice(0, 10);
 
-        // Use today's daylight-hour average (7am–7pm) instead of a single current snapshot.
-        // This aligns with how /api/forecast computes dayRating, avoiding rating inconsistencies.
-        const today = new Date().toISOString().slice(0, 10);
         const daylightIndices = weather.hourly.times
             .map((t, i) => ({ t, i }))
             .filter(({ t }) => {
@@ -28,8 +35,6 @@ router.get('/', async (req, res) => {
             });
 
         const enriched = sites.map(site => {
-            // Fall back to current snapshot if no daylight hours are in the forecast window
-            // (e.g. called after dark when today's flying hours are no longer in the slice)
             if (daylightIndices.length === 0) {
                 const windCheck = isWindSpeedFlyable(weather.current.windSpeed10m, weather.current.windGusts, site.siteTypes);
                 const windScore = getSiteWindScore(site.windDirections, weather.current.windDirection10m);
@@ -62,7 +67,6 @@ router.get('/', async (req, res) => {
                 if (windScore > representativeWindScore) representativeWindScore = windScore;
             }
 
-            // Same threshold logic as forecast.js lines 108–110
             let rating;
             if (goCount === 0) rating = 'NO_GO';
             else if (goCount >= total * 0.5) rating = 'GO';

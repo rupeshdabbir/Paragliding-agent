@@ -4,16 +4,63 @@
  * a per-day verdict keyed by date.
  *
  * Supports: gemini (default), openai, grok, anthropic
- * Driven by server/config/aiCatalog.js for model resolution & fallback chains.
+ * Driven by shared/aiCatalog.js for model resolution & fallback chains.
  */
+import NodeCache from 'node-cache';
 import { getGenAI } from '../utils/geminiClient.js';
-import { degreesToCardinal } from '../utils/windUtils.js';
-import { getProviderFallbackChain, resolveProviderModel, isFallbackEligibleError } from '../config/aiCatalog.js';
+import {
+    degreesToCardinal,
+    getSiteWindScore,
+    isWindSpeedFlyable,
+    scoreFlyingConditions,
+} from '../utils/windUtils.js';
+import {
+    getProviderFallbackChain,
+    isFallbackEligibleError,
+} from '../config/aiCatalog.js';
+import {
+    buildPilotProfilePromptBlock,
+    formatSupportedWindDirections,
+    profileCacheKey,
+    CERT_LABELS,
+    STYLE_LABELS,
+    normalizeFlyingStyle,
+} from '../../shared/pilotProfile.js';
 
-const CACHE_TTL_MS = 6 * 60 * 60 * 1000;
-const verdictCache = new Map();
+const VERDICT_CACHE_TTL_SEC = 6 * 60 * 60; // 6 hours
+const verdictCache = new NodeCache({
+    stdTTL: VERDICT_CACHE_TTL_SEC,
+    checkperiod: 600,
+    maxKeys: 500,
+    useClones: false,
+});
 
 // ─── Provider-agnostic JSON completion ───────────────────────────────────────
+
+/**
+ * Execute an async model call across a provider's fallback chain on quota/availability errors.
+ */
+async function withFallbackChain(provider, preferredModel, fn) {
+    const fallbackChain = getProviderFallbackChain(provider, preferredModel);
+    let lastErr;
+    for (let i = 0; i < fallbackChain.length; i++) {
+        const modelName = fallbackChain[i];
+        try {
+            const output = await fn(modelName);
+            return { ...output, usedModel: modelName };
+        } catch (err) {
+            lastErr = err;
+            if (isFallbackEligibleError(err) && i < fallbackChain.length - 1) {
+                console.warn(
+                    `[aiVerdict] ${provider}/${modelName} hit limit/unavailable (${(err.message || '').slice(0, 100)}). Falling back to ${fallbackChain[i + 1]}`
+                );
+                continue;
+            }
+            throw err;
+        }
+    }
+    throw lastErr || new Error(`No models available for provider ${provider}`);
+}
 
 /**
  * Call any cloud provider with a prompt and return the model's response as a cleaned JSON string.
@@ -26,8 +73,7 @@ async function callJsonLLM(prompt, provider = 'gemini', apiKey = null, opts = {}
     // ── Gemini ────────────────────────────────────────────────────────────────
     if (provider === 'gemini') {
         const ai = getGenAI(apiKey);
-
-        const attemptGenerate = async (modelName) => {
+        return withFallbackChain('gemini', preferredModel, async (modelName) => {
             const generativeModel = ai.getGenerativeModel({
                 model: modelName,
                 generationConfig: {
@@ -37,83 +83,59 @@ async function callJsonLLM(prompt, provider = 'gemini', apiKey = null, opts = {}
                 },
             });
             console.log(`[aiVerdict] Calling Gemini using ${modelName}…`);
-            return await generativeModel.generateContent(prompt);
-        };
-
-        let result;
-        const fallbackChain = getProviderFallbackChain('gemini', preferredModel);
-
-        let usedModel;
-        let lastErr;
-        for (let i = 0; i < fallbackChain.length; i++) {
-            usedModel = fallbackChain[i];
-            try {
-                result = await attemptGenerate(usedModel);
-                break;
-            } catch (err) {
-                lastErr = err;
-                if (isFallbackEligibleError(err) && i < fallbackChain.length - 1) {
-                    console.warn(`[aiVerdict] ${usedModel} hit limit/unavailable (${(err.message || '').slice(0, 100)}). Falling back to ${fallbackChain[i + 1]}`);
-                    continue;
-                }
-                throw err;
-            }
-        }
-        if (!result && lastErr) throw lastErr;
-
-        const raw = (result?.response?.text && typeof result.response.text === 'function')
-            ? result.response.text().trim()
-            : '';
-        const cleaned = stripFences(raw);
-        return { raw, cleaned, usedModel };
+            const result = await generativeModel.generateContent(prompt);
+            const raw = (result?.response?.text && typeof result.response.text === 'function')
+                ? result.response.text().trim()
+                : '';
+            return { raw, cleaned: stripFences(raw) };
+        });
     }
 
     // ── OpenAI / Grok ─────────────────────────────────────────────────────────
     if (provider === 'openai' || provider === 'grok') {
+        if (!apiKey) throw new Error(`Missing API key for ${provider}. Configure your key in Settings.`);
         const { default: OpenAI } = await import('openai');
         const BASE_URLS = { openai: undefined, grok: 'https://api.x.ai/v1' };
-
         const client = new OpenAI({ apiKey, baseURL: BASE_URLS[provider] });
-        const usedModel = resolveProviderModel(provider, preferredModel);
 
-        console.log(`[aiVerdict] Calling ${provider} (${usedModel}) for JSON completion…`);
-        const response = await client.chat.completions.create({
-            model: usedModel,
-            temperature,
-            max_tokens: maxTokens,
-            response_format: { type: 'json_object' },
-            messages: [
-                {
-                    role: 'system',
-                    content: 'You are an expert paragliding safety analyst. Always respond with valid JSON only — no markdown, no prose.',
-                },
-                { role: 'user', content: prompt },
-            ],
+        return withFallbackChain(provider, preferredModel, async (modelName) => {
+            console.log(`[aiVerdict] Calling ${provider} (${modelName}) for JSON completion…`);
+            const response = await client.chat.completions.create({
+                model: modelName,
+                temperature,
+                max_tokens: maxTokens,
+                response_format: { type: 'json_object' },
+                messages: [
+                    {
+                        role: 'system',
+                        content: 'You are an expert paragliding safety analyst. Always respond with valid JSON only — no markdown, no prose.',
+                    },
+                    { role: 'user', content: prompt },
+                ],
+            });
+            const raw = response.choices[0]?.message?.content?.trim() || '';
+            return { raw, cleaned: stripFences(raw) };
         });
-
-        const raw = response.choices[0]?.message?.content?.trim() || '';
-        const cleaned = stripFences(raw);
-        return { raw, cleaned, usedModel };
     }
 
     // ── Anthropic ─────────────────────────────────────────────────────────────
     if (provider === 'anthropic') {
+        if (!apiKey) throw new Error('Missing API key for Anthropic Claude. Configure your key in Settings.');
         const Anthropic = (await import('@anthropic-ai/sdk')).default;
         const client = new Anthropic({ apiKey });
-        const usedModel = resolveProviderModel('anthropic', preferredModel);
 
-        console.log(`[aiVerdict] Calling Anthropic (${usedModel}) for JSON completion…`);
-        const response = await client.messages.create({
-            model: usedModel,
-            max_tokens: Math.min(maxTokens, 4096),
-            temperature,
-            system: 'You are an expert paragliding safety analyst. Always respond with a single valid JSON object — no markdown fences, no prose, no explanation before or after the JSON.',
-            messages: [{ role: 'user', content: prompt }],
+        return withFallbackChain('anthropic', preferredModel, async (modelName) => {
+            console.log(`[aiVerdict] Calling Anthropic (${modelName}) for JSON completion…`);
+            const response = await client.messages.create({
+                model: modelName,
+                max_tokens: Math.min(maxTokens, 4096),
+                temperature,
+                system: 'You are an expert paragliding safety analyst. Always respond with a single valid JSON object — no markdown fences, no prose, no explanation before or after the JSON.',
+                messages: [{ role: 'user', content: prompt }],
+            });
+            const raw = response.content.filter(b => b.type === 'text').map(b => b.text).join('').trim();
+            return { raw, cleaned: stripFences(raw) };
         });
-
-        const raw = response.content.filter(b => b.type === 'text').map(b => b.text).join('').trim();
-        const cleaned = stripFences(raw);
-        return { raw, cleaned, usedModel };
     }
 
     throw new Error(`Unknown provider for JSON LLM: ${provider}`);
@@ -165,19 +187,13 @@ export async function getAiWeeklyVerdicts(
     provider = 'gemini',
     preferredModel = null
 ) {
-    const today = weather.current?.time?.slice(0, 10) || new Date().toISOString().slice(0, 10);
-
-    const styleCacheKey = pilotProfile?.flyingStyle
-        ? (Array.isArray(pilotProfile.flyingStyle) ? pilotProfile.flyingStyle.slice().sort().join('-') : pilotProfile.flyingStyle)
-        : '';
-    const profileKey = (pilotProfile && pilotProfile.certification && pilotProfile.flyingStyle)
-        ? `_${pilotProfile.certification}_${styleCacheKey}_${pilotProfile.wingType || ''}_${pilotProfile.experience || ''}`
-        : '_default';
+    const today = weather.current?.time?.slice(0, 10) || weather.hourly?.times?.[0]?.slice(0, 10) || new Date().toISOString().slice(0, 10);
+    const pKey = profileCacheKey(pilotProfile);
     const modelCachePart = preferredModel ? `_${preferredModel}` : '';
-    const cacheKey = `week_${provider}${modelCachePart}_${site.lat?.toFixed(4)},${site.lng?.toFixed(4)},${today}${profileKey}`;
+    const cacheKey = `week_${provider}${modelCachePart}_${site.lat?.toFixed(4)},${site.lng?.toFixed(4)},${today}_${pKey}`;
 
     const cached = verdictCache.get(cacheKey);
-    if (cached && cached.expiresAt > Date.now()) {
+    if (cached) {
         console.log(`[aiVerdict] Cache hit for ${site.name} (week, ${provider})`);
         const cachedVerdicts = { ...cached.verdicts };
         for (const date in cachedVerdicts) {
@@ -204,43 +220,8 @@ export async function getAiWeeklyVerdicts(
 
     const dates = Object.keys(hoursByDate).sort();
     const weekSummary = dates.map(d => buildDaySummary(hoursByDate[d], d)).join('\n');
-
-    const windDirsSupported = site.windDirections
-        ? Object.entries(site.windDirections)
-            .filter(([, s]) => parseInt(s, 10) >= 1)
-            .map(([dir, s]) => `${dir} (${String(s) === '2' ? 'ideal' : 'marginal'})`)
-            .join(', ')
-        : 'Unknown';
-
-    const certLabels = { student: 'Student (in training)', p2: 'P2 (Novice)', p3: 'P3 (Intermediate)', p4: 'P4 (Advanced)', comp: 'Competition-level' };
-    const styleLabels = { thermal: 'Thermalling', ridge: 'Ridge Soaring', xc: 'Cross Country (XC)', hike: 'Hike & Fly' };
-    const wingLabels = { a: 'Beginner (A-class)', b: 'Intermediate (B-class)', c: 'Advanced (C/D-class)' };
-    const expLabels = { lt50: 'Under 50 hours', '50_200': '50–200 hours', '200_500': '200–500 hours', gt500: '500+ hours' };
-
-    let pilotProfileBlock = '';
-    if (pilotProfile && pilotProfile.certification) {
-        const cert = certLabels[pilotProfile.certification] || pilotProfile.certification;
-        const styleFlags = Array.isArray(pilotProfile.flyingStyle) ? pilotProfile.flyingStyle : [pilotProfile.flyingStyle].filter(Boolean);
-        const style = styleFlags.map(s => styleLabels[s] || s).join(', ');
-        const wing = wingLabels[pilotProfile.wingType] || pilotProfile.wingType;
-        const exp = expLabels[pilotProfile.experience] || pilotProfile.experience;
-
-        let thresholdGuidance = 'Apply STANDARD thresholds.';
-        if (pilotProfile.certification === 'student' || pilotProfile.certification === 'p2') {
-            thresholdGuidance = 'Apply CONSERVATIVE thresholds. Rate MARGINAL when winds exceed 10 mph, NO_GO when winds exceed 13 mph or gusts exceed 15 mph. Populate safetyNotes with beginner-specific warnings about rotor, thermal triggers, and launch conditions.';
-        } else if (pilotProfile.certification === 'p4' || pilotProfile.certification === 'comp') {
-            thresholdGuidance = 'Apply EXPERIENCED thresholds. Include XC potential analysis, thermal cycle quality, and advanced atmospheric notes in reasoning and safetyNotes.';
-        }
-
-        pilotProfileBlock = `
-
-PILOT PROFILE (calibrate your GO/MARGINAL/NO_GO thresholds and safetyNotes for this pilot):
-- Certification: ${cert}
-- Style: ${style}
-- Wing: ${wing}
-- Experience: ${exp}
-- Guidance: ${thresholdGuidance}`;
-    }
+    const windDirsSupported = formatSupportedWindDirections(site.windDirections);
+    const pilotProfileBlock = buildPilotProfilePromptBlock(pilotProfile);
 
     const prompt = `You are an expert paragliding safety analyst. Analyze the following 7-day weather forecast for a specific site and produce a structured flyability verdict for EACH day.${pilotProfileBlock}
 
@@ -317,7 +298,11 @@ Respond with ONLY a valid JSON object (no markdown, no backticks) with this exac
             }
         });
 
-        verdictCache.set(cacheKey, { verdicts, expiresAt: Date.now() + CACHE_TTL_MS, cachedAt: Date.now() });
+        try {
+            verdictCache.set(cacheKey, { verdicts, cachedAt: Date.now() });
+        } catch {
+            // ignore maxKeys eviction edge case
+        }
         console.log(`[aiVerdict] Week verdicts for ${site.name} (${provider}/${usedModel}):`, Object.entries(verdicts).map(([d, v]) => `${d}:${v.rating}`).join(', '));
         return verdicts;
     } catch (err) {
@@ -361,16 +346,21 @@ function buildFallbackWeekVerdicts(dates, errorMessage, usedModel = 'unknown') {
 // ─── Regional comparative verdict ────────────────────────────────────────────
 
 /**
- * Extract structured daylight summaries for each site in sitesData (shared by Cloud LLM & Client WebAI).
+ * Extract structured daylight summaries and deterministic rule ratings for each site.
+ * Shared by Cloud LLM and Client WebAI.
  */
 export function buildSiteBriefData(sitesData = []) {
     return sitesData.map(({ site, weather }) => {
-        const today = weather.current?.time?.slice(0, 10) || new Date().toISOString().slice(0, 10);
+        const today =
+            weather.current?.time?.slice(0, 10) ||
+            weather.hourly?.times?.[0]?.slice(0, 10) ||
+            new Date().toISOString().slice(0, 10);
+
         const daylightIndices = [];
         (weather?.hourly?.times || []).forEach((t, idx) => {
             if (t.startsWith(today)) {
                 const hr = parseInt(t.slice(11, 13), 10);
-                if (hr >= 6 && hr <= 20) daylightIndices.push(idx);
+                if (hr >= 7 && hr <= 19) daylightIndices.push(idx);
             }
         });
 
@@ -380,12 +370,78 @@ export function buildSiteBriefData(sitesData = []) {
             ? Math.max(...daylightIndices.map(idx => weather.hourly.windGusts?.[idx] || 0))
             : (weather.current?.windGusts || 0);
         const dirs = [...new Set(daylightIndices.map(idx => degreesToCardinal(weather.hourly.windDirection10m?.[idx] || 0)))].join('/');
-        const windDirsSupported = site.windDirections
-            ? Object.entries(site.windDirections)
-                .filter(([, s]) => parseInt(s, 10) >= 1)
-                .map(([dir, s]) => `${dir} (${String(s) === '2' ? 'ideal' : 'marginal'})`)
-                .join(', ')
-            : 'Unknown';
+        const windDirsSupported = formatSupportedWindDirections(site.windDirections);
+
+        // Compute deterministic flyability across daylight hours (respecting wind direction, gusts, rain, visibility)
+        let goCount = 0;
+        let marginalCount = 0;
+        let bestRunStart = null;
+        let bestRunEnd = null;
+        let maxRun = 0;
+        let currentRun = 0;
+        let runStart = null;
+        let primaryIssue = null;
+
+        for (const idx of daylightIndices) {
+            const windSpeed = weather.hourly.windSpeed10m?.[idx] ?? 0;
+            const windGusts = weather.hourly.windGusts?.[idx] ?? 0;
+            const windDir = weather.hourly.windDirection10m?.[idx] ?? 0;
+            const cloudCover = weather.hourly.cloudCover?.[idx] ?? 0;
+            const visibility = weather.hourly.visibility?.[idx] ?? 10000;
+            const precipitation = weather.hourly.precipitation?.[idx] ?? 0;
+
+            const windScore = getSiteWindScore(site.windDirections, windDir);
+            const windCheck = isWindSpeedFlyable(windSpeed, windGusts, site.siteTypes);
+            const cond = scoreFlyingConditions({ windScore, windCheck, cloudCover, visibility, precipitation });
+
+            if (!primaryIssue && cond.issues.length > 0) {
+                primaryIssue = cond.issues[0];
+            }
+
+            if (cond.rating === 'GO') {
+                goCount++;
+                if (currentRun === 0) runStart = weather.hourly.times[idx];
+                currentRun++;
+                if (currentRun > maxRun) {
+                    maxRun = currentRun;
+                    bestRunStart = runStart;
+                    bestRunEnd = weather.hourly.times[idx];
+                }
+            } else {
+                if (cond.rating === 'MARGINAL') marginalCount++;
+                currentRun = 0;
+            }
+        }
+
+        let ruleRating = 'NO_GO';
+        if (daylightIndices.length === 0 && weather.current) {
+            const windScore = getSiteWindScore(site.windDirections, weather.current.windDirection10m ?? 0);
+            const windCheck = isWindSpeedFlyable(weather.current.windSpeed10m ?? 0, weather.current.windGusts ?? 0, site.siteTypes);
+            const cond = scoreFlyingConditions({
+                windScore,
+                windCheck,
+                cloudCover: weather.current.cloudCover ?? 0,
+                visibility: weather.current.visibility ?? 10000,
+                precipitation: weather.current.precipitation ?? 0,
+            });
+            ruleRating = cond.rating;
+            primaryIssue = cond.issues[0] || null;
+        } else if (goCount >= daylightIndices.length * 0.5 && goCount > 0) {
+            ruleRating = 'GO';
+        } else if (goCount > 0 || marginalCount >= daylightIndices.length * 0.4) {
+            ruleRating = 'MARGINAL';
+        }
+
+        const formatHr = (iso) => {
+            if (!iso) return null;
+            const hr = parseInt(iso.slice(11, 13), 10);
+            if (hr === 0) return '12am';
+            if (hr === 12) return '12pm';
+            return hr < 12 ? `${hr}am` : `${hr - 12}pm`;
+        };
+        const bestWindow = bestRunStart && bestRunEnd
+            ? `${formatHr(bestRunStart)} - ${formatHr(bestRunEnd)}`
+            : (ruleRating === 'NO_GO' ? 'None' : 'Check hourly');
 
         return {
             name: site.name,
@@ -399,6 +455,9 @@ export function buildSiteBriefData(sitesData = []) {
             avgWindMph: Math.round(avgWind),
             maxGustMph: Math.round(maxGust),
             windDirsToday: dirs || degreesToCardinal(weather.current?.windDirection10m || 0),
+            ruleRating,
+            bestWindow,
+            primaryIssue,
         };
     });
 }
@@ -420,23 +479,25 @@ export function buildRuleBasedRegionalBrief(sitesData = []) {
     }
 
     const rankings = summaries.map((s, idx) => {
-        const isFlyableSpeed = s.avgWindMph >= 4 && s.avgWindMph <= 18 && s.maxGustMph <= 25;
-        const rating = isFlyableSpeed ? 'GO' : (s.avgWindMph <= 22 ? 'MARGINAL' : 'NO_GO');
-        const mode = s.siteTypes?.ridgeSoaring && s.avgWindMph >= 10
-            ? 'ridgeSoaring'
-            : (s.siteTypes?.thermaling ? 'thermaling' : 'sledRide');
+        const rating = s.ruleRating || 'NO_GO';
+        const mode = rating === 'NO_GO'
+            ? 'noFly'
+            : (s.siteTypes?.ridgeSoaring && s.avgWindMph >= 10
+                ? 'ridgeSoaring'
+                : (s.siteTypes?.thermaling ? 'thermaling' : 'sledRide'));
+        const issueNote = rating !== 'GO' && s.primaryIssue ? ` Caution: ${s.primaryIssue}.` : '';
         return {
             siteName: s.name,
             rank: idx + 1,
             rating,
-            bestWindow: '11am - 4pm',
-            reasoning: `Daylight winds averaging ${s.avgWindMph} mph (gusts ${s.maxGustMph} mph) from ${s.windDirsToday}. Supported launch winds: ${s.supportedDirectionsText}.`,
+            bestWindow: s.bestWindow || 'Check hourly',
+            reasoning: `Daylight winds averaging ${s.avgWindMph} mph (gusts ${s.maxGustMph} mph) from ${s.windDirsToday}. Supported launch winds: ${s.supportedDirectionsText}.${issueNote}`,
             recommendedMode: mode,
             isStarred: s.starred,
         };
     });
 
-    // Sort GO first, then starred, then MARGINAL
+    // Sort GO first, then MARGINAL, then NO_GO; tie-break by starred
     const ratingOrder = { GO: 0, MARGINAL: 1, NO_GO: 2 };
     rankings.sort((a, b) => {
         const rDiff = (ratingOrder[a.rating] ?? 2) - (ratingOrder[b.rating] ?? 2);
@@ -451,7 +512,9 @@ export function buildRuleBasedRegionalBrief(sitesData = []) {
     return {
         regionHeadline: top.rating === 'GO'
             ? `Promising flying conditions today led by ${top.siteName}.`
-            : `Mixed regional conditions today — check wind limits carefully at ${top.siteName}.`,
+            : top.rating === 'MARGINAL'
+                ? `Marginal regional conditions today — monitor wind limits carefully at ${top.siteName}.`
+                : `Unfavorable flying conditions across nearby launches today — wait for a cleaner window.`,
         siteOfDay: top.siteName,
         rankings,
         overallSafetyNote: 'Always verify live windsock and local pilot reports at launch before flying.',
@@ -480,21 +543,19 @@ export async function getRegionalComparativeVerdict(
         return baseline;
     }
 
-    const certLabels = { student: 'Student', p2: 'P2 (Novice)', p3: 'P3 (Intermediate)', p4: 'P4 (Advanced)', comp: 'Competition' };
-    const styleLabels = { thermal: 'Thermalling', ridge: 'Ridge Soaring', xc: 'Cross Country', hike: 'Hike & Fly' };
-
     let pilotProfileBlock = '';
     if (pilotProfile && pilotProfile.certification) {
-        const cert = certLabels[pilotProfile.certification] || pilotProfile.certification;
-        const styleFlags = Array.isArray(pilotProfile.flyingStyle) ? pilotProfile.flyingStyle : [pilotProfile.flyingStyle].filter(Boolean);
-        const styleStr = styleFlags.map(s => styleLabels[s] || s).join(', ');
+        const cert = CERT_LABELS[pilotProfile.certification] || pilotProfile.certification;
+        const styleStr = normalizeFlyingStyle(pilotProfile.flyingStyle)
+            .map(s => STYLE_LABELS[s] || s)
+            .join(', ') || 'General';
         pilotProfileBlock = `\n\nPILOT PROFILE: This brief is for a ${cert} pilot focused on ${styleStr}. Weight site recommendations accordingly — prioritize calmer, more forgiving sites for beginners; technical, high-quality sites for advanced pilots.`;
     }
 
     const siteSummaries = baseline.sitesSummary.map(s => `SITE: ${s.name}
 - Launch Altitude: ${s.altitude}ft ASL
 - Supported Directions: ${s.supportedDirectionsText}
-- Today's Summary: avg wind ${s.avgWindMph} mph from ${s.windDirsToday}, max gusts ${s.maxGustMph} mph
+- Today's Summary: avg wind ${s.avgWindMph} mph from ${s.windDirsToday}, max gusts ${s.maxGustMph} mph (Rule Rating: ${s.ruleRating})
 - Site Types: ${JSON.stringify(s.siteTypes)}
 ${s.starred ? '- User Preference: This is a STARRED/FAVORITE site by the user.' : ''}`).join('\n---\n');
 
@@ -522,7 +583,7 @@ Respond with ONLY a valid JSON object:
       "rating": "GO" | "MARGINAL" | "NO_GO",
       "bestWindow": "e.g. 1pm-4pm",
       "reasoning": "1 sentence explanation",
-      "recommendedMode": "ridgeSoaring" | "thermaling" | "sledRide"
+      "recommendedMode": "ridgeSoaring" | "thermaling" | "sledRide" | "noFly"
     }
   ],
   "overallSafetyNote": "Important regional safety advisory"

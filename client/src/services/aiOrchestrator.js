@@ -1,7 +1,13 @@
 import { getAIModel } from '../utils/aiHeaders.jsx';
 import { generateStructuredJson, generateChatStream } from './webAiEngine.js';
+import {
+  formatSupportedWindDirections,
+  formatCompactPilotLabel,
+  getPilotThresholdGuidance,
+  profileCacheKey,
+} from '../../../shared/pilotProfile.js';
 
-const VERDICT_CACHE_PREFIX = 'skypilot_webai_verdict_v2:';
+const VERDICT_CACHE_PREFIX = 'skypilot_webai_verdict_v3:';
 const VERDICT_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
 
 function getCachedLocalVerdict(cacheKey) {
@@ -48,9 +54,11 @@ export async function generateLocalWeeklyVerdicts(site, days, pilotProfile = nul
   }
 
   const requestedModelId = getAIModel('webai');
-  const certLevel = pilotProfile?.rating || pilotProfile?.certificationLevel || 'P3';
+  const pilotLabel = formatCompactPilotLabel(pilotProfile);
+  const thresholdGuidance = getPilotThresholdGuidance(pilotProfile?.certification);
+  const profileKey = profileCacheKey(pilotProfile);
   const siteKey = `${Number(site?.lat || 0).toFixed(2)},${Number(site?.lng || 0).toFixed(2)}`;
-  const cacheKey = `${siteKey}:${days[0]?.date}:${certLevel}:${requestedModelId}`;
+  const cacheKey = `${siteKey}:${days[0]?.date}:${profileKey}:${requestedModelId}`;
 
   const cached = getCachedLocalVerdict(cacheKey);
   if (cached && cached.aiVerdicts) {
@@ -82,15 +90,13 @@ export async function generateLocalWeeklyVerdicts(site, days, pilotProfile = nul
     })
     .join('\n');
 
-  const idealDirs =
-    site?.windDirections && Object.keys(site.windDirections).length > 0
-      ? Object.keys(site.windDirections).join(',')
-      : 'Any';
+  const supportedDirs = formatSupportedWindDirections(site?.windDirections);
 
   const systemPrompt =
     'You are SkyPilot AI, an expert paragliding meteorologist. Return ONLY valid JSON with no markdown fences.';
 
-  const userPrompt = `Analyze 7-day paragliding conditions for ${site?.name || 'Launch Site'} (alt:${site?.altitude || 0}ft, idealWinds:${idealDirs}, pilot:${certLevel}).
+  const userPrompt = `Analyze 7-day paragliding conditions for ${site?.name || 'Launch Site'} (alt:${site?.altitude || 0}ft, supportedLaunchWinds:${supportedDirs}, pilot:${pilotLabel}).
+Pilot Guidance: ${thresholdGuidance}
 Forecast summary:
 ${compactDays}
 
@@ -173,7 +179,8 @@ export async function generateLocalRegionalBrief(sitesSummary, pilotProfile = nu
   }
 
   const requestedModelId = getAIModel('webai');
-  const certLevel = pilotProfile?.rating || pilotProfile?.certificationLevel || 'P3';
+  const pilotLabel = formatCompactPilotLabel(pilotProfile);
+  const thresholdGuidance = getPilotThresholdGuidance(pilotProfile?.certification);
 
   const compactSites = sitesSummary
     .map(
@@ -185,7 +192,8 @@ export async function generateLocalRegionalBrief(sitesSummary, pilotProfile = nu
   const systemPrompt =
     'You are an expert paragliding safety officer writing a concise regional morning briefing. Return ONLY valid JSON.';
 
-  const userPrompt = `Pilot certification: ${certLevel}.
+  const userPrompt = `Pilot Profile: ${pilotLabel}.
+Pilot Guidance: ${thresholdGuidance}
 Today's regional site conditions:
 ${compactSites}
 
@@ -315,7 +323,7 @@ export async function runLocalChatAgent({
         const siteListStr = sites
           .map(
             (s) =>
-              `${s.name} (${s.distanceKm ?? '?'}km away, alt ${s.altitude}ft, ideal winds: ${Object.keys(s.windDirections || {}).join('/') || 'Any'})`
+              `${s.name} (${s.distanceFromSearch ?? '?'}km away, alt ${s.altitude}ft, supported winds: ${formatSupportedWindDirections(s.windDirections)})`
           )
           .join('; ');
 
@@ -330,11 +338,12 @@ export async function runLocalChatAgent({
 
   emitStep('Running on-device AI model ✨');
 
-  const certLevel = pilotProfile?.rating || pilotProfile?.certificationLevel || 'P3 (Intermediate)';
-  const wingType = pilotProfile?.wingClass || pilotProfile?.wingType || 'EN-B';
+  const pilotLabel = formatCompactPilotLabel(pilotProfile);
+  const thresholdGuidance = getPilotThresholdGuidance(pilotProfile?.certification);
 
   const systemPrompt = `You are SkyPilot, a safety-first paragliding weather & site advisor running 100% locally in the pilot's browser.
-Pilot Profile: ${certLevel}, Wing: ${wingType}.
+Pilot Profile: ${pilotLabel}.
+Guidance: ${thresholdGuidance}
 ${contextBlock ? `\nLIVE TELEMETRY CONTEXT:\n${contextBlock}\n` : ''}
 Provide concise, actionable, safety-oriented advice with wind speeds in mph and specific launch windows when available.`;
 

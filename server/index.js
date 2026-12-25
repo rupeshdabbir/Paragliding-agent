@@ -22,6 +22,17 @@ import validateRouter from './routes/validate.js';
 const app = express();
 const PORT = process.env.PORT || 3001;
 
+// Trust first proxy (Vercel / reverse proxy) so rate limiting uses real client IP
+app.set('trust proxy', 1);
+
+// Basic security headers
+app.use((req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    next();
+});
+
 // Middleware
 app.use(cors({
     origin: process.env.NODE_ENV === 'production'
@@ -74,7 +85,7 @@ app.use((err, req, res, next) => {
     });
 });
 
-if (process.env.NODE_ENV !== 'production') {
+if (process.env.NODE_ENV !== 'production' && process.env.NODE_ENV !== 'test') {
     app.listen(PORT, () => {
         console.log(`\n🪂 SkyPilot API running at http://localhost:${PORT}`);
         console.log(`   Gemini: ${process.env.GEMINI_API_KEY ? '✅ configured' : '❌ GEMINI_API_KEY missing'}`);

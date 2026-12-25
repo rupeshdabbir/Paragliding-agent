@@ -5,6 +5,7 @@ import { Wind, Map as MapIcon, RefreshCw, AlertTriangle } from 'lucide-react';
 import { NavLink } from 'react-router-dom';
 import { getAIHeaders, isWebAIActive } from '../utils/aiHeaders.jsx';
 import { generateLocalRegionalBrief } from '../services/aiOrchestrator.js';
+import { trackEvent } from '../utils/analytics.js';
 
 export default function BriefPage() {
     const { location, loading: locLoading, requestLocation } = useGeolocation();
@@ -17,9 +18,7 @@ export default function BriefPage() {
         setLoading(true);
         setError(null);
         try {
-            import('posthog-js').then(({ default: posthog }) => {
-                posthog.capture('brief_requested');
-            });
+            trackEvent('brief_requested');
             const aiHeaders = getAIHeaders();
             const pilotProfile = localStorage.getItem('skypilot_pilot_profile') || '';
             const favorites = localStorage.getItem('skypilot_favorites') || '[]';

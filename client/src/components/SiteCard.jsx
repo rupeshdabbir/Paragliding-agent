@@ -54,7 +54,7 @@ export default function SiteCard({ site, analysis, weather, defaultExpanded = fa
                             )}
                             {site.distanceFromSearch > 0 && (
                                 <span style={{ fontSize: '0.75rem', color: 'var(--color-text-dim)' }}>
-                                    {(site.distanceFromSearch / 1000).toFixed(1)} km away
+                                    {Math.round(site.distanceFromSearch)} km away
                                 </span>
                             )}
                         </div>

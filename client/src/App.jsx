@@ -5,6 +5,7 @@ import Chat from './pages/Chat.jsx';
 import MapView from './pages/MapView.jsx';
 import BriefPage from './pages/BriefPage.jsx';
 import OnboardingStepper from './components/OnboardingStepper.jsx';
+import ErrorBoundary from './components/ErrorBoundary.jsx';
 import { ThemeProvider } from './context/ThemeContext.jsx';
 import { hasActiveKey } from './utils/aiHeaders.jsx';
 
@@ -21,14 +22,16 @@ export default function App() {
 
     return (
         <ThemeProvider>
-            <Navbar />
-            <Routes>
-                <Route path="/" element={<MapView />} />
-                <Route path="/brief" element={<BriefPage />} />
-                <Route path="/chat" element={<Chat />} />
-                <Route path="*" element={<Navigate to="/" replace />} />
-            </Routes>
-            {needsOnboarding && <OnboardingStepper onComplete={() => setNeedsOnboarding(false)} />}
+            <ErrorBoundary>
+                <Navbar />
+                <Routes>
+                    <Route path="/" element={<MapView />} />
+                    <Route path="/brief" element={<BriefPage />} />
+                    <Route path="/chat" element={<Chat />} />
+                    <Route path="*" element={<Navigate to="/" replace />} />
+                </Routes>
+                {needsOnboarding && <OnboardingStepper onComplete={() => setNeedsOnboarding(false)} />}
+            </ErrorBoundary>
         </ThemeProvider>
     );
 }

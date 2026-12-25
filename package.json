@@ -1,15 +1,17 @@
 {
     "name": "paragliding-agent",
-    "version": "10.2.0",
+    "version": "10.3.0",
     "private": true,
+    "type": "module",
     "scripts": {
         "dev": "concurrently \"npm run dev:server\" \"npm run dev:client\"",
         "dev:server": "cd server && npm run dev",
         "dev:client": "cd client && npm run dev",
         "build": "cd client && npm run build",
         "start": "cd server && npm run start",
+        "check": "node scripts/guardrails.mjs",
         "test": "cd server && npm test",
-        "verify": "npm test && npm run build"
+        "verify": "npm run check && npm test && npm run build"
     },
     "devDependencies": {
         "concurrently": "^9.1.0"

@@ -1,8 +1,9 @@
 import { Sparkles, Wind, MapPin, TrendingUp, Clock, ChevronRight, AlertCircle, Info, Star } from 'lucide-react';
 import { FlyabilityBadge } from './FlyabilityBadge.jsx';
-import { NavLink } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 
 export default function MorningBrief({ data, loading }) {
+    const navigate = useNavigate();
     if (!data) return null;
 
     const { regionHeadline, siteOfDay, rankings, overallSafetyNote, usedModel } = data;
@@ -78,7 +79,7 @@ export default function MorningBrief({ data, loading }) {
                         padding: '30px',
                         position: 'relative',
                         background: 'linear-gradient(135deg, var(--color-bg-card), var(--color-bg-secondary))',
-                        boxShadow: 'var(--elevation-lg)',
+                        boxShadow: 'var(--color-elevation-lg)',
                         overflow: 'hidden'
                     }}>
                         {/* Glow effect */}
@@ -138,7 +139,7 @@ export default function MorningBrief({ data, loading }) {
                         </div>
 
                         <button
-                            onClick={() => window.location.href = `/?search=${encodeURIComponent(topSite.siteName)}`}
+                            onClick={() => navigate(`/?search=${encodeURIComponent(topSite.siteName)}`)}
                             className="btn btn-primary"
                             style={{ marginTop: '30px', width: '100%', justifyContent: 'center' }}
                         >
@@ -176,7 +177,7 @@ export default function MorningBrief({ data, loading }) {
                                     transition: 'all 0.2s ease',
                                     borderLeft: `3px solid ${site.rating === 'GO' ? 'var(--color-go)' : site.rating === 'MARGINAL' ? 'var(--color-marginal)' : 'transparent'}`
                                 }}
-                                onClick={() => window.location.href = `/?search=${encodeURIComponent(site.siteName)}`}
+                                onClick={() => navigate(`/?search=${encodeURIComponent(site.siteName)}`)}
                                 onMouseEnter={e => { e.currentTarget.style.background = 'var(--color-surface-3)'; e.currentTarget.style.transform = 'translateX(4px)'; }}
                                 onMouseLeave={e => { e.currentTarget.style.background = 'var(--color-glass-subtle-bg)'; e.currentTarget.style.transform = 'translateX(0)'; }}
                             >

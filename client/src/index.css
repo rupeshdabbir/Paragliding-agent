@@ -1,11 +1,12 @@
 /* ============================================================
    SkyPilot Design System v2 — Bold, Mobile-First, Premium
+   Fonts are loaded via <link> in client/index.html to avoid duplicate fetches.
    ============================================================ */
-
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=Space+Grotesk:wght@400;500;600;700&display=swap');
 
 /* ---------- CSS Variables ---------- */
 :root {
+  color-scheme: dark;
+
   /* Core palette */
   --color-bg: #080d1a;
   --color-bg-secondary: #0d1528;
@@ -35,6 +36,7 @@
   --color-surface-1: #080d1a;
   --color-surface-2: rgba(13, 21, 40, 0.80);
   --color-surface-3: rgba(255, 255, 255, 0.04);
+  --color-surface-4: rgba(255, 255, 255, 0.09);
   --color-surface-overlay: rgba(6, 10, 20, 0.97);
 
   /* Semantic text tokens (dark defaults) */
@@ -110,6 +112,8 @@
 
 /* ---------- Light theme overrides — "Bright clear-sky day" ---------- */
 :root[data-theme="light"] {
+  color-scheme: light;
+
   /* Page: pale sky blue (like looking up through frosted glass) */
   --color-bg: #dff0fa;
   --color-bg-secondary: #cce7f7;
@@ -125,6 +129,7 @@
   --color-surface-1: #dff0fa;
   --color-surface-2: #ffffff;
   --color-surface-3: rgba(0, 0, 0, 0.04);
+  --color-surface-4: rgba(0, 0, 0, 0.09);
   --color-surface-overlay: #ffffff;
 
   /* Text — dark navy for maximum contrast on white/sky */

@@ -3,6 +3,7 @@ import { getSites } from '../tools/getSites.js';
 import { getExtendedWeather } from '../tools/getWeather.js';
 import { degreesToCardinal, getSiteWindScore, isWindSpeedFlyable, scoreFlyingConditions } from '../utils/windUtils.js';
 import { getAiWeeklyVerdicts } from '../services/aiVerdict.js';
+import { parseCoordinates, parseAIRequestHeaders, parsePilotProfileHeader } from '../utils/validation.js';
 
 const router = express.Router();
 
@@ -23,13 +24,15 @@ router.get('/', async (req, res) => {
         siteTypes,
         models = 'best_match',
     } = req.query;
-    if (!lat || !lng) return res.status(400).json({ error: 'lat and lng are required' });
+    const coords = parseCoordinates(lat, lng);
+    if (coords.error) return res.status(400).json({ error: coords.error });
 
-    const fLat = parseFloat(lat);
-    const fLng = parseFloat(lng);
+    const fLat = coords.lat;
+    const fLng = coords.lng;
 
-    const weatherLat = siteLat ? parseFloat(siteLat) : fLat;
-    const weatherLng = siteLng ? parseFloat(siteLng) : fLng;
+    const weatherCoords = (siteLat && siteLng) ? parseCoordinates(siteLat, siteLng) : coords;
+    const weatherLat = weatherCoords.error ? fLat : weatherCoords.lat;
+    const weatherLng = weatherCoords.error ? fLng : weatherCoords.lng;
 
     try {
         // Parse optional client-supplied site metadata so forecast works even if site lookup degrades
@@ -179,21 +182,19 @@ router.get('/', async (req, res) => {
             };
         });
 
-        const apiKey = req.headers['x-ai-api-key'] || req.headers['x-gemini-api-key'] || null;
-        const provider = (req.headers['x-ai-provider'] || 'gemini').toLowerCase();
-        const preferredModel = req.headers['x-ai-model'] || null;
-        let pilotProfile = null;
-        const profileHeader = req.headers['x-pilot-profile'];
-        if (profileHeader && profileHeader.trim()) {
-            try { pilotProfile = JSON.parse(profileHeader); } catch { /* ignore */ }
-        }
+        const { apiKey, provider, preferredModel } = parseAIRequestHeaders(req);
+        const pilotProfile = parsePilotProfileHeader(req);
 
         // Only run server-side LLM when a cloud BYOK key is present and provider is not client-side webai
         const aiVerdicts = (site && apiKey && provider !== 'webai')
             ? await getAiWeeklyVerdicts(site, rawWeather, apiKey, pilotProfile, provider, preferredModel)
             : null;
 
-        const today = new Date().toISOString().slice(0, 10);
+        // Derive today's date from Open-Meteo's site-local timestamp (not server UTC)
+        const today =
+            rawWeather.current?.time?.slice(0, 10) ||
+            days[0]?.date ||
+            new Date().toISOString().slice(0, 10);
         const aiVerdict = aiVerdicts?.[today] || null;
 
         res.json({

@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
+import { useSearchParams } from 'react-router-dom';
 import { MapContainer, TileLayer, Marker, Popup, Circle, useMap } from 'react-leaflet';
 import L from 'leaflet';
 import {
@@ -18,6 +19,7 @@ import { useGeolocation } from '../hooks/useGeolocation.js';
 import { useChat } from '../hooks/useChat.js';
 import { useTheme } from '../context/ThemeContext.jsx';
 import { hasActiveKey, getAIModel, getAIProvider } from '../utils/aiHeaders.jsx';
+import { trackEvent } from '../utils/analytics.js';
 
 // ─── Suggested prompts ───────────────────────────────────────────────────────
 const SUGGESTED_PROMPTS = [
@@ -354,7 +356,7 @@ function ChatDrawer({ open, onClose, location, contextSite, isMobile, chatWidthP
                         </div>
                         <h3 style={{ fontFamily: 'var(--font-heading)', fontSize: '1.4rem', fontWeight: 800, color: 'var(--color-text-heading)', margin: '0 0 12px 0' }}>Wake SkyPilot</h3>
                         <p style={{ fontSize: '0.9rem', color: 'var(--color-text-muted)', lineHeight: 1.6, marginBottom: 30, maxWidth: 320 }}>
-                            Provide your free API key to unlock personalized flying advice, real-time wind analysis, and site recommendations.
+                            Enable 100% free On-Device WebAI or connect a Cloud API key to unlock personalized flying advice, real-time wind analysis, and site recommendations.
                         </p>
                         <button
                             onClick={() => window.dispatchEvent(new Event('open-settings'))}
@@ -369,7 +371,7 @@ function ChatDrawer({ open, onClose, location, contextSite, isMobile, chatWidthP
                             onMouseEnter={e => e.currentTarget.style.transform = 'translateY(-2px)'}
                             onMouseLeave={e => e.currentTarget.style.transform = 'translateY(0)'}
                         >
-                            <Key size={16} /> Connect API Key
+                            <Key size={16} /> Choose AI Engine
                         </button>
                     </div>
                 ) : null}
@@ -547,6 +549,7 @@ function MobileForecaseSheet({ site, onClose, chatContextSite, setChatContextSit
 // ─── Main MapView ─────────────────────────────────────────────────────────────
 export default function MapView() {
     const { theme } = useTheme();
+    const [searchParams, setSearchParams] = useSearchParams();
     const { location, loading: locLoading, requestLocation } = useGeolocation();
     const isMobile = useIsMobile();
     const [sites, setSites] = useState([]);
@@ -597,8 +600,8 @@ export default function MapView() {
     const handleVerdictReady = useCallback((aiVerdict, aiVerdicts) => {
         setSiteAiVerdict(aiVerdict);
         if (!aiVerdict || aiVerdict._fallback) return;
-        const today = new Date().toISOString().slice(0, 10);
-        const todayRating = aiVerdicts?.[today]?.rating || aiVerdict?.rating;
+        const firstDate = aiVerdict.date || Object.keys(aiVerdicts || {}).sort()[0];
+        const todayRating = aiVerdict?.rating || (firstDate ? aiVerdicts?.[firstDate]?.rating : null);
         if (!todayRating) return;
         setSites(prev => prev.map(s =>
             (s.lat === selectedSite?.lat && s.lng === selectedSite?.lng)
@@ -713,6 +716,29 @@ export default function MapView() {
         }
     }, []);
 
+    // Handle deep links like /?search=Mussel%20Rock (e.g. from Morning Brief "View on Map")
+    const searchQueryParam = searchParams.get('search');
+    useEffect(() => {
+        if (!searchQueryParam || searchQueryParam.trim().length < 2) return;
+        const controller = new AbortController();
+        const q = searchQueryParam.trim();
+        fetch(`/api/search?q=${encodeURIComponent(q)}&limit=5`, { signal: controller.signal })
+            .then((res) => (res.ok ? res.json() : null))
+            .then((data) => {
+                const match = data?.results?.[0];
+                if (match?.lat && match?.lng) {
+                    handleSiteSearchSelect(match);
+                }
+                const next = new URLSearchParams(searchParams);
+                next.delete('search');
+                setSearchParams(next, { replace: true });
+            })
+            .catch((err) => {
+                if (err.name !== 'AbortError') console.warn('[MapView] Deep-link search failed:', err.message);
+            });
+        return () => controller.abort();
+    }, [searchQueryParam, handleSiteSearchSelect, searchParams, setSearchParams]);
+
     useEffect(() => {
         if (location) {
             setMapCenter([location.lat, location.lng]);
@@ -726,9 +752,7 @@ export default function MapView() {
         setLoadingSites(true); setSites([]); setSelectedSite(null); setSearchedSite(null);
         setShowSearchHere(false);
         try {
-            import('posthog-js').then(({ default: posthog }) => {
-                posthog.capture('sites_fetched', { distance: dist });
-            });
+            trackEvent('sites_fetched', { distance: dist });
             const distKm = (dist * 1.60934).toFixed(1);
             const res = await fetch(`/api/sites?lat=${loc.lat}&lng=${loc.lng}&distance=${distKm}&limit=20`);
             if (!res.ok) throw new Error('Failed');

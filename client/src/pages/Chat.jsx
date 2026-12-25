@@ -4,6 +4,7 @@ import { useChat } from '../hooks/useChat.js';
 import { useGeolocation } from '../hooks/useGeolocation.js';
 import ChatMessage, { ThinkingIndicator } from '../components/ChatMessage.jsx';
 import { usePilotProfile } from '../hooks/usePilotProfile.js';
+import { getAIProvider, getAIModel, getProviderLabel, getModelMeta } from '../utils/aiHeaders.jsx';
 
 const SUGGESTED_PROMPTS = [
     { text: 'Can I fly today near me?', icon: '📍', category: 'Conditions' },
@@ -20,8 +21,27 @@ export default function Chat() {
     const [useLocation, setUseLocation] = useState(false);
     const { location, loading: locLoading, requestLocation } = useGeolocation();
     const { hasProfile, summary: profileSummary } = usePilotProfile();
+    const [activeEngineLabel, setActiveEngineLabel] = useState(() => {
+        const provider = getAIProvider();
+        const meta = getModelMeta(provider, getAIModel(provider));
+        return meta?.shortLabel || getProviderLabel(provider);
+    });
     const messagesEndRef = useRef(null);
     const inputRef = useRef(null);
+
+    useEffect(() => {
+        const sync = () => {
+            const provider = getAIProvider();
+            const meta = getModelMeta(provider, getAIModel(provider));
+            setActiveEngineLabel(meta?.shortLabel || getProviderLabel(provider));
+        };
+        window.addEventListener('ai-config-changed', sync);
+        window.addEventListener('storage', sync);
+        return () => {
+            window.removeEventListener('ai-config-changed', sync);
+            window.removeEventListener('storage', sync);
+        };
+    }, []);
 
     useEffect(() => {
         messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -225,11 +245,19 @@ export default function Chat() {
                             {hasProfile ? profileSummary : 'Set Pilot Profile'}
                         </button>
 
-                        {/* Powered by tag */}
-                        <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 5, fontSize: '0.7rem', color: 'var(--color-text-faint)' }}>
+                        {/* Powered by tag (dynamic active AI engine) */}
+                        <button
+                            onClick={() => window.dispatchEvent(new Event('open-settings'))}
+                            title="Switch AI model or provider"
+                            style={{
+                                marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 5,
+                                fontSize: '0.7rem', color: 'var(--color-text-dim)',
+                                background: 'transparent', border: 'none', cursor: 'pointer', padding: '2px 6px', borderRadius: 6,
+                            }}
+                        >
                             <Sparkles size={10} />
-                            Powered by Gemini
-                        </div>
+                            Powered by {activeEngineLabel}
+                        </button>
                     </div>
 
                     {/* Text input */}

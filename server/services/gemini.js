@@ -3,6 +3,7 @@ import { getWeatherDeclaration, getWeather } from '../tools/getWeather.js';
 import { analyzeFlyingConditionsDeclaration, analyzeFlyingConditions } from '../tools/analyzeFlyingConditions.js';
 import { getGenAI } from '../utils/geminiClient.js';
 import { getProviderFallbackChain, isFallbackEligibleError } from '../config/aiCatalog.js';
+import { buildPilotProfilePromptBlock } from '../../shared/pilotProfile.js';
 
 export const SYSTEM_PROMPT = `You are SkyPilot, an expert AI assistant and paragliding coach. You help pilots and enthusiasts determine if conditions are safe to fly at paragliding sites near them.
 
@@ -44,35 +45,9 @@ Remember: YOU are the expert. Don't be overly cautious or hedge excessively — 
  * Build pilot profile guidance block for system prompt.
  */
 export function buildPilotProfileBlock(pilotProfile) {
-    if (!pilotProfile) return '';
-    const { certification, flyingStyle, wingType, experience } = pilotProfile;
-    if (!certification || !flyingStyle || !wingType || !experience) return '';
-
-    const certLabels = { student: 'Student (in training)', p2: 'P2 (Novice)', p3: 'P3 (Intermediate)', p4: 'P4 (Advanced)', comp: 'Competition-level' };
-    const styleLabels = { thermal: 'Thermalling', ridge: 'Ridge Soaring', xc: 'Cross Country (XC)', hike: 'Hike & Fly' };
-    const wingLabels = { a: 'Beginner (A-class)', b: 'Intermediate (B-class)', c: 'Advanced (C/D-class)' };
-    const expLabels = { lt50: 'Under 50 hours', '50_200': '50–200 hours', '200_500': '200–500 hours', gt500: '500+ hours' };
-
-    const styleFlags = Array.isArray(flyingStyle) ? flyingStyle : [flyingStyle].filter(Boolean);
-    const styleStr = styleFlags.map(s => styleLabels[s] || s).join(', ');
-
-    let thresholdGuidance = '';
-    if (certification === 'student' || certification === 'p2') {
-        thresholdGuidance = 'Apply CONSERVATIVE thresholds. Flag MARGINAL when winds exceed 10 mph and NO-GO when winds exceed 13 mph or gusts exceed 15 mph. Recommend supervised flying and add explicit safety warnings. Keep advice simple and focus on safety first.';
-    } else if (certification === 'p3') {
-        thresholdGuidance = 'Apply STANDARD thresholds. Provide nuanced analysis, identify ideal learning windows for skill-building, and explain weather patterns in moderate detail.';
-    } else if (certification === 'p4' || certification === 'comp') {
-        thresholdGuidance = 'Apply EXPERIENCED thresholds. Include XC route analysis, thermal cycle strength, optimal launch timing for maximum altitude gain, and advanced atmospheric considerations including convergence, rotors, and wave lift potential.';
-    }
-
-    return `
-
-PILOT PROFILE — Personalize your entire response for this specific pilot:
-- Certification Level: ${certLabels[certification] || certification}
-- Primary Flying Style: ${styleStr}
-- Wing Type: ${wingLabels[wingType] || wingType}
-- Experience: ${expLabels[experience] || experience}
-- Analysis Guidance: ${thresholdGuidance}
+    const base = buildPilotProfilePromptBlock(pilotProfile);
+    if (!base) return '';
+    return `${base}
 Adjust your tone, safety callouts, wind thresholds, and recommendations to match this pilot's exact skill level. A beginner needs conservative, safety-first advice. An advanced P4 pilot benefits from technical detail, XC potential analysis, and nuanced atmospheric assessment.`;
 }
 

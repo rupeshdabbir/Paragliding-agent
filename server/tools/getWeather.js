@@ -108,7 +108,7 @@ export async function getWeather({ lat, lng, timezone = 'auto', models = 'best_m
             weatherCode: slice(data.hourly?.weather_code),
         },
         units: {
-            windSpeed: 'km/h',
+            windSpeed: 'mph',
             temperature: '°C',
             visibility: 'm',
             precipitation: 'mm/h',
