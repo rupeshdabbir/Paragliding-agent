@@ -46,17 +46,18 @@ npm run verify
   - `types.d.ts`: Canonical shared TypeScript interfaces (`tsc --noEmit` via root `tsconfig.json`).
 - **`server/` (Express Backend, port `3001` — see [`server/AGENTS.md`](./server/AGENTS.md))**
   - `schemas/contracts.js`: Runtime Zod schemas validating AI JSON verdicts, regional briefs, and chat payloads.
-  - `routes/`: `sites.js` (per-site batched weather), `forecast.js` (soaring/shear telemetry + 7-day verdicts), `brief.js`, `weather.js`, `search.js`, `chat.js` (`POST /api/chat` + SSE `POST /api/chat/stream`), `validate.js`, `models.js` (live cloud model discovery).
-  - `tools/`: `getSites.js` (3-tier resilient site discovery), `getWeather.js` (Open-Meteo multi-altitude `mph`, soaring vars, & `getBatchWeather`), `analyzeFlyingConditions.js`.
-  - `services/`: `aiVerdict.js` (bounded `NodeCache` 7-day verdicts + regional brief), `modelDiscovery.js` (live `/models` discovery + ranking across all cloud providers), `gemini.js` (`@google/genai` SDK), `cache.js`.
-  - `utils/`: `windUtils.js` (deterministic flyability, gust spread, vertical wind shear, LCL cloudbase, & CAPE/thermal engine), `aiClient.js` (multi-provider tool-calling + streaming + fallback chains), `modelHealth.js` (per-key smart cooldown & free-tier adaptive fallback circuit breaker), `telemetry.js` (`x-request-id` + structured JSON logs), `geminiClient.js`, `validation.js`.
+  - `routes/`: `sites.js` (per-site batched weather), `forecast.js` (instant `?skipAi=1` weather/soaring + decoupled async `POST /api/forecast/verdict`), `brief.js` (batched weather + cached regional brief), `weather.js`, `search.js`, `chat.js` (`POST /api/chat` + SSE `POST /api/chat/stream`), `validate.js`, `models.js` (live cloud model discovery).
+  - `tools/`: `getSites.js` (3-tier resilient site discovery), `getWeather.js` (Open-Meteo multi-altitude `mph`, soaring vars, & `getBatchWeather`), `analyzeFlyingConditions.js` (fast deterministic batched soaring/shear tool — never spawns nested LLM calls).
+  - `services/`: `aiVerdict.js` (bounded `NodeCache` 7-day verdicts + 2h regional brief cache, Gemini `low` thinking), `modelDiscovery.js` (live `/models` discovery + ranking across all cloud providers), `gemini.js` (`@google/genai` SDK), `cache.js`.
+  - `utils/`: `windUtils.js` (deterministic flyability, gust spread, vertical wind shear, LCL cloudbase, & CAPE/thermal engine), `aiClient.js` (unified `runWithSmartFallback`, `executeToolCall`, & multi-provider streaming adapters), `modelHealth.js` (per-key smart cooldown & free-tier adaptive fallback circuit breaker), `telemetry.js` (`x-request-id` + structured JSON logs), `geminiClient.js`, `validation.js`.
   - `test/skypilot.test.js`: Automated unit, domain safety, Zod contract, and live HTTP route suite.
 - **`e2e/skypilot.spec.ts` & `playwright.config.mjs`**: Headless Chromium Playwright E2E regression tests (map + forecast, SSE streaming, DevTools resize, AI Model Studio `<dialog>`, zero console/page errors).
 - **`client/` (React + Vite + PWA Frontend, port `5173` — see [`client/AGENTS.md`](./client/AGENTS.md))**
+  - `src/context/`: `ThemeContext.jsx`, `AppConfigContext.jsx` (unified client state for AI provider/model, favorites, & global modals).
   - `src/utils/aiHeaders.jsx` & `src/utils/analytics.js`: Client AI catalog wrapper, live model cache, `localStorage` helpers, and unified PostHog wrapper.
   - `src/services/`: `webAiCapabilities.js`, `webAiEngine.js`, `aiOrchestrator.js`.
   - `src/workers/webLlmWorker.js`: Off-main-thread WebGPU worker (`@mlc-ai/web-llm`, excluded from initial PWA precache).
-  - `src/components/`: `AIModelStudio.jsx`, `SettingsModal.jsx` (native `<dialog>`), `OnboardingStepper.jsx`, `ErrorBoundary.jsx`, plus decomposed subcomponent directories `map/` (`MapHelpers`, `ChatDrawer`, `MobileForecastSheet`, `RadiusFilterControl`, `SitePopupContent`) and `forecast/` (`forecastConstants`, `AiVerdictCard`, `WeekHeatmap`, `DaySummaryCard`, `SoaringMetricsCard`, `WindAltBar`).
+  - `src/components/`: `AIModelStudio.jsx`, `SettingsModal.jsx` (native `<dialog>`), `OnboardingStepper.jsx`, `ChatPanel.jsx` (shared chat surface for drawer + `/chat`), `ErrorBoundary.jsx`, plus decomposed subcomponent directories `map/` (`MapHelpers`, `ChatDrawer`, `MobileForecastSheet`, `RadiusFilterControl`, `SitePopupContent`) and `forecast/` (`forecastConstants`, `AiVerdictCard`, `WeekHeatmap`, `DaySummaryCard`, `SoaringMetricsCard`, `WindAltBar`).
 - **`scripts/guardrails.mjs` & `.github/workflows/ci.yml`**: Automated guardrail suite run on every `npm run verify` and every PR.
 
 ## 4. Vibe-Coding Workflow

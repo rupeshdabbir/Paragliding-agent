@@ -25,12 +25,14 @@ import {
 } from '../components/map/MapHelpers.jsx';
 import { useGeolocation } from '../hooks/useGeolocation.js';
 import { useTheme } from '../context/ThemeContext.jsx';
+import { useAppConfig } from '../context/AppConfigContext.jsx';
 import { trackEvent } from '../utils/analytics.js';
 
 const MIN_MAP_WIDTH = 380;
 
 export default function MapView() {
     const { theme } = useTheme();
+    const { toggleFavorite, isFavorite } = useAppConfig();
     const [searchParams, setSearchParams] = useSearchParams();
     const { location, loading: locLoading, requestLocation } = useGeolocation();
     const isMobile = useIsMobile();
@@ -49,6 +51,7 @@ export default function MapView() {
     const [chatWidthPx, setChatWidthPx] = useState(440);
     const [chatContextSite, setChatContextSite] = useState(null);
     const [siteAiVerdict, setSiteAiVerdict] = useState(null);
+    const [siteLiveForecast, setSiteLiveForecast] = useState(null);
     const [searchedSite, setSearchedSite] = useState(null);
     const [showSearchHere, setShowSearchHere] = useState(false);
     const [viewportCenter, setViewportCenter] = useState(null);
@@ -62,30 +65,6 @@ export default function MapView() {
     const isDraggingChat = useRef(false);
     const dragStartXChat = useRef(0);
     const dragStartWChat = useRef(440);
-
-    const [favorites, setFavorites] = useState(() => {
-        try {
-            return JSON.parse(localStorage.getItem('skypilot_favorites') || '[]');
-        } catch {
-            return [];
-        }
-    });
-
-    useEffect(() => {
-        localStorage.setItem('skypilot_favorites', JSON.stringify(favorites));
-    }, [favorites]);
-
-    const toggleFavorite = useCallback((site) => {
-        setFavorites((prev) => {
-            const exists = prev.some((f) => f.id === site.id || (f.lat === site.lat && f.lng === site.lng));
-            if (exists) {
-                return prev.filter((f) => !(f.id === site.id || (f.lat === site.lat && f.lng === site.lng)));
-            }
-            return [...prev, site];
-        });
-    }, []);
-
-    const isFavorite = (site) => favorites.some((f) => f.id === site.id || (f.lat === site.lat && f.lng === site.lng));
 
     const handleVerdictReady = useCallback((aiVerdict, aiVerdicts) => {
         setSiteAiVerdict(aiVerdict);
@@ -277,6 +256,8 @@ export default function MapView() {
 
     const openSiteForecast = (site) => {
         setSelectedSite(site);
+        setSiteAiVerdict(null);
+        setSiteLiveForecast(null);
         setChatOpen(false);
     };
 
@@ -517,7 +498,7 @@ export default function MapView() {
                                 </span>
                                 <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
                                     <button
-                                        onClick={() => openChatPanel({ ...selectedSite, aiVerdict: siteAiVerdict })}
+                                        onClick={() => openChatPanel({ ...selectedSite, aiVerdict: siteAiVerdict, liveForecast: siteLiveForecast })}
                                         style={{
                                             display: 'flex', alignItems: 'center', gap: 5, padding: '5px 10px', borderRadius: 8,
                                             border: 'none', cursor: 'pointer', background: 'var(--color-sky-gradient)',
@@ -548,6 +529,7 @@ export default function MapView() {
                                 site={selectedSite}
                                 onClose={() => setSelectedSite(null)}
                                 onVerdictReady={handleVerdictReady}
+                                onForecastReady={setSiteLiveForecast}
                                 isFavorite={isFavorite(selectedSite)}
                                 onToggleFavorite={toggleFavorite}
                             />
@@ -575,7 +557,9 @@ export default function MapView() {
                             site={selectedSite}
                             onClose={() => setSelectedSite(null)}
                             siteAiVerdict={siteAiVerdict}
+                            siteLiveForecast={siteLiveForecast}
                             onVerdictReady={handleVerdictReady}
+                            onForecastReady={setSiteLiveForecast}
                             isFavorite={isFavorite(selectedSite)}
                             onToggleFavorite={toggleFavorite}
                             openChatPanel={openChatPanel}
@@ -615,7 +599,7 @@ export default function MapView() {
                             </button>
                             <button
                                 className="fab"
-                                onClick={() => openChatPanel(selectedSite ? { ...selectedSite, aiVerdict: siteAiVerdict } : null)}
+                                onClick={() => openChatPanel(selectedSite ? { ...selectedSite, aiVerdict: siteAiVerdict, liveForecast: siteLiveForecast } : null)}
                                 title="Ask SkyPilot"
                                 style={{ position: 'relative', right: 'unset', bottom: 'unset' }}
                             >
@@ -624,7 +608,7 @@ export default function MapView() {
                         </div>
                     ) : (
                         <button
-                            onClick={() => openChatPanel(selectedSite ? { ...selectedSite, aiVerdict: siteAiVerdict } : null)}
+                            onClick={() => openChatPanel(selectedSite ? { ...selectedSite, aiVerdict: siteAiVerdict, liveForecast: siteLiveForecast } : null)}
                             style={{
                                 position: 'absolute', right: 0, top: '50%', transform: 'translateY(-50%)', zIndex: 3000,
                                 background: 'var(--color-sky-gradient)', border: 'none', borderRadius: '12px 0 0 12px',

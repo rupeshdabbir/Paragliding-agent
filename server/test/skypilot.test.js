@@ -41,6 +41,7 @@ import {
 } from '../../shared/pilotProfile.js';
 import { getSites } from '../tools/getSites.js';
 import { buildRuleBasedRegionalBrief } from '../services/aiVerdict.js';
+import { buildContextStr } from '../services/gemini.js';
 import {
   parseGeminiModels,
   parseAnthropicModels,
@@ -272,6 +273,24 @@ describe('shared pilotProfile & safety formatters', () => {
     assert.ok(formatCompactPilotLabel(beginner).includes('P2 (Novice)'));
     assert.ok(getPilotThresholdGuidance('p2').includes('CONSERVATIVE'));
     assert.equal(profileCacheKey(beginner), 'p2_ridge-thermal_a_lt50');
+  });
+
+  it('injects live site telemetry into chat context while filtering out score-0 rotor directions', () => {
+    const ctx = buildContextStr({
+      name: 'Mussel Rock',
+      lat: 37.6669,
+      lng: -122.4939,
+      altitude: 180,
+      windDirections: { W: 2, NW: 2, E: 0 },
+      liveForecast: {
+        current: { time: '2026-12-25T13:00', windSpeed10m: 14, windGusts: 17, windDirection10m: 280, cloudCover: 15, precipitation: 0 },
+        soaring: { maxShearMph: 4, maxDirShiftDeg: 10, shearRisk: 'LOW', avgCloudbaseAglFt: 3200, maxBoundaryLayerFt: 3600, maxCape: 100 },
+        hourly: [{ hour: 13, windSpeed10m: 14, windGusts: 17, windDirectionCardinal: 'W', rating: 'GO' }],
+      },
+    });
+    assert.ok(ctx.includes('CURRENT SITE LIVE TELEMETRY'));
+    assert.ok(ctx.includes('W (ideal), NW (ideal)'));
+    assert.equal(ctx.includes('E ('), false);
   });
 });
 
@@ -667,5 +686,26 @@ describe('Express API Route Contracts (live ephemeral server)', () => {
       body: JSON.stringify({ provider: 'nonexistent' }),
     });
     assert.equal(bad.status, 400);
+  });
+
+  it('POST /api/forecast/verdict validates payload and returns null cleanly without cloud key', async () => {
+    const bad = await fetch(`${baseUrl}/api/forecast/verdict`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    assert.equal(bad.status, 400);
+
+    const noKey = await fetch(`${baseUrl}/api/forecast/verdict`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        site: { name: 'Mussel Rock', lat: 37.66, lng: -122.49 },
+        days: [{ date: '2026-12-25', avgWindMph: 14, maxGustMph: 17 }],
+      }),
+    });
+    assert.equal(noKey.status, 200);
+    const body = await noKey.json();
+    assert.equal(body.aiVerdict, null);
   });
 });

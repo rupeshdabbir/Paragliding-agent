@@ -1,46 +1,27 @@
-import { useState, useRef, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
-import { MessageSquare, Map, Wind, Search, X, Sun, Moon, Sparkles } from 'lucide-react';
-import { useTheme } from '../context/ThemeContext.jsx';
+import { Map, Wind, Sparkles } from 'lucide-react';
+import { useAppConfig } from '../context/AppConfigContext.jsx';
 import SettingsDropdown from './SettingsDropdown.jsx';
 import SettingsModal from './SettingsModal.jsx';
 import PilotProfileModal from './PilotProfileModal.jsx';
 
-export default function Navbar({ onSearchSelect }) {
+export default function Navbar() {
     const location = useLocation();
-    const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
-    const [isMobile, setIsMobile] = useState(false);
-    const [themeHover, setThemeHover] = useState(false);
-    const searchInputRef = useRef(null);
-    const { theme, toggleTheme } = useTheme();
-    const [settingsModalOpen, setSettingsModalOpen] = useState(false);
-    const [pilotProfileOpen, setPilotProfileOpen] = useState(false);
-
-    // Note: Auto-open Settings logic has been moved to App.jsx -> OnboardingStepper
-
-    useEffect(() => {
-        const handleOpenSettings = () => setSettingsModalOpen(true);
-        window.addEventListener('open-settings', handleOpenSettings);
-
-        const handleOpenPilotProfile = () => setPilotProfileOpen(true);
-        window.addEventListener('open-pilot-profile', handleOpenPilotProfile);
-
-        return () => {
-            window.removeEventListener('open-settings', handleOpenSettings);
-            window.removeEventListener('open-pilot-profile', handleOpenPilotProfile);
-        };
-    }, []);
+    const [isMobile, setIsMobile] = useState(() => window.innerWidth < 768);
+    const {
+        settingsOpen,
+        openSettings,
+        closeSettings,
+        profileOpen,
+        closeProfile,
+    } = useAppConfig();
 
     useEffect(() => {
         const check = () => setIsMobile(window.innerWidth < 768);
-        check();
         window.addEventListener('resize', check);
         return () => window.removeEventListener('resize', check);
     }, []);
-
-    useEffect(() => {
-        if (mobileSearchOpen) setTimeout(() => searchInputRef.current?.focus(), 150);
-    }, [mobileSearchOpen]);
 
     return (
         <nav className="navbar">
@@ -109,9 +90,9 @@ export default function Navbar({ onSearchSelect }) {
                 )}
 
                 {/* Settings Dropdown */}
-                <SettingsDropdown onOpenSettings={() => setSettingsModalOpen(true)} />
-                <SettingsModal open={settingsModalOpen} onClose={() => setSettingsModalOpen(false)} />
-                <PilotProfileModal open={pilotProfileOpen} onClose={() => setPilotProfileOpen(false)} />
+                <SettingsDropdown onOpenSettings={openSettings} />
+                <SettingsModal open={settingsOpen} onClose={closeSettings} />
+                <PilotProfileModal open={profileOpen} onClose={closeProfile} />
             </div>
         </nav>
     );

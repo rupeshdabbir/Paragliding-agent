@@ -31,6 +31,7 @@ router.get('/', async (req, res) => {
         windDirs,
         siteTypes,
         models = 'best_match',
+        skipAi = '0',
     } = req.query;
     const coords = parseCoordinates(lat, lng);
     if (coords.error) return res.status(400).json({ error: coords.error });
@@ -276,9 +277,11 @@ router.get('/', async (req, res) => {
 
         const { apiKey, provider, preferredModel } = parseAIRequestHeaders(req);
         const pilotProfile = parsePilotProfileHeader(req);
+        const shouldSkipAi = skipAi === '1' || skipAi === 'true';
 
-        // Only run server-side LLM when a cloud BYOK key is present and provider is not client-side webai
-        const aiVerdicts = (site && apiKey && provider !== 'webai')
+        // Fast path (`?skipAi=1`): return weather, charts, and soaring metrics in ~250ms while
+        // the client fetches the AI verdict asynchronously via `POST /api/forecast/verdict`.
+        const aiVerdicts = (!shouldSkipAi && site && apiKey && provider !== 'webai')
             ? await getAiWeeklyVerdicts(site, rawWeather, apiKey, pilotProfile, provider, preferredModel)
             : null;
 
@@ -300,6 +303,7 @@ router.get('/', async (req, res) => {
                 siteTypes: site.siteTypes,
             } : null,
             current: rawWeather.current,
+            today,
             days,
             units: rawWeather.units,
             aiVerdict,
@@ -307,6 +311,45 @@ router.get('/', async (req, res) => {
         });
     } catch (err) {
         console.error('[forecast]', err.message);
+        res.status(500).json({ error: err.message });
+    }
+});
+
+/**
+ * POST /api/forecast/verdict
+ * Decoupled async AI verdict endpoint — computes 7-day AI verdicts directly from
+ * already-loaded forecast `days` (zero duplicate Open-Meteo fetch) so the forecast
+ * UI renders charts & soaring telemetry immediately in ~250ms.
+ */
+router.post('/verdict', async (req, res) => {
+    const { site, days, today } = req.body || {};
+    if (!site || !Array.isArray(days) || days.length === 0) {
+        return res.status(400).json({ error: 'site and days array are required' });
+    }
+
+    const { apiKey, provider, preferredModel } = parseAIRequestHeaders(req);
+    if (!apiKey || provider === 'webai') {
+        return res.json({ aiVerdict: null, aiVerdicts: null });
+    }
+
+    const pilotProfile = parsePilotProfileHeader(req);
+
+    try {
+        const aiVerdicts = await getAiWeeklyVerdicts(
+            site,
+            null,
+            apiKey,
+            pilotProfile,
+            provider,
+            preferredModel,
+            days
+        );
+        const targetToday = today || days[0]?.date || new Date().toISOString().slice(0, 10);
+        const aiVerdict = aiVerdicts?.[targetToday] || Object.values(aiVerdicts || {})[0] || null;
+
+        res.json({ aiVerdict, aiVerdicts });
+    } catch (err) {
+        console.error('[forecast/verdict]', err.message);
         res.status(500).json({ error: err.message });
     }
 });

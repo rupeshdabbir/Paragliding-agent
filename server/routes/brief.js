@@ -1,6 +1,6 @@
 import express from 'express';
 import { getSites } from '../tools/getSites.js';
-import { getExtendedWeather } from '../tools/getWeather.js';
+import { getBatchWeather, getWeather } from '../tools/getWeather.js';
 import { getRegionalComparativeVerdict } from '../services/aiVerdict.js';
 import { parseCoordinates, parseBoundedNumber, parseAIRequestHeaders, parsePilotProfileHeader } from '../utils/validation.js';
 
@@ -61,17 +61,25 @@ router.get('/', async (req, res) => {
             });
         }
 
-        const sitesWithWeather = await Promise.all(topSites.map(async (site) => {
-            try {
-                const weather = await getExtendedWeather(site.lat, site.lng);
-                return { site, weather };
-            } catch (err) {
-                console.error(`[brief] Failed to fetch weather for ${site.name}:`, err.message);
-                return null;
-            }
-        }));
+        // Fetch all top sites' weather in ONE batched Open-Meteo request (instead of 4 separate 7d calls)
+        let perSiteWeather = [];
+        try {
+            perSiteWeather = await getBatchWeather(
+                topSites.map((s) => ({ lat: s.lat, lng: s.lng })),
+                { forecastDays: 2 }
+            );
+        } catch (batchErr) {
+            console.warn('[brief] Batched weather failed, falling back to search-center weather:', batchErr.message);
+            const fallbackWeather = await getWeather({ lat: fLat, lng: fLng });
+            perSiteWeather = topSites.map(() => fallbackWeather);
+        }
 
-        const validSitesData = sitesWithWeather.filter(d => d !== null);
+        const validSitesData = topSites
+            .map((site, idx) => {
+                const weather = perSiteWeather[idx];
+                return weather ? { site, weather } : null;
+            })
+            .filter(Boolean);
 
         const { apiKey, provider, preferredModel } = parseAIRequestHeaders(req);
         const pilotProfile = parsePilotProfileHeader(req);

@@ -5,7 +5,9 @@ export default function MobileForecastSheet({
     site,
     onClose,
     siteAiVerdict,
+    siteLiveForecast,
     onVerdictReady,
+    onForecastReady,
     isFavorite,
     onToggleFavorite,
     openChatPanel,
@@ -21,7 +23,7 @@ export default function MobileForecastSheet({
                     </span>
                     <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                         <button
-                            onClick={() => { openChatPanel({ ...site, aiVerdict: siteAiVerdict }); onClose(); }}
+                            onClick={() => { openChatPanel({ ...site, aiVerdict: siteAiVerdict, liveForecast: siteLiveForecast }); onClose(); }}
                             style={{
                                 display: 'flex', alignItems: 'center', gap: 5,
                                 padding: '5px 10px', borderRadius: 8, border: 'none', cursor: 'pointer',
@@ -47,6 +49,7 @@ export default function MobileForecastSheet({
                         site={site}
                         onClose={onClose}
                         onVerdictReady={onVerdictReady}
+                        onForecastReady={onForecastReady}
                         isFavorite={isFavorite}
                         onToggleFavorite={onToggleFavorite}
                     />

@@ -14,11 +14,7 @@ import {
     isWindSpeedFlyable,
     scoreFlyingConditions,
 } from '../utils/windUtils.js';
-import {
-    getSmartFallbackChain,
-    recordModelFailure,
-    recordModelSuccess,
-} from '../utils/modelHealth.js';
+import { runWithSmartFallback } from '../utils/aiClient.js';
 import {
     parseWeeklyVerdictsJson,
     parseRegionalBriefJson,
@@ -33,6 +29,8 @@ import {
 } from '../../shared/pilotProfile.js';
 
 const VERDICT_CACHE_TTL_SEC = 6 * 60 * 60; // 6 hours
+const BRIEF_CACHE_TTL_SEC = 2 * 60 * 60;   // 2 hours
+
 const verdictCache = new NodeCache({
     stdTTL: VERDICT_CACHE_TTL_SEC,
     checkperiod: 600,
@@ -40,34 +38,23 @@ const verdictCache = new NodeCache({
     useClones: false,
 });
 
+const briefCache = new NodeCache({
+    stdTTL: BRIEF_CACHE_TTL_SEC,
+    checkperiod: 300,
+    maxKeys: 200,
+    useClones: false,
+});
+
 // ─── Provider-agnostic JSON completion ───────────────────────────────────────
 
-/**
- * Execute an async model call across a provider's smart adaptive fallback chain
- * (per-key cooldowns for 429/503/404/tier-gated errors).
- */
 async function withFallbackChain(provider, preferredModel, apiKey, fn) {
-    const fallbackChain = getSmartFallbackChain(provider, preferredModel, apiKey);
-    let lastErr;
-    for (let i = 0; i < fallbackChain.length; i++) {
-        const modelName = fallbackChain[i];
-        try {
-            const output = await fn(modelName);
-            recordModelSuccess(provider, apiKey, modelName);
-            return { ...output, usedModel: modelName };
-        } catch (err) {
-            lastErr = err;
-            const info = recordModelFailure(provider, apiKey, modelName, err);
-            if (info.eligible && i < fallbackChain.length - 1) {
-                console.warn(
-                    `[aiVerdict] ${provider}/${modelName} fallback (${info.reason}, cooldown ${info.cooldownSeconds}s): ${(err.message || '').slice(0, 100)}. Trying ${fallbackChain[i + 1]}`
-                );
-                continue;
-            }
-            throw err;
-        }
-    }
-    throw lastErr || new Error(`No models available for provider ${provider}`);
+    const { output, usedModel } = await runWithSmartFallback({
+        provider,
+        preferredModel,
+        apiKey,
+        attempt: fn,
+    });
+    return { ...output, usedModel };
 }
 
 /**
@@ -75,22 +62,29 @@ async function withFallbackChain(provider, preferredModel, apiKey, fn) {
  */
 async function callJsonLLM(prompt, provider = 'gemini', apiKey = null, opts = {}) {
     const temperature = opts.temperature ?? 0.2;
-    const maxTokens = opts.maxTokens ?? 8192;
+    const maxTokens = opts.maxTokens ?? 4096;
     const preferredModel = opts.preferredModel || opts.modelOverrides?.[provider] || null;
 
-    // ── Gemini (Official @google/genai SDK) ───────────────────────────────────
+    // ── Gemini (Official @google/genai SDK — LOW thinking for fast JSON verdicts) ─
     if (provider === 'gemini') {
         const ai = getGenAI(apiKey);
         return withFallbackChain('gemini', preferredModel, apiKey, async (modelName) => {
-            console.log(`[aiVerdict] Calling Gemini (@google/genai) using ${modelName}…`);
+            const lower = String(modelName || '').toLowerCase();
+            const config = {
+                temperature,
+                maxOutputTokens: maxTokens,
+                responseMimeType: 'application/json',
+            };
+            // Gemini 4 / thinking-capable models default to HIGH thinking (5-12s latency).
+            // Use LOW thinking for structured forecast verdicts -> ~1.5-2.5s!
+            if (lower.includes('helium') || lower.includes('neon') || lower.includes('carbon') || lower.includes('hydrogen')) {
+                config.thinkingConfig = { thinkingLevel: 'low' };
+            }
+
             const result = await ai.models.generateContent({
                 model: modelName,
                 contents: prompt,
-                config: {
-                    temperature,
-                    maxOutputTokens: maxTokens,
-                    responseMimeType: 'application/json',
-                },
+                config,
             });
             const raw = typeof result?.text === 'string' ? result.text.trim() : '';
             return { raw, cleaned: stripFences(raw) };
@@ -202,16 +196,20 @@ export async function getAiWeeklyVerdicts(
     apiKey = null,
     pilotProfile = null,
     provider = 'gemini',
-    preferredModel = null
+    preferredModel = null,
+    precomputedDays = null
 ) {
-    const today = weather.current?.time?.slice(0, 10) || weather.hourly?.times?.[0]?.slice(0, 10) || new Date().toISOString().slice(0, 10);
+    const today =
+        weather?.current?.time?.slice(0, 10) ||
+        weather?.hourly?.times?.[0]?.slice(0, 10) ||
+        precomputedDays?.[0]?.date ||
+        new Date().toISOString().slice(0, 10);
     const pKey = profileCacheKey(pilotProfile);
     const modelCachePart = preferredModel ? `_${preferredModel}` : '';
-    const cacheKey = `week_${provider}${modelCachePart}_${site.lat?.toFixed(4)},${site.lng?.toFixed(4)},${today}_${pKey}`;
+    const cacheKey = `week_${provider}${modelCachePart}_${Number(site?.lat || 0).toFixed(4)},${Number(site?.lng || 0).toFixed(4)},${today}_${pKey}`;
 
     const cached = verdictCache.get(cacheKey);
     if (cached) {
-        console.log(`[aiVerdict] Cache hit for ${site.name} (week, ${provider})`);
         const cachedVerdicts = { ...cached.verdicts };
         for (const date in cachedVerdicts) {
             cachedVerdicts[date] = { ...cachedVerdicts[date], _isCached: true, _cachedAt: cached.cachedAt };
@@ -219,27 +217,47 @@ export async function getAiWeeklyVerdicts(
         return cachedVerdicts;
     }
 
-    // Group all hourly data by date
-    const hoursByDate = {};
-    (weather?.hourly?.times || []).forEach((time, i) => {
-        const date = time.slice(0, 10);
-        if (!hoursByDate[date]) hoursByDate[date] = [];
-        hoursByDate[date].push({
-            time,
-            windSpeed10m: weather.hourly.windSpeed10m?.[i],
-            windSpeed180m: weather.hourly.windSpeed180m?.[i],
-            windGusts: weather.hourly.windGusts?.[i],
-            windDirection: weather.hourly.windDirection10m?.[i],
-            cloudCover: weather.hourly.cloudCover?.[i],
-            precipitation: weather.hourly.precipitation?.[i],
-            visibility: weather.hourly.visibility?.[i],
-            boundaryLayerHeight: weather.hourly.boundaryLayerHeight?.[i],
-            cape: weather.hourly.cape?.[i],
-        });
-    });
+    // Build compact per-day summaries from either precomputed `days` (POST /api/forecast/verdict)
+    // or raw Open-Meteo `weather` (GET /api/forecast)
+    let dates = [];
+    let weekSummary = '';
 
-    const dates = Object.keys(hoursByDate).sort();
-    const weekSummary = dates.map(d => buildDaySummary(hoursByDate[d], d)).join('\n');
+    if (Array.isArray(precomputedDays) && precomputedDays.length > 0) {
+        dates = precomputedDays.map((d) => d.date).filter(Boolean).sort();
+        weekSummary = precomputedDays
+            .map((d) => {
+                const s = d.soaring || {};
+                const extra = [
+                    s.maxShearMph > 0 ? `shear +${s.maxShearMph}mph (${s.shearRisk})` : null,
+                    s.avgCloudbaseAglFt != null ? `cloudbase ${s.avgCloudbaseAglFt}ft` : null,
+                    s.maxBoundaryLayerFt != null ? `thermal top ~${s.maxBoundaryLayerFt}ft` : null,
+                    s.maxCape != null ? `CAPE ${s.maxCape} J/kg` : null,
+                ].filter(Boolean).join(', ');
+                return `  ${d.date}: avg wind ${d.avgWindMph ?? 0} mph from ${d.dominantWindDirs || 'var'}, max gusts ${d.maxGustMph ?? 0} mph, cloud ${d.avgCloudPct ?? 0}%, precip ${d.maxPrecipMm ?? 0} mm/h, rule ${d.dayRating || 'MARGINAL'}${extra ? `, ${extra}` : ''}`;
+            })
+            .join('\n');
+    } else {
+        const hoursByDate = {};
+        (weather?.hourly?.times || []).forEach((time, i) => {
+            const date = time.slice(0, 10);
+            if (!hoursByDate[date]) hoursByDate[date] = [];
+            hoursByDate[date].push({
+                time,
+                windSpeed10m: weather.hourly.windSpeed10m?.[i],
+                windSpeed180m: weather.hourly.windSpeed180m?.[i],
+                windGusts: weather.hourly.windGusts?.[i],
+                windDirection: weather.hourly.windDirection10m?.[i],
+                cloudCover: weather.hourly.cloudCover?.[i],
+                precipitation: weather.hourly.precipitation?.[i],
+                visibility: weather.hourly.visibility?.[i],
+                boundaryLayerHeight: weather.hourly.boundaryLayerHeight?.[i],
+                cape: weather.hourly.cape?.[i],
+            });
+        });
+
+        dates = Object.keys(hoursByDate).sort();
+        weekSummary = dates.map((d) => buildDaySummary(hoursByDate[d], d)).join('\n');
+    }
     const windDirsSupported = formatSupportedWindDirections(site.windDirections);
     const pilotProfileBlock = buildPilotProfilePromptBlock(pilotProfile);
 
@@ -557,6 +575,17 @@ export async function getRegionalComparativeVerdict(
         return baseline;
     }
 
+    const today =
+        sitesData[0]?.weather?.current?.time?.slice(0, 10) ||
+        sitesData[0]?.weather?.hourly?.times?.[0]?.slice(0, 10) ||
+        new Date().toISOString().slice(0, 10);
+    const sitesKey = baseline.sitesSummary.map((s) => `${s.name}:${s.starred ? 1 : 0}`).join('|');
+    const bCacheKey = `brief_${provider}_${preferredModel || 'def'}_${today}_${profileCacheKey(pilotProfile)}_${sitesKey}`;
+    const cachedBrief = briefCache.get(bCacheKey);
+    if (cachedBrief) {
+        return { ...cachedBrief, _isCached: true };
+    }
+
     let pilotProfileBlock = '';
     if (pilotProfile && pilotProfile.certification) {
         const cert = CERT_LABELS[pilotProfile.certification] || pilotProfile.certification;
@@ -630,6 +659,11 @@ Respond with ONLY a valid JSON object:
             });
         }
 
+        try {
+            briefCache.set(bCacheKey, parsed);
+        } catch {
+            // Ignore maxKeys cache pressure
+        }
         return parsed;
     } catch (err) {
         console.error(`[aiVerdict] Regional Brief FAILED (${provider}):`, err.message);

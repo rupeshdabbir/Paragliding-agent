@@ -2,9 +2,8 @@ import { getSitesDeclaration, getSites } from '../tools/getSites.js';
 import { getWeatherDeclaration, getWeather } from '../tools/getWeather.js';
 import { analyzeFlyingConditionsDeclaration, analyzeFlyingConditions } from '../tools/analyzeFlyingConditions.js';
 import { getGenAI } from '../utils/geminiClient.js';
-import { getSmartFallbackChain, recordModelFailure, recordModelSuccess } from '../utils/modelHealth.js';
-import { logTelemetry } from '../utils/telemetry.js';
-import { buildPilotProfilePromptBlock } from '../../shared/pilotProfile.js';
+import { runWithSmartFallback, executeToolCall } from '../utils/aiClient.js';
+import { buildPilotProfilePromptBlock, formatSupportedWindDirections } from '../../shared/pilotProfile.js';
 
 const TURN_TIMEOUT_MS = 45_000; // Per-turn hard guard so streams can never hang indefinitely
 
@@ -24,9 +23,9 @@ Your capabilities:
 - Provide hourly forecasts so pilots can plan their day
 
 When a user asks about flying conditions:
-1. FIRST check whether a "CRITICAL — Pre-Computed SkyPilot Verdict" block exists in your context (injected below).
-   - If YES: that IS the answer. Do NOT call analyze_flying_conditions for today at that site. Present the pre-computed verdict directly with its rating, headline, reasoning, and best window.
-   - If NO: call analyze_flying_conditions to get a fresh assessment.
+1. FIRST check whether a "CRITICAL — Pre-Computed SkyPilot Verdict" OR "CURRENT SITE LIVE TELEMETRY" block exists in your context (injected below).
+   - If YES and the user is asking about THIS site today (including kiting, launch alignment, current wind, gusts, shear, or best window): answer DIRECTLY from the injected telemetry & verdict! Do NOT make a redundant tool call.
+   - Only call tools if the user asks about a different site, nearby alternatives, or dates not present in your context.
 2. Present each site with its GO/MARGINAL/NO-GO rating
 3. Explain the reasoning — wind direction match, speed, gusts, gust spread, wind shear, cloudbase/visibility, precipitation
 4. Suggest the best time window if conditions are expected to improve
@@ -62,12 +61,30 @@ export function buildContextStr(userLocation, pilotProfile = null) {
     if (!userLocation) return buildPilotProfileBlock(pilotProfile);
 
     if (userLocation.name || userLocation.altitude) {
+        const supportedDirs = formatSupportedWindDirections(userLocation.windDirections);
         let ctx = `\n\nThe user is currently analyzing the following paragliding site:
 Name: ${userLocation.name || 'Unknown'}
 Coordinates: lat=${userLocation.lat}, lng=${userLocation.lng}
 Altitude (Launch): ${userLocation.altitude ? userLocation.altitude + 'ft ASL' : 'Unknown'}
+Supported Launch Wind Directions: ${supportedDirs}
 Takeoff Notes: ${userLocation.description || 'None provided'}
 Site Type Flags: ${JSON.stringify(userLocation.siteTypes || {})}`;
+
+        if (userLocation.liveForecast) {
+            const lf = userLocation.liveForecast;
+            const cur = lf.current || {};
+            const todaySoaring = lf.soaring || {};
+            const hourlyLines = (lf.hourly || [])
+                .slice(0, 10)
+                .map((h) => `${h.hour}:00 ${Math.round(h.windSpeed10m ?? 0)}G${Math.round(h.windGusts ?? 0)}mph ${h.windDirectionCardinal || ''} (${h.rating}${h.windShear?.level && h.windShear.level !== 'LOW' ? `, ${h.windShear.level} shear` : ''})`)
+                .join(' | ');
+            ctx += `
+
+CURRENT SITE LIVE TELEMETRY (already fetched — answer today's questions directly without calling get_weather_forecast):
+- Current (${cur.time || 'now'}): ${Math.round(cur.windSpeed10m ?? 0)}G${Math.round(cur.windGusts ?? 0)} mph, dir ${cur.windDirection10m ?? '?'}°, cloud ${cur.cloudCover ?? '?'}%, precip ${cur.precipitation ?? 0} mm/h
+- Soaring Today: max shear +${todaySoaring.maxShearMph ?? 0} mph (Δ${todaySoaring.maxDirShiftDeg ?? 0}°, ${todaySoaring.shearRisk || 'LOW'}), cloudbase ${todaySoaring.avgCloudbaseAglFt ?? '?'}ft AGL, thermal top ${todaySoaring.maxBoundaryLayerFt ?? '?'}ft, CAPE ${todaySoaring.maxCape ?? 0} J/kg
+- Daylight Hourly Breakdown: ${hourlyLines || 'N/A'}`;
+        }
 
         if (userLocation.aiVerdict && !userLocation.aiVerdict._fallback) {
             const v = userLocation.aiVerdict;
@@ -278,58 +295,23 @@ export async function runAgent({
 
             const toolResponseParts = await Promise.all(
                 functionCalls.map(async (call) => {
-                    const handler = toolHandlers[call.name];
-                    if (onToolStart) onToolStart(call.name, call.args || {});
-
                     const baseResp = call.id ? { id: call.id, name: call.name } : { name: call.name };
-
-                    if (!handler) {
-                        logTelemetry('tool_unknown', { reqId, provider: 'gemini', tool: call.name }, 'warn');
-                        return {
-                            functionResponse: {
-                                ...baseResp,
-                                response: { error: `Unknown tool: ${call.name}` },
-                            },
-                        };
-                    }
-
-                    const t0 = Date.now();
-                    try {
-                        let result = await handler(call.args || {});
-                        if (Array.isArray(result)) {
-                            result = { items: result };
-                        }
-                        logTelemetry('tool_executed', {
-                            reqId,
-                            provider: 'gemini',
-                            model: modelName,
-                            tool: call.name,
-                            durationMs: Date.now() - t0,
-                        });
-                        toolResults.push({ tool: call.name, args: call.args || {}, result });
-                        return {
-                            functionResponse: {
-                                ...baseResp,
-                                response: result,
-                            },
-                        };
-                    } catch (err) {
-                        logTelemetry('tool_error', {
-                            reqId,
-                            provider: 'gemini',
-                            model: modelName,
-                            tool: call.name,
-                            durationMs: Date.now() - t0,
-                            error: err.message,
-                        }, 'error');
-                        toolResults.push({ tool: call.name, args: call.args || {}, error: err.message });
-                        return {
-                            functionResponse: {
-                                ...baseResp,
-                                response: { error: err.message },
-                            },
-                        };
-                    }
+                    const { payload } = await executeToolCall({
+                        provider: 'gemini',
+                        model: modelName,
+                        name: call.name,
+                        args: call.args || {},
+                        toolHandlers,
+                        toolResults,
+                        onToolStart,
+                        reqId,
+                    });
+                    return {
+                        functionResponse: {
+                            ...baseResp,
+                            response: payload,
+                        },
+                    };
                 })
             );
 
@@ -347,47 +329,17 @@ export async function runAgent({
             throw emptyErr;
         }
 
-        return { reply: finalReply, toolResults, usage, usedModel: modelName, _emittedAnyChunk: emittedAnyChunk };
+        return { reply: finalReply, toolResults, usage, usedModel: modelName };
     };
 
-    const fallbackChain = getSmartFallbackChain('gemini', preferredModel, apiKey);
-    let lastErr;
-    for (let i = 0; i < fallbackChain.length; i++) {
-        const modelName = fallbackChain[i];
-        try {
-            const result = await attemptAgentRun(modelName);
-            recordModelSuccess('gemini', apiKey, modelName);
-            delete result._emittedAnyChunk;
-            return result;
-        } catch (err) {
-            lastErr = err;
-            if (signal?.aborted) throw err;
-
-            const isTimeout = err?.code === 'ETIMEDOUT' || String(err?.message || '').toLowerCase().includes('timed out');
-            const info = recordModelFailure(
-                'gemini',
-                apiKey,
-                modelName,
-                isTimeout ? Object.assign(new Error('504 model timeout'), { status: 504 }) : err
-            );
-            logTelemetry('ai_fallback_check', {
-                reqId,
-                provider: 'gemini',
-                model: modelName,
-                reason: info.reason,
-                eligible: info.eligible,
-                nextModel: fallbackChain[i + 1] || null,
-                error: (err.message || '').slice(0, 140),
-            }, 'warn');
-
-            if (info.eligible && i < fallbackChain.length - 1) {
-                if (onStatus) {
-                    onStatus(`Switching to fallback model (${fallbackChain[i + 1]})…`);
-                }
-                continue;
-            }
-            throw err;
-        }
-    }
-    throw lastErr;
+    const { output } = await runWithSmartFallback({
+        provider: 'gemini',
+        preferredModel,
+        apiKey,
+        signal,
+        reqId,
+        onStatus,
+        attempt: attemptAgentRun,
+    });
+    return output;
 }

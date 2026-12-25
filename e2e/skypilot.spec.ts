@@ -156,9 +156,24 @@ async function setupAppPage(page: Page) {
     await page.route('**/api/sites*', (route) =>
         route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(MOCK_SITES_PAYLOAD) })
     );
-    await page.route('**/api/forecast*', (route) =>
-        route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(MOCK_FORECAST_PAYLOAD) })
+    await page.route('**/api/forecast/verdict', (route) =>
+        route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify({
+                aiVerdict: MOCK_FORECAST_PAYLOAD.aiVerdict,
+                aiVerdicts: MOCK_FORECAST_PAYLOAD.aiVerdicts,
+            }),
+        })
     );
+    await page.route(/\/api\/forecast(\?|$)/, (route) => {
+        const url = new URL(route.request().url());
+        const skipAi = url.searchParams.get('skipAi') === '1';
+        const payload = skipAi
+            ? { ...MOCK_FORECAST_PAYLOAD, aiVerdict: null, aiVerdicts: null }
+            : MOCK_FORECAST_PAYLOAD;
+        route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(payload) });
+    });
     await page.route('**/api/models*', (route) =>
         route.fulfill({
             status: 200,

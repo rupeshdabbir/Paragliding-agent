@@ -9,37 +9,33 @@ import DaySummaryCard from './forecast/DaySummaryCard.jsx';
 import SoaringMetricsCard from './forecast/SoaringMetricsCard.jsx';
 import WindAltBar, { AslTooltip, ExpandableDescription } from './forecast/WindAltBar.jsx';
 import { RATING_COLOR, RATING_BG, RATING_BORDER, formatDayLabel, formatTime } from './forecast/forecastConstants.jsx';
-import { getAIHeaders, hasActiveKey, isWebAIActive } from '../utils/aiHeaders.jsx';
+import { getAIHeaders } from '../utils/aiHeaders.jsx';
+import { useAppConfig } from '../context/AppConfigContext.jsx';
 import { generateLocalWeeklyVerdicts } from '../services/aiOrchestrator.js';
 import { subscribeWebAiState } from '../services/webAiEngine.js';
 import { trackEvent } from '../utils/analytics.js';
 
-export default function SiteForecast({ site, onVerdictReady, isFavorite = false, onToggleFavorite }) {
+export default function SiteForecast({ site, onVerdictReady, onForecastReady, isFavorite = false, onToggleFavorite }) {
+    const { hasKey, isWebAI, model: activeModel, configVersion, openSettings } = useAppConfig();
     const [forecast, setForecast] = useState(null);
     const [loading, setLoading] = useState(true);
+    const [verdictLoading, setVerdictLoading] = useState(false);
     const [error, setError] = useState(null);
     const [activeTab, setActiveTab] = useState('today');
     const [activeDayIndex, setActiveDayIndex] = useState(0);
     const [weatherModel, setWeatherModel] = useState('best_match');
-    const [hasKey, setHasKey] = useState(() => hasActiveKey());
     const [profileRefreshing, setProfileRefreshing] = useState(false);
     const [webAiRunning, setWebAiRunning] = useState(false);
     const [webAiState, setWebAiState] = useState({ status: 'idle', progress: 0, progressText: '' });
 
     useEffect(() => subscribeWebAiState(setWebAiState), []);
 
-    useEffect(() => {
-        const sync = () => setHasKey(hasActiveKey());
-        window.addEventListener('ai-config-changed', sync);
-        window.addEventListener('storage', sync);
-        return () => {
-            window.removeEventListener('ai-config-changed', sync);
-            window.removeEventListener('storage', sync);
-        };
-    }, []);
-
     const onVerdictReadyRef = useRef(onVerdictReady);
-    useEffect(() => { onVerdictReadyRef.current = onVerdictReady; });
+    const onForecastReadyRef = useRef(onForecastReady);
+    useEffect(() => {
+        onVerdictReadyRef.current = onVerdictReady;
+        onForecastReadyRef.current = onForecastReady;
+    });
 
     const fetchForecastRef = useRef(null);
     const abortControllerRef = useRef(null);
@@ -48,16 +44,11 @@ export default function SiteForecast({ site, onVerdictReady, isFavorite = false,
         const handleProfileSaved = (e) => {
             if (e.detail?.changed) {
                 setProfileRefreshing(true);
-                setTimeout(() => fetchForecastRef.current?.(), 600);
+                setTimeout(() => fetchForecastRef.current?.(), 300);
             }
         };
-        const handleAiConfigChanged = () => fetchForecastRef.current?.();
         window.addEventListener('pilot-profile-saved', handleProfileSaved);
-        window.addEventListener('ai-config-changed', handleAiConfigChanged);
-        return () => {
-            window.removeEventListener('pilot-profile-saved', handleProfileSaved);
-            window.removeEventListener('ai-config-changed', handleAiConfigChanged);
-        };
+        return () => window.removeEventListener('pilot-profile-saved', handleProfileSaved);
     }, []);
 
     const fetchForecast = useCallback(async () => {
@@ -68,6 +59,7 @@ export default function SiteForecast({ site, onVerdictReady, isFavorite = false,
         abortControllerRef.current = controller;
 
         setLoading(true);
+        setVerdictLoading(false);
         setError(null);
         try {
             trackEvent('forecast_requested', { model: weatherModel });
@@ -77,6 +69,7 @@ export default function SiteForecast({ site, onVerdictReady, isFavorite = false,
                 lat: String(site.lat),
                 lng: String(site.lng),
                 models: weatherModel,
+                skipAi: '1', // Instant weather + soaring metrics (~250ms); AI verdict loads async below
             });
             if (site.name) params.set('siteName', site.name);
             if (site.altitude) params.set('siteAlt', String(site.altitude));
@@ -93,9 +86,25 @@ export default function SiteForecast({ site, onVerdictReady, isFavorite = false,
             });
             if (!res.ok) throw new Error('Failed to load forecast');
             const data = await res.json();
-            setForecast(data);
+            if (controller.signal.aborted) return;
 
-            if (isWebAIActive() && data.days?.length > 0) {
+            setForecast(data);
+            setLoading(false);
+
+            // Share compact live site telemetry with MapView -> ChatDrawer so Chat answers immediately
+            onForecastReadyRef.current?.({
+                current: data.current || null,
+                soaring: data.days?.[0]?.soaring || null,
+                hourly: (data.days?.[0]?.hours || []).filter((h) => h.hour >= 6 && h.hour <= 20),
+            });
+
+            if (data.aiVerdicts || data.aiVerdict) {
+                onVerdictReadyRef.current?.(data.aiVerdict, data.aiVerdicts);
+                return;
+            }
+
+            // Phase 2 (non-blocking): Hydrate AI verdict asynchronously while user reads charts
+            if (isWebAI && data.days?.length > 0) {
                 setWebAiRunning(true);
                 let parsedProfile = null;
                 try { parsedProfile = pilotProfile ? JSON.parse(pilotProfile) : null; } catch { /* ignore */ }
@@ -109,19 +118,56 @@ export default function SiteForecast({ site, onVerdictReady, isFavorite = false,
                     })
                     .catch((err) => console.warn('[SiteForecast] WebAI local verdict fallback:', err.message))
                     .finally(() => { if (!controller.signal.aborted) setWebAiRunning(false); });
-            } else if (data.aiVerdicts || data.aiVerdict) {
-                onVerdictReadyRef.current?.(data.aiVerdict, data.aiVerdicts);
+            } else if (hasKey && !isWebAI && data.days?.length > 0) {
+                setVerdictLoading(true);
+                fetch('/api/forecast/verdict', {
+                    method: 'POST',
+                    signal: controller.signal,
+                    headers: {
+                        'Content-Type': 'application/json',
+                        ...aiHeaders,
+                        ...(pilotProfile ? { 'x-pilot-profile': pilotProfile } : {}),
+                    },
+                    body: JSON.stringify({
+                        site: data.site || site,
+                        days: data.days.map((d) => ({
+                            date: d.date,
+                            dayRating: d.dayRating,
+                            avgWindMph: d.avgWindMph,
+                            maxGustMph: d.maxGustMph,
+                            avgCloudPct: d.avgCloudPct,
+                            maxPrecipMm: d.maxPrecipMm,
+                            dominantWindDirs: d.dominantWindDirs,
+                            soaring: d.soaring,
+                        })),
+                        today: data.today || data.days?.[0]?.date,
+                    }),
+                })
+                    .then((vRes) => (vRes.ok ? vRes.json() : null))
+                    .then((vData) => {
+                        if (controller.signal.aborted || !vData) return;
+                        if (vData.aiVerdicts || vData.aiVerdict) {
+                            setForecast((prev) => (prev ? { ...prev, aiVerdict: vData.aiVerdict, aiVerdicts: vData.aiVerdicts } : prev));
+                            onVerdictReadyRef.current?.(vData.aiVerdict, vData.aiVerdicts);
+                        }
+                    })
+                    .catch((err) => {
+                        if (err.name !== 'AbortError') console.warn('[SiteForecast] Async verdict error:', err.message);
+                    })
+                    .finally(() => {
+                        if (!controller.signal.aborted) setVerdictLoading(false);
+                    });
             }
         } catch (err) {
             if (err.name === 'AbortError') return;
             setError(err.message);
+            setLoading(false);
         } finally {
             if (!abortControllerRef.current || abortControllerRef.current === controller) {
-                setLoading(false);
                 setProfileRefreshing(false);
             }
         }
-    }, [site?.lat, site?.lng, weatherModel]); // eslint-disable-line react-hooks/exhaustive-deps
+    }, [site?.lat, site?.lng, weatherModel, configVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
     useEffect(() => { fetchForecastRef.current = fetchForecast; }, [fetchForecast]);
     useEffect(() => {
@@ -217,10 +263,27 @@ export default function SiteForecast({ site, onVerdictReady, isFavorite = false,
 
             {!loading && !error && forecast && (
                 <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', paddingBottom: 20 }}>
-                    {/* AI Verdict Card / Local Progress / Studio Prompt */}
+                    {/* AI Verdict Card / Async Shimmer / Local Progress / Studio Prompt */}
                     <div style={{ paddingTop: 12 }}>
                         {hasKey && forecast.aiVerdict ? (
                             <AiVerdictCard verdict={forecast.aiVerdict} />
+                        ) : hasKey && verdictLoading ? (
+                            <div style={{
+                                padding: '14px 16px', borderRadius: 16,
+                                background: 'var(--color-glass-subtle-bg)',
+                                border: '1px solid var(--color-border-glow)',
+                                display: 'flex', flexDirection: 'column', gap: 8,
+                            }}>
+                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.75rem', fontWeight: 700, color: 'var(--color-sky)' }}>
+                                    <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                        <RefreshCw size={12} style={{ animation: 'spin 1s linear infinite' }} />
+                                        Synthesizing 7-day AI verdict…
+                                    </span>
+                                    <span style={{ fontSize: '0.62rem', fontFamily: 'monospace', color: 'var(--color-text-dim)' }}>{activeModel}</span>
+                                </div>
+                                <div className="shimmer" style={{ height: 12, width: '82%', borderRadius: 6 }} />
+                                <div className="shimmer" style={{ height: 10, width: '64%', borderRadius: 6 }} />
+                            </div>
                         ) : webAiRunning ? (
                             <div style={{ padding: '14px 16px', borderRadius: 16, background: 'var(--color-go-dim)', border: '1px solid var(--color-rating-go-border)' }}>
                                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.76rem', fontWeight: 700, color: 'var(--color-go)', marginBottom: 6 }}>
@@ -254,7 +317,7 @@ export default function SiteForecast({ site, onVerdictReady, isFavorite = false,
                                     Viewing rule-based meteorology. Connect a Cloud API key (Google Gemini free tier) or choose free Local AI in AI Model Studio for tailored 7-day flight verdicts.
                                 </p>
                                 <button
-                                    onClick={() => window.dispatchEvent(new Event('open-settings'))}
+                                    onClick={openSettings}
                                     style={{
                                         alignSelf: 'flex-start', padding: '7px 14px', borderRadius: 100,
                                         background: 'var(--color-surface-3)', color: 'var(--color-text-primary)',
@@ -336,9 +399,12 @@ export default function SiteForecast({ site, onVerdictReady, isFavorite = false,
                                 </div>
                             )}
 
-                            {/* Daily AI or rule window callout */}
+                            {/* Daily AI or rule window callout (skip duplicate Today box when AiVerdictCard already shows at top) */}
                             {(() => {
                                 const dayVerdict = forecast?.aiVerdicts?.[displayDay.date] || (activeDayIndex === 0 ? forecast?.aiVerdict : null);
+                                if (activeDayIndex === 0 && hasKey && forecast?.aiVerdict && !forecast.aiVerdict._fallback) {
+                                    return null;
+                                }
                                 if (dayVerdict && !dayVerdict._fallback) {
                                     const ratingColor = RATING_COLOR[dayVerdict.rating] || RATING_COLOR.NO_GO;
                                     const Icon = dayVerdict.rating === 'GO' ? CheckCircle : dayVerdict.rating === 'MARGINAL' ? MinusCircle : XCircle;

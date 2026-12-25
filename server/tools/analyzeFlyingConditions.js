@@ -1,11 +1,30 @@
+/**
+ * Fast, Deterministic Paragliding Site & Conditions Analysis Tool
+ *
+ * Returns per-site wind alignment, gust spread, vertical wind shear, LCL cloudbase,
+ * thermal ceiling / CAPE, and compact next-6h trends in ONE batched Open-Meteo request (~250ms).
+ *
+ * IMPORTANT: Never spawn nested LLM calls inside this tool! The calling chat LLM
+ * already performs synthesis — keeping tools purely deterministic eliminates 5-10x
+ * latency cascades and protects users' Free Tier API quotas.
+ */
+
 import { getSites } from '../tools/getSites.js';
-import { getWeather, getExtendedWeather } from '../tools/getWeather.js';
-import { degreesToCardinal, getSiteWindScore, isWindSpeedFlyable, scoreFlyingConditions } from '../utils/windUtils.js';
-import { getAiWeeklyVerdicts } from '../services/aiVerdict.js';
+import { getWeather, getBatchWeather } from '../tools/getWeather.js';
+import {
+    degreesToCardinal,
+    getSiteWindScore,
+    isWindSpeedFlyable,
+    computeWindShear,
+    computeCloudbaseFt,
+    computeThermalQuality,
+    scoreFlyingConditions,
+} from '../utils/windUtils.js';
+import { formatSupportedWindDirections } from '../../shared/pilotProfile.js';
 
 export const analyzeFlyingConditionsDeclaration = {
     name: 'analyze_flying_conditions',
-    description: 'Analyze whether flying conditions are safe and suitable at one or more paragliding sites. Combines site-specific wind direction requirements with current and forecast weather data to produce GO/MARGINAL/NO-GO ratings with detailed reasoning.',
+    description: 'Analyze whether flying or kiting conditions are safe at one or more paragliding sites. Returns per-site wind direction alignment, gusts, gust spread, vertical wind shear, LCL cloudbase, thermal top, CAPE, GO/MARGINAL/NO-GO rating, and a compact 6-hour forecast window.',
     parameters: {
         type: 'object',
         properties: {
@@ -23,63 +42,91 @@ export async function analyzeFlyingConditions({
     lng,
     distance = 30,
     siteName,
-    apiKey = null,
-    provider = 'gemini',
-    preferredModel = null,
-    pilotProfile = null,
 }) {
-    const [sites, weather] = await Promise.all([
-        getSites({ lat, lng, distance, limit: 10 }),
-        getWeather({ lat, lng }),
-    ]);
-
-    const current = weather.current;
-    const windDir = current.windDirection10m;
-    const windSpeed = current.windSpeed10m;
-    const windGusts = current.windGusts;
-    const cloudCover = current.cloudCover;
-    const visibility = current.visibility;
-    const precipitation = current.precipitation;
-
-    const windCardinal = degreesToCardinal(windDir);
+    const sites = await getSites({ lat, lng, distance, limit: 8 });
 
     let targetSites = sites;
     if (siteName) {
-        targetSites = sites.filter(s =>
+        const filtered = sites.filter((s) =>
             s.name.toLowerCase().includes(siteName.toLowerCase())
         );
-        if (targetSites.length === 0) targetSites = sites;
+        if (filtered.length > 0) targetSites = filtered;
+    }
+    targetSites = targetSites.slice(0, 5);
+
+    if (targetSites.length === 0) {
+        const centerWeather = await getWeather({ lat, lng });
+        return {
+            timestamp: new Date().toISOString(),
+            location: { lat, lng },
+            analysisType: 'Deterministic meteorological analysis',
+            sites: [],
+            currentConditions: centerWeather.current,
+        };
     }
 
-    const today = weather.current?.time?.slice(0, 10) || new Date().toISOString().slice(0, 10);
-
-    // Only fetch 7-day extended weather for AI verdict if a cloud API key is available
-    let extendedWeather7d = null;
-    if (apiKey && provider !== 'webai') {
-        try {
-            extendedWeather7d = await getExtendedWeather(lat, lng);
-        } catch (e) {
-            console.warn('[analyzeFlyingConditions] 7-day weather fetch failed:', e.message);
-        }
+    // Fetch per-site weather in ONE batched Open-Meteo request (~250ms)
+    let perSiteWeather = [];
+    try {
+        perSiteWeather = await getBatchWeather(
+            targetSites.map((s) => ({ lat: s.lat, lng: s.lng })),
+            { forecastDays: 2 }
+        );
+    } catch {
+        const fallback = await getWeather({ lat, lng });
+        perSiteWeather = targetSites.map(() => fallback);
     }
 
-    const analyses = await Promise.all(targetSites.map(async site => {
+    const analyses = targetSites.map((site, idx) => {
+        const weather = perSiteWeather[idx] || perSiteWeather[0];
+        const current = weather.current || {};
+        const hourly = weather.hourly || {};
+
+        const windDir = current.windDirection10m ?? 0;
+        const windSpeed = current.windSpeed10m ?? 0;
+        const windGusts = current.windGusts ?? 0;
+        const cloudCover = current.cloudCover ?? 0;
+        const visibility = current.visibility ?? 10000;
+        const precipitation = current.precipitation ?? 0;
+        const windCardinal = degreesToCardinal(windDir);
+
         const windCheck = isWindSpeedFlyable(windSpeed, windGusts, site.siteTypes);
         const windScore = getSiteWindScore(site.windDirections, windDir);
-        const conditions = scoreFlyingConditions({ windScore, windCheck, cloudCover, visibility, precipitation });
+        const windShear = computeWindShear({
+            speed10m: windSpeed,
+            dir10m: windDir,
+            speed80m: hourly.windSpeed80m?.[0],
+            dir80m: hourly.windDirection80m?.[0],
+            speed180m: hourly.windSpeed180m?.[0],
+            dir180m: hourly.windDirection180m?.[0],
+        });
+        const cloudbase = computeCloudbaseFt(current.temperature, current.dewPoint, site.altitude || 0);
+        const thermal = computeThermalQuality({
+            cape: hourly.cape?.[0],
+            boundaryLayerHeightM: hourly.boundaryLayerHeight?.[0],
+            shortwaveRadiation: hourly.shortwaveRadiation?.[0],
+            cloudCover,
+        });
 
-        let aiVerdict = null;
-        if (apiKey && provider !== 'webai') {
-            try {
-                const weatherForVerdict = extendedWeather7d || { hourly: weather.hourly, units: weather.units };
-                const verdicts = await getAiWeeklyVerdicts(site, weatherForVerdict, apiKey, pilotProfile, provider, preferredModel);
-                aiVerdict = verdicts?.[today] || null;
-            } catch (e) {
-                console.warn('[analyzeFlyingConditions] AI verdict fetch failed:', e.message);
-            }
-        }
+        const conditions = scoreFlyingConditions({
+            windScore,
+            windCheck,
+            cloudCover,
+            visibility,
+            precipitation,
+            windShear,
+            thermal,
+        });
 
-        const effectiveRating = (aiVerdict && !aiVerdict._fallback) ? aiVerdict.rating : conditions.rating;
+        // Compact 6-hour lookahead (keeps LLM context small & fast)
+        const next6Hours = (hourly.times || []).slice(0, 6).map((time, i) => ({
+            time: time.slice(11, 16),
+            windMph: Math.round(hourly.windSpeed10m?.[i] ?? 0),
+            gustMph: Math.round(hourly.windGusts?.[i] ?? 0),
+            dir: degreesToCardinal(hourly.windDirection10m?.[i] ?? 0),
+            aloft591ftMph: hourly.windSpeed180m?.[i] != null ? Math.round(hourly.windSpeed180m[i]) : null,
+            precipMm: hourly.precipitation?.[i] ?? 0,
+        }));
 
         return {
             site: {
@@ -88,68 +135,48 @@ export async function analyzeFlyingConditions({
                 lng: site.lng,
                 altitude: site.altitude,
                 siteTypes: site.siteTypes,
-                windDirections: site.windDirections,
+                supportedDirections: formatSupportedWindDirections(site.windDirections),
                 distanceFromSearch: site.distanceFromSearch,
             },
             analysis: {
-                rating: effectiveRating,
-                ruleBasedRating: conditions.rating,
+                rating: conditions.rating,
                 windDirection: windCardinal,
+                windDegrees: windDir,
                 windScore,
-                windSpeedMph: windSpeed,
-                gustsMph: windGusts,
+                windSpeedMph: Math.round(windSpeed),
+                gustsMph: Math.round(windGusts),
+                gustSpreadMph: Math.round(windCheck.gustSpread || 0),
                 windCategory: windCheck.category,
+                windShear,
+                cloudbaseAglFt: cloudbase.cloudbaseAglFt,
+                fogRisk: cloudbase.fogRisk,
+                thermalTopAglFt: thermal.thermalTopAglFt,
+                cape: thermal.cape,
+                thermalLevel: thermal.level,
                 cloudCover,
-                visibilityM: visibility,
+                visibilityMi: Number((visibility / 1609.34).toFixed(1)),
                 precipitationMmH: precipitation,
                 positives: conditions.positives,
                 issues: conditions.issues,
-                summary: buildSummary(site.name, site.altitude || 0, effectiveRating, conditions.issues, conditions.positives, windCardinal, windSpeed, aiVerdict),
             },
-            aiVerdict: aiVerdict && !aiVerdict._fallback ? aiVerdict : null,
-            weather: {
-                current: weather.current,
-                hourly: weather.hourly,
-                units: weather.units,
-            },
+            next6Hours,
         };
-    }));
+    });
 
+    const leadCurrent = perSiteWeather[0]?.current || {};
     return {
         timestamp: new Date().toISOString(),
         location: { lat, lng },
-        analysisType: apiKey ? `AI-powered (${provider} weekly forecast)` : 'Rule-based meteorological analysis',
+        analysisType: 'Deterministic per-site soaring & shear analysis',
         currentConditions: {
-            windDirection: windCardinal,
-            windDegrees: windDir,
-            windSpeedMph: windSpeed,
-            gustsMph: windGusts,
-            cloudCover,
-            visibilityMi: visibility / 1609.34,
-            precipitation,
-            temperature: current.temperature,
-            humidity: current.humidity,
-            pressure: current.pressure,
+            windDirection: degreesToCardinal(leadCurrent.windDirection10m ?? 0),
+            windDegrees: leadCurrent.windDirection10m ?? 0,
+            windSpeedMph: Math.round(leadCurrent.windSpeed10m ?? 0),
+            gustsMph: Math.round(leadCurrent.windGusts ?? 0),
+            cloudCover: leadCurrent.cloudCover ?? 0,
+            precipitation: leadCurrent.precipitation ?? 0,
+            temperature: leadCurrent.temperature,
         },
         sites: analyses,
     };
-}
-
-function buildSummary(siteName, siteAltitude, rating, issues, positives, windDir, windSpeed, aiVerdict = null) {
-    const emoji = { GO: '✅', MARGINAL: '⚠️', NO_GO: '🚫' }[rating] || '⚠️';
-    const label = { GO: 'GO — Great flying conditions!', MARGINAL: 'MARGINAL — Fly with caution', NO_GO: 'NO-GO — Not safe to fly' }[rating] || rating;
-
-    let text = `${emoji} **${siteName}**: ${label}\n`;
-    text += `Current wind at launch (~${siteAltitude + 33}ft ASL): ${windDir} at ${windSpeed.toFixed(0)} mph\n`;
-
-    if (aiVerdict && !aiVerdict._fallback) {
-        if (aiVerdict.headline) text += `AI Assessment: ${aiVerdict.headline}\n`;
-        if (aiVerdict.reasoning) text += `Reasoning: ${aiVerdict.reasoning}\n`;
-        if (aiVerdict.bestWindow) text += `Best window: ${aiVerdict.bestWindow}\n`;
-        if (aiVerdict.siteModeLabel) text += `Site mode: ${aiVerdict.siteModeLabel}\n`;
-    } else {
-        if (issues.length > 0) text += `Issues: ${issues.join('; ')}\n`;
-        if (positives.length > 0 && rating !== 'NO_GO') text += `Positives: ${positives.join('; ')}`;
-    }
-    return text;
 }
