@@ -1,6 +1,6 @@
 {
   "name": "paragliding-agent-server",
-  "version": "10.5.0",
+  "version": "10.6.0",
   "type": "module",
   "scripts": {
     "dev": "node --watch index.js",
@@ -16,6 +16,7 @@
     "express": "^4.21.1",
     "express-rate-limit": "^8.3.0",
     "node-cache": "^5.1.2",
-    "openai": "^6.27.0"
+    "openai": "^6.27.0",
+    "zod": "^4.6.7"
   }
 }

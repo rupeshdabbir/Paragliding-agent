@@ -15,11 +15,13 @@ npm run dev:server    # Backend on :3001 (node --watch for hot reload)
 npm run dev:client    # Frontend on :5173
 ```
 
-**Guardrails, Testing & Full Verification:**
+**Guardrails, TypeScript, Testing & Full Verification:**
 ```bash
 npm run check         # Static & contract guardrails (scripts/guardrails.mjs)
-npm test              # Backend unit, domain safety & live HTTP route tests (node --test)
-npm run verify        # Mandatory gate: npm run check + npm test + production Vite/PWA build
+npm run typecheck     # TypeScript checking across shared/, core server contracts, & e2e/ (tsc --noEmit)
+npm test              # Backend unit, Zod schema, domain safety & live HTTP route tests (node --test)
+npm run test:e2e      # Headless Chromium Playwright E2E regression tests (e2e/skypilot.spec.ts)
+npm run verify        # Mandatory gate: npm run check + npm run typecheck + npm test + production Vite/PWA build
 ```
 
 **Production:**

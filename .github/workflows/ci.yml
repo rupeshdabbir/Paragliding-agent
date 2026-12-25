@@ -34,5 +34,11 @@ jobs:
           npm --prefix server ci
           npm --prefix client ci
 
-      - name: Run full verification (guardrails + tests + production build)
+      - name: Run full verification (guardrails + TypeScript + unit/route tests + production build)
         run: npm run verify
+
+      - name: Install Playwright Chromium browser
+        run: npx playwright install --with-deps chromium
+
+      - name: Run Playwright E2E regression tests
+        run: npm run test:e2e

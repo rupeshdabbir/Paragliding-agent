@@ -19,7 +19,9 @@ client/.env
 .DS_Store
 **/.DS_Store
 
-# Deployment & logs
+# Deployment, tests & logs
 .vercel/
+playwright-report/
+test-results/
 *.log
 npm-debug.log*

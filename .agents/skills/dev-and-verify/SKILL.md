@@ -15,10 +15,17 @@ From the repository root, run:
 npm run verify
 ```
 
-This runs three sequential gates:
-1. **`npm run check`** (`scripts/guardrails.mjs`): Validates AI catalog schema, client/server single-source parity, paragliding safety rules, forbidden frontend patterns, CSS design token parity, monorepo version parity, Express 4 route `try/catch` + coordinate validation, and public PWA assets.
-2. **`npm test`** (`server/test/skypilot.test.js`): Runs Node.js unit tests, domain safety tests (gust spread, rotor rejection, pilot profile helpers), validation tests, 3-tier site discovery tests, and live Express HTTP route contract tests on an ephemeral port.
-3. **`npm run build`** (`client` Vite + PWA build): Verifies all ESM/JSX imports, WebWorkers, manual chunks, and Workbox precache output (confirming `web-llm` stays excluded from initial precache).
+This runs four sequential gates:
+1. **`npm run check`** (`scripts/guardrails.mjs`): Validates 10 static guardrails (AI catalog schema, client/server single-source parity, paragliding safety rules, forbidden frontend patterns, CSS design token parity, monorepo version parity, Express 4 route `try/catch` + coordinate validation, public PWA assets, React inline `inset`/longhand collision safety, and SSE/thinking streaming safety).
+2. **`npm run typecheck`** (`tsc --noEmit`): Runs TypeScript checks across `shared/types.d.ts`, `shared/`, core `server/` utilities/Zod schemas, and `e2e/*.ts`.
+3. **`npm test`** (`server/test/skypilot.test.js`): Runs Node.js unit tests, Zod schema tests, domain safety tests (gust spread, shear, LCL cloudbase, CAPE, rotor rejection), smart fallback circuit breaker tests, 3-tier site discovery tests, and live Express HTTP route contract tests.
+4. **`npm run build`** (`client` Vite + PWA build): Verifies all ESM/JSX imports, WebWorkers, manual chunks, and Workbox precache output.
+
+After modifying UI layout, modals, map pins, or SSE streaming, also run the Playwright browser regression suite:
+
+```bash
+npm run test:e2e
+```
 
 ## 2. Fast Feedback Loop During Editing
 

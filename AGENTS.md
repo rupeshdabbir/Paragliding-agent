@@ -8,13 +8,19 @@ This repository is engineered for autonomous AI coding agents (Google Antigravit
 # Run both frontend (:5173) and backend (:3001) in watch mode
 npm run dev
 
-# Run static & contract guardrails (<1s: catalog schema, CSS tokens, safety rules, versions)
+# Run static & contract guardrails (<1s: catalog schema, CSS tokens, safety rules, versions, SSE/style checks)
 npm run check
 
-# Run backend unit, domain safety, & live HTTP route contract tests
+# Run TypeScript type-checking across shared/, core server contracts, and E2E tests
+npm run typecheck
+
+# Run backend unit, domain safety, Zod contract, & live HTTP route tests
 npm test
 
-# MANDATORY before finishing any task: guardrails + tests + production Vite/PWA build
+# Run headless Chromium Playwright E2E regression tests (map, forecast, SSE chat, DevTools resize, AI Studio)
+npm run test:e2e
+
+# MANDATORY before finishing any task: guardrails + typecheck + tests + production Vite/PWA build
 npm run verify
 ```
 
@@ -37,12 +43,15 @@ npm run verify
 - **`shared/` (Zero-Dependency ESM Contracts — imported by both `server/` & `client/`)**
   - `aiCatalog.js`: Canonical registry of all AI providers (`gemini`, `anthropic`, `openai`, `grok`, `webai`), curated defaults/fallbacks, live-discovered model resolution, and the 2-model curated WebGPU roster (`Qwen3-4B-q4f16_1-MLC`, `Qwen3-8B-q4f16_1-MLC`).
   - `pilotProfile.js`: Canonical pilot profile schema, prompt calibration blocks, cache keys, and `formatSupportedWindDirections()`.
+  - `types.d.ts`: Canonical shared TypeScript interfaces (`tsc --noEmit` via root `tsconfig.json`).
 - **`server/` (Express Backend, port `3001` — see [`server/AGENTS.md`](./server/AGENTS.md))**
+  - `schemas/contracts.js`: Runtime Zod schemas validating AI JSON verdicts, regional briefs, and chat payloads.
   - `routes/`: `sites.js` (per-site batched weather), `forecast.js` (soaring/shear telemetry + 7-day verdicts), `brief.js`, `weather.js`, `search.js`, `chat.js` (`POST /api/chat` + SSE `POST /api/chat/stream`), `validate.js`, `models.js` (live cloud model discovery).
   - `tools/`: `getSites.js` (3-tier resilient site discovery), `getWeather.js` (Open-Meteo multi-altitude `mph`, soaring vars, & `getBatchWeather`), `analyzeFlyingConditions.js`.
   - `services/`: `aiVerdict.js` (bounded `NodeCache` 7-day verdicts + regional brief), `modelDiscovery.js` (live `/models` discovery + ranking across all cloud providers), `gemini.js` (`@google/genai` SDK), `cache.js`.
-  - `utils/`: `windUtils.js` (deterministic flyability, gust spread, vertical wind shear, LCL cloudbase, & CAPE/thermal engine), `aiClient.js` (multi-provider tool-calling + streaming + fallback chains), `modelHealth.js` (per-key smart cooldown & free-tier adaptive fallback circuit breaker), `geminiClient.js`, `validation.js`.
-  - `test/skypilot.test.js`: Automated unit, domain safety, and live HTTP route contract suite.
+  - `utils/`: `windUtils.js` (deterministic flyability, gust spread, vertical wind shear, LCL cloudbase, & CAPE/thermal engine), `aiClient.js` (multi-provider tool-calling + streaming + fallback chains), `modelHealth.js` (per-key smart cooldown & free-tier adaptive fallback circuit breaker), `telemetry.js` (`x-request-id` + structured JSON logs), `geminiClient.js`, `validation.js`.
+  - `test/skypilot.test.js`: Automated unit, domain safety, Zod contract, and live HTTP route suite.
+- **`e2e/skypilot.spec.ts` & `playwright.config.mjs`**: Headless Chromium Playwright E2E regression tests (map + forecast, SSE streaming, DevTools resize, AI Model Studio `<dialog>`, zero console/page errors).
 - **`client/` (React + Vite + PWA Frontend, port `5173` — see [`client/AGENTS.md`](./client/AGENTS.md))**
   - `src/utils/aiHeaders.jsx` & `src/utils/analytics.js`: Client AI catalog wrapper, live model cache, `localStorage` helpers, and unified PostHog wrapper.
   - `src/services/`: `webAiCapabilities.js`, `webAiEngine.js`, `aiOrchestrator.js`.

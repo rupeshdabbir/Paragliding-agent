@@ -63,12 +63,14 @@ npm run dev
 - **Frontend Application:** `http://localhost:5173`
 - **Backend API:** `http://localhost:3001`
 
-### 3. Run Guardrails, Tests & Full Verification
+### 3. Run Guardrails, TypeScript, Tests & E2E Verification
 
 ```bash
-npm run check     # Runs static & contract guardrails (catalog, CSS tokens, safety rules, versions)
-npm test          # Runs Node.js unit, safety & live HTTP route contract tests
-npm run verify    # Runs guardrails + tests + builds production Vite/PWA bundle
+npm run check     # Runs 10 static & contract guardrails (catalog, CSS tokens, safety, SSE, styles, versions)
+npm run typecheck # Runs TypeScript compiler checks (tsc --noEmit) across shared/, core server, & e2e/
+npm test          # Runs Node.js unit, Zod schema, safety & live HTTP route contract tests
+npm run test:e2e  # Runs Playwright headless Chromium E2E regression tests (map, forecast, SSE chat, resize, AI Studio)
+npm run verify    # Runs guardrails + typecheck + tests + builds production Vite/PWA bundle
 ```
 
 ---

@@ -48,6 +48,11 @@ import {
   parseGrokModels,
   extractVersionRank,
 } from '../services/modelDiscovery.js';
+import {
+  parseWeeklyVerdictsJson,
+  parseRegionalBriefJson,
+  ChatRequestBodySchema,
+} from '../schemas/contracts.js';
 
 describe('windUtils domain rules', () => {
   it('converts degrees (including negative & >360) to 8-point cardinal directions accurately', () => {
@@ -462,6 +467,42 @@ describe('Live Provider Model Discovery Parsers (modelDiscovery.js)', () => {
       ],
     });
     assert.deepEqual(grok.map((m) => m.id), ['grok-4.7', 'grok-5.0']);
+  });
+});
+
+describe('Zod Runtime Contract Schemas (server/schemas/contracts.js)', () => {
+  it('validates & normalizes 7-day AI verdicts, regional briefs, and chat request bodies safely', () => {
+    const weekly = parseWeeklyVerdictsJson(JSON.stringify({
+      days: [
+        {
+          date: '2026-12-25',
+          rating: 'no-go',
+          headline: 'Gusty off-direction winds.',
+          reasoning: 'East rotor across launch.',
+          bestWindow: null,
+          safetyNotes: 'not-an-array-fallback',
+        },
+      ],
+    }));
+    assert.equal(weekly.success, true);
+    assert.equal(weekly.data.days[0].rating, 'NO_GO');
+    assert.deepEqual(weekly.data.days[0].safetyNotes, []);
+
+    const badWeekly = parseWeeklyVerdictsJson('{"days": []}');
+    assert.equal(badWeekly.success, false);
+
+    const brief = parseRegionalBriefJson(JSON.stringify({
+      regionHeadline: 'Clean coastal ridge day',
+      siteOfDay: 'Mussel Rock',
+      rankings: [{ siteName: 'Mussel Rock', rank: '1', rating: 'go', reasoning: 'Ideal 14 mph W.' }],
+    }));
+    assert.equal(brief.success, true);
+    assert.equal(brief.data.rankings[0].rating, 'GO');
+    assert.equal(brief.data.rankings[0].rank, 1);
+
+    assert.equal(ChatRequestBodySchema.safeParse({ message: '   ' }).success, false);
+    const validChat = ChatRequestBodySchema.safeParse({ message: 'Can I fly?', history: [{ role: 'user', content: 'Hi' }] });
+    assert.equal(validChat.success, true);
   });
 });
 

@@ -20,6 +20,10 @@ import {
     recordModelSuccess,
 } from '../utils/modelHealth.js';
 import {
+    parseWeeklyVerdictsJson,
+    parseRegionalBriefJson,
+} from '../schemas/contracts.js';
+import {
     buildPilotProfilePromptBlock,
     formatSupportedWindDirections,
     profileCacheKey,
@@ -287,18 +291,12 @@ Respond with ONLY a valid JSON object (no markdown, no backticks) with this exac
             return buildFallbackWeekVerdicts(dates, 'Empty response from AI model', usedModel);
         }
 
-        let parsed;
-        try {
-            parsed = JSON.parse(cleaned);
-        } catch (parseErr) {
-            console.error('[aiVerdict] JSON parse failed:', parseErr.message, '| raw:', cleaned.slice(0, 300));
-            return buildFallbackWeekVerdicts(dates, `JSON parse failed: ${parseErr.message}`, usedModel);
+        const validated = parseWeeklyVerdictsJson(cleaned);
+        if (!validated.success) {
+            console.error('[aiVerdict] Zod validation failed:', validated.error, '| raw:', cleaned.slice(0, 300));
+            return buildFallbackWeekVerdicts(dates, validated.error, usedModel);
         }
-
-        if (!parsed.days || !Array.isArray(parsed.days)) {
-            console.error('[aiVerdict] Unexpected response shape:', JSON.stringify(parsed).slice(0, 200));
-            return buildFallbackWeekVerdicts(dates, 'Unexpected response shape', usedModel);
-        }
+        const parsed = validated.data;
 
         const verdicts = {};
         parsed.days.forEach(d => {
@@ -614,7 +612,11 @@ Respond with ONLY a valid JSON object:
 
         if (!cleaned) throw new Error('Empty AI response');
 
-        const parsed = JSON.parse(cleaned);
+        const validated = parseRegionalBriefJson(cleaned);
+        if (!validated.success) {
+            throw new Error(validated.error);
+        }
+        const parsed = validated.data;
         parsed.usedModel = usedModel;
         parsed.sitesSummary = baseline.sitesSummary;
 

@@ -7,6 +7,7 @@ import { SYSTEM_PROMPT, buildContextStr } from '../services/gemini.js';
 import { resolveProviderModel } from '../config/aiCatalog.js';
 import { parseAIRequestHeaders, parsePilotProfileHeader } from '../utils/validation.js';
 import { logTelemetry } from '../utils/telemetry.js';
+import { ChatRequestBodySchema } from '../schemas/contracts.js';
 
 const SSE_KEEPALIVE_MS = 12_000;
 
@@ -25,11 +26,11 @@ const TOOL_STEP_LABELS = {
 };
 
 function prepareChatContext(req) {
-    const { message, history = [], location = null } = req.body || {};
-
-    if (!message || typeof message !== 'string') {
+    const parsedBody = ChatRequestBodySchema.safeParse(req.body || {});
+    if (!parsedBody.success) {
         return { status: 400, error: 'message is required' };
     }
+    const { message: safeMessage, history: safeHistory, location } = parsedBody.data;
 
     const { provider, preferredModel, apiKey } = parseAIRequestHeaders(req);
     if (provider === 'webai') {
@@ -39,15 +40,13 @@ function prepareChatContext(req) {
         };
     }
 
-    const safeMessage = message.slice(0, 2000);
-    const safeHistory = Array.isArray(history) ? history.slice(-20) : [];
     const pilotProfile = parsePilotProfileHeader(req);
     const contextStr = buildContextStr(location, pilotProfile);
     const systemPrompt = SYSTEM_PROMPT + contextStr;
 
     const normalizedHistory = safeHistory.map((m) => ({
         role: m.role === 'user' ? 'user' : 'model',
-        content: String(m.content || '').slice(0, 4000),
+        content: m.content,
     }));
 
     const toolHandlers = {

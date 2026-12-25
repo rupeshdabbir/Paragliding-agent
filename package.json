@@ -1,6 +1,6 @@
 {
     "name": "paragliding-agent",
-    "version": "10.5.0",
+    "version": "10.6.0",
     "private": true,
     "type": "module",
     "scripts": {
@@ -10,10 +10,15 @@
         "build": "cd client && npm run build",
         "start": "cd server && npm run start",
         "check": "node scripts/guardrails.mjs",
+        "typecheck": "tsc --noEmit",
         "test": "cd server && npm test",
-        "verify": "npm run check && npm test && npm run build"
+        "test:e2e": "playwright test",
+        "verify": "npm run check && npm run typecheck && npm test && npm run build"
     },
     "devDependencies": {
-        "concurrently": "^9.1.0"
+        "@playwright/test": "^1.66.1",
+        "@types/node": "^26.6.12",
+        "concurrently": "^9.1.0",
+        "typescript": "^7.1.2"
     }
 }

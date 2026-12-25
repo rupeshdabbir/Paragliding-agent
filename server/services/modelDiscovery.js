@@ -22,6 +22,11 @@ const discoveryCache = new NodeCache({
 
 const FETCH_TIMEOUT_MS = 8000;
 
+/** @returns {Error & { status: number }} */
+function createHttpError(message, status) {
+    return Object.assign(new Error(message), { status });
+}
+
 function keyHash(apiKey) {
     return crypto.createHash('sha256').update(String(apiKey || '')).digest('hex').slice(0, 12);
 }
@@ -279,9 +284,7 @@ export async function discoverProviderModels(providerId, apiKey, { forceRefresh 
     const fallbackModels = (PROVIDER_MODELS[provider] || []).map((m) => ({ ...m, source: 'catalog' }));
 
     if (!AI_PROVIDERS[provider]) {
-        const err = new Error(`Unknown provider: ${provider}`);
-        err.status = 400;
-        throw err;
+        throw createHttpError(`Unknown provider: ${provider}`, 400);
     }
 
     if (provider === 'webai' || !apiKey || !String(apiKey).trim()) {
@@ -323,9 +326,7 @@ export async function discoverProviderModels(providerId, apiKey, { forceRefresh 
     }
 
     if (res.status === 401 || res.status === 403 || (provider === 'gemini' && res.status === 400)) {
-        const err = new Error(`Invalid ${AI_PROVIDERS[provider].label} API Key`);
-        err.status = 401;
-        throw err;
+        throw createHttpError(`Invalid ${AI_PROVIDERS[provider].label} API Key`, 401);
     }
 
     if (!res.ok) {

@@ -56,11 +56,12 @@ export default function WindChart({ hours, title = 'Wind Forecast', baseAlt = 0 
     const chartW = W - PAD.left - PAD.right;
     const chartH = H - PAD.top - PAD.bottom;
 
-    // Y scale — max is whichever is highest + 20% headroom
-    const allSpeeds = data.flatMap(h => [h.windSpeed10m, h.windSpeed80m, h.windSpeed120m, h.windSpeed180m, h.windGusts].filter(Boolean));
-    const maxSpeed = Math.max(Math.ceil(Math.max(...allSpeeds) / 5) * 5 + 5, 30);
+    // Y scale — max is whichever is highest + 20% headroom (guards empty / single-point arrays against NaN)
+    const allSpeeds = data.flatMap(h => [h.windSpeed10m, h.windSpeed80m, h.windSpeed120m, h.windSpeed180m, h.windGusts].filter(v => Number.isFinite(v)));
+    const peakSpeed = allSpeeds.length > 0 ? Math.max(...allSpeeds) : 0;
+    const maxSpeed = Math.max(Math.ceil(peakSpeed / 5) * 5 + 5, 30);
 
-    const xScale = (i) => PAD.left + (i / (data.length - 1)) * chartW;
+    const xScale = (i) => (data.length <= 1 ? PAD.left + chartW / 2 : PAD.left + (i / (data.length - 1)) * chartW);
     const yScale = (v) => PAD.top + chartH - (v / maxSpeed) * chartH;
 
     // Build SVG path helpers
