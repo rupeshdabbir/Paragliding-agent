@@ -13,7 +13,59 @@
  */
 
 export const AI_MODELS = {
-    // ── Google Gemini (Cloud BYOK — Curated Defaults & Fallbacks) ────────────
+    // ── Google Gemini (Cloud BYOK — Helium-First Free-Tier Optimized) ────────
+    'gemini-4-helium': {
+        id: 'gemini-4-helium',
+        providerId: 'gemini',
+        executionTarget: 'server-cloud',
+        name: 'Gemini 4 Helium',
+        shortLabel: 'Gemini 4 Helium',
+        creator: 'Google',
+        tier: 'Recommended',
+        badge: 'Recommended · Best Free Tier',
+        badgeColor: '#22c55e',
+        recommended: true,
+        freeTier: true,
+        speedRating: 5,
+        reasoningRating: 5,
+        costTier: 'Free Tier',
+        description: 'Best overall Gemini model available on the Free Tier — 1M context, fast reasoning, and smart auto-fallback.',
+    },
+    'gemini-helium': {
+        id: 'gemini-helium',
+        providerId: 'gemini',
+        executionTarget: 'server-cloud',
+        name: 'Gemini Helium',
+        shortLabel: 'Gemini Helium',
+        creator: 'Google',
+        tier: 'Fast',
+        badge: 'Free Tier Alias',
+        badgeColor: '#22c55e',
+        recommended: false,
+        freeTier: true,
+        hiddenInPicker: true,
+        speedRating: 5,
+        reasoningRating: 5,
+        costTier: 'Free Tier',
+        description: 'Alias fallback for Gemini Helium in projects exposing the unversioned model ID.',
+    },
+    'gemini-4-neon': {
+        id: 'gemini-4-neon',
+        providerId: 'gemini',
+        executionTarget: 'server-cloud',
+        name: 'Gemini 4 Neon',
+        shortLabel: 'Gemini 4 Neon',
+        creator: 'Google',
+        tier: 'Frontier',
+        badge: 'Frontier · Paid Tier',
+        badgeColor: '#00c8ff',
+        recommended: false,
+        freeTier: false,
+        speedRating: 4,
+        reasoningRating: 5,
+        costTier: 'Paid Tier',
+        description: 'Frontier reasoning for paid API keys; smart fallback auto-cascades to Free Tier models if billing is not enabled.',
+    },
     'gemini-3.5-flash-lite': {
         id: 'gemini-3.5-flash-lite',
         providerId: 'gemini',
@@ -22,13 +74,14 @@ export const AI_MODELS = {
         shortLabel: 'Gemini 3.5 Flash-Lite',
         creator: 'Google',
         tier: 'Fast',
-        badge: 'Recommended · Free Tier',
-        badgeColor: '#22c55e',
-        recommended: true,
+        badge: 'Free Tier · High Quota',
+        badgeColor: '#10b981',
+        recommended: false,
+        freeTier: true,
         speedRating: 5,
         reasoningRating: 4,
         costTier: 'Free Tier',
-        description: 'Ultra-fast responses with the most generous Google AI Studio free-tier limits.',
+        description: 'Ultra-fast responses with the highest Google AI Studio free-tier quota — primary high-volume fallback.',
     },
     'gemini-3.8-flash': {
         id: 'gemini-3.8-flash',
@@ -38,30 +91,32 @@ export const AI_MODELS = {
         shortLabel: 'Gemini 3.8 Flash',
         creator: 'Google',
         tier: 'Reasoning',
-        badge: 'Frontier Reasoning',
-        badgeColor: '#00c8ff',
+        badge: 'Fast Flash',
+        badgeColor: '#38bdf8',
         recommended: false,
+        freeTier: true,
         speedRating: 5,
         reasoningRating: 5,
         costTier: 'Free Tier / Low Cost',
-        description: 'Frontier Flash model for nuanced 7-day meteorological synthesis and multi-tool chat.',
+        description: 'Fast Flash model for nuanced 7-day meteorological synthesis and multi-tool chat.',
     },
-    'gemini-3.7-flash': {
-        id: 'gemini-3.7-flash',
+    'gemini-3.1-flash-lite': {
+        id: 'gemini-3.1-flash-lite',
         providerId: 'gemini',
         executionTarget: 'server-cloud',
-        name: 'Gemini 3.7 Flash',
-        shortLabel: 'Gemini 3.7 Flash',
+        name: 'Gemini 3.1 Flash-Lite',
+        shortLabel: 'Gemini 3.1 Flash-Lite',
         creator: 'Google',
         tier: 'Legacy',
-        badge: 'Legacy Fallback',
+        badge: 'Free Tier Fallback',
         badgeColor: '#64748b',
         recommended: false,
+        freeTier: true,
         hiddenInPicker: true,
         speedRating: 5,
-        reasoningRating: 5,
-        costTier: 'Free Tier / Low Cost',
-        description: 'Previous-generation Flash retained in the automatic fallback chain.',
+        reasoningRating: 4,
+        costTier: 'Free Tier',
+        description: 'Secondary Free Tier Flash-Lite model retained in the smart fallback chain.',
     },
     'gemini-2.5-flash': {
         id: 'gemini-2.5-flash',
@@ -74,11 +129,12 @@ export const AI_MODELS = {
         badge: 'Legacy Fallback',
         badgeColor: '#64748b',
         recommended: false,
+        freeTier: true,
         hiddenInPicker: true,
         speedRating: 4,
         reasoningRating: 4,
         costTier: 'Free Tier',
-        description: 'Stable fallback model used automatically if newer tiers hit quota.',
+        description: 'Proven Free Tier fallback model used automatically if newer tiers hit quota.',
     },
 
     // ── Anthropic Claude (Cloud BYOK — Curated Defaults & Fallbacks) ─────────
@@ -374,15 +430,18 @@ export const AI_PROVIDERS = {
         placeholder: 'AIzaSy...',
         storageKey: 'geminiApiKey',
         modelStorageKey: 'geminiModel',
-        defaultModel: 'gemini-3.5-flash-lite',
+        defaultModel: 'gemini-4-helium',
         keyUrl: 'https://aistudio.google.com/app/apikey',
         keyLabel: 'Google AI Studio',
-        modelHint: 'gemini-3.5-flash-lite',
-        description: 'Free tier available — auto-discovers the latest Gemini Flash & Pro models with your key.',
+        modelHint: 'gemini-4-helium',
+        description: 'Free tier available — defaults to Gemini 4 Helium with smart fallback to Neon & Flash-Lite models.',
         fallbackChain: [
+            'gemini-4-helium',
+            'gemini-helium',
+            'gemini-4-neon',
             'gemini-3.5-flash-lite',
             'gemini-3.8-flash',
-            'gemini-3.7-flash',
+            'gemini-3.1-flash-lite',
             'gemini-2.5-flash',
         ],
     },
@@ -554,23 +613,108 @@ export function resolveProviderModel(providerId = 'gemini', preferredModel = nul
 }
 
 /**
- * Check if an error is a quota/rate-limit/availability error that should trigger model fallback.
+ * Heuristic check for whether a Gemini model is typically accessible on the Free Tier
+ * (used by smart fallback & live discovery ranking).
  */
-export function isFallbackEligibleError(err) {
-    const msg = (err?.message || '').toLowerCase();
-    const status = err?.status || err?.statusCode;
-    return (
-        status === 429 ||
-        status === 503 ||
+export function isModelFreeTierFriendly(modelId = '') {
+    const id = String(modelId || '').toLowerCase();
+    const known = AI_MODELS[modelId];
+    if (known && typeof known.freeTier === 'boolean') return known.freeTier;
+    if (id.includes('neon') || id.includes('carbon') || id.includes('ultra') || id.includes('-pro')) {
+        return false;
+    }
+    return id.includes('helium') || id.includes('hydrogen') || id.includes('flash');
+}
+
+/**
+ * Classify a provider error to drive smart adaptive fallback & per-key cooldowns.
+ *
+ * Returns `{ eligible: boolean, reason: string, cooldownSeconds: number }`:
+ * - `auth` (eligible: false): invalid API key — fail fast, never cascade.
+ * - `tier_or_unavailable` (eligible: true, 30 min cooldown): 404, billing/paid-tier gate,
+ *   limit: 0 quota, or model-level 403 permission error.
+ * - `rate_limit` (eligible: true, 2 min cooldown): 429 / RPM / TPM / RESOURCE_EXHAUSTED.
+ * - `overloaded` (eligible: true, 90s cooldown): 503 / 504 / high demand / capacity.
+ */
+export function classifyFallbackError(err) {
+    const rawMsg = [
+        err?.message || '',
+        err?.errorDetails ? JSON.stringify(err.errorDetails) : '',
+    ].join(' ');
+    const msg = rawMsg.toLowerCase();
+    const status = Number(err?.status || err?.statusCode || 0);
+
+    // Never fall back on bad credentials / invalid API key
+    if (
+        status === 401 ||
+        msg.includes('api_key_invalid') ||
+        msg.includes('api key not valid') ||
+        msg.includes('invalid api key') ||
+        msg.includes('incorrect api key') ||
+        msg.includes('invalid x-api-key') ||
+        msg.includes('authentication_error')
+    ) {
+        return { eligible: false, reason: 'auth', cooldownSeconds: 0 };
+    }
+
+    // Paid-tier gate, zero free-tier quota, or missing/retired model -> 30 min cooldown
+    const isTierOrMissing =
         status === 404 ||
+        status === 403 ||
+        msg.includes('404') ||
+        msg.includes('not found') ||
+        msg.includes('limit: 0') ||
+        msg.includes('free_tier') ||
+        msg.includes('free tier') ||
+        msg.includes('paid tier') ||
+        msg.includes('billing') ||
+        msg.includes('permission_denied') ||
+        msg.includes('permission denied') ||
+        msg.includes('does not have access') ||
+        msg.includes('not supported for generatecontent');
+
+    if (isTierOrMissing) {
+        return { eligible: true, reason: 'tier_or_unavailable', cooldownSeconds: 30 * 60 };
+    }
+
+    // Transient rate limit / quota exhaustion -> respect retry hint or default 2 min cooldown
+    if (
+        status === 429 ||
         msg.includes('429') ||
         msg.includes('quota') ||
         msg.includes('too many requests') ||
         msg.includes('rate limit') ||
+        msg.includes('resource_exhausted')
+    ) {
+        let cooldownSeconds = 120;
+        const retryMatch = msg.match(/retry(?:\s+in|\s+after|delay["']?:\s*["']?)?\s*(\d{1,3})\s*s/);
+        if (retryMatch) {
+            cooldownSeconds = Math.max(30, Math.min(300, parseInt(retryMatch[1], 10)));
+        }
+        return { eligible: true, reason: 'rate_limit', cooldownSeconds };
+    }
+
+    // Temporary upstream overload / capacity spike -> 90s cooldown
+    if (
+        status === 503 ||
+        status === 504 ||
         msg.includes('503') ||
+        msg.includes('504') ||
         msg.includes('high demand') ||
         msg.includes('overloaded') ||
-        msg.includes('404') ||
-        msg.includes('not found')
-    );
+        msg.includes('temporarily unavailable') ||
+        msg.includes('service unavailable') ||
+        msg.includes('capacity')
+    ) {
+        return { eligible: true, reason: 'overloaded', cooldownSeconds: 90 };
+    }
+
+    return { eligible: false, reason: 'unknown', cooldownSeconds: 0 };
+}
+
+/**
+ * Check if an error is a quota/rate-limit/tier/availability error that should trigger model fallback.
+ */
+export function isFallbackEligibleError(err) {
+    return classifyFallbackError(err).eligible;
 }

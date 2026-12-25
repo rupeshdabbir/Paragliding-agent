@@ -554,6 +554,9 @@ export default function AIModelStudio({
                                                         {m.recommended ? '★ Recommended' : m.tier}
                                                     </span>
                                                 )}
+                                                {selectedProviderId === 'gemini' && m.freeTier === true && (
+                                                    <span className="ai-tier-pill is-free">Free Tier</span>
+                                                )}
                                             </div>
                                             <div className="ai-model-row-sub">
                                                 <span className="ai-model-desc">{m.description}</span>
@@ -573,6 +576,15 @@ export default function AIModelStudio({
                                 </div>
                             )}
                         </div>
+
+                        {selectedProviderId === 'gemini' && (
+                            <p className="ai-fallback-hint">
+                                <Sparkles size={11} />
+                                <span>
+                                    Smart fallback active: <strong>Helium → Neon → Flash-Lite</strong> (auto-skips rate-limited or paid-only models on free keys).
+                                </span>
+                            </p>
+                        )}
 
                         {/* Escape hatch for brand-new / preview / fine-tuned model IDs */}
                         {!showCustomInput ? (

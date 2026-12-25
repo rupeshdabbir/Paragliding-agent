@@ -15,9 +15,10 @@ import {
     scoreFlyingConditions,
 } from '../utils/windUtils.js';
 import {
-    getProviderFallbackChain,
-    isFallbackEligibleError,
-} from '../config/aiCatalog.js';
+    getSmartFallbackChain,
+    recordModelFailure,
+    recordModelSuccess,
+} from '../utils/modelHealth.js';
 import {
     buildPilotProfilePromptBlock,
     formatSupportedWindDirections,
@@ -38,21 +39,24 @@ const verdictCache = new NodeCache({
 // ─── Provider-agnostic JSON completion ───────────────────────────────────────
 
 /**
- * Execute an async model call across a provider's fallback chain on quota/availability errors.
+ * Execute an async model call across a provider's smart adaptive fallback chain
+ * (per-key cooldowns for 429/503/404/tier-gated errors).
  */
-async function withFallbackChain(provider, preferredModel, fn) {
-    const fallbackChain = getProviderFallbackChain(provider, preferredModel);
+async function withFallbackChain(provider, preferredModel, apiKey, fn) {
+    const fallbackChain = getSmartFallbackChain(provider, preferredModel, apiKey);
     let lastErr;
     for (let i = 0; i < fallbackChain.length; i++) {
         const modelName = fallbackChain[i];
         try {
             const output = await fn(modelName);
+            recordModelSuccess(provider, apiKey, modelName);
             return { ...output, usedModel: modelName };
         } catch (err) {
             lastErr = err;
-            if (isFallbackEligibleError(err) && i < fallbackChain.length - 1) {
+            const info = recordModelFailure(provider, apiKey, modelName, err);
+            if (info.eligible && i < fallbackChain.length - 1) {
                 console.warn(
-                    `[aiVerdict] ${provider}/${modelName} hit limit/unavailable (${(err.message || '').slice(0, 100)}). Falling back to ${fallbackChain[i + 1]}`
+                    `[aiVerdict] ${provider}/${modelName} fallback (${info.reason}, cooldown ${info.cooldownSeconds}s): ${(err.message || '').slice(0, 100)}. Trying ${fallbackChain[i + 1]}`
                 );
                 continue;
             }
@@ -73,7 +77,7 @@ async function callJsonLLM(prompt, provider = 'gemini', apiKey = null, opts = {}
     // ── Gemini (Official @google/genai SDK) ───────────────────────────────────
     if (provider === 'gemini') {
         const ai = getGenAI(apiKey);
-        return withFallbackChain('gemini', preferredModel, async (modelName) => {
+        return withFallbackChain('gemini', preferredModel, apiKey, async (modelName) => {
             console.log(`[aiVerdict] Calling Gemini (@google/genai) using ${modelName}…`);
             const result = await ai.models.generateContent({
                 model: modelName,
@@ -96,7 +100,7 @@ async function callJsonLLM(prompt, provider = 'gemini', apiKey = null, opts = {}
         const BASE_URLS = { openai: undefined, grok: 'https://api.x.ai/v1' };
         const client = new OpenAI({ apiKey, baseURL: BASE_URLS[provider] });
 
-        return withFallbackChain(provider, preferredModel, async (modelName) => {
+        return withFallbackChain(provider, preferredModel, apiKey, async (modelName) => {
             console.log(`[aiVerdict] Calling ${provider} (${modelName}) for JSON completion…`);
             const response = await client.chat.completions.create({
                 model: modelName,
@@ -122,7 +126,7 @@ async function callJsonLLM(prompt, provider = 'gemini', apiKey = null, opts = {}
         const Anthropic = (await import('@anthropic-ai/sdk')).default;
         const client = new Anthropic({ apiKey });
 
-        return withFallbackChain('anthropic', preferredModel, async (modelName) => {
+        return withFallbackChain('anthropic', preferredModel, apiKey, async (modelName) => {
             console.log(`[aiVerdict] Calling Anthropic (${modelName}) for JSON completion…`);
             const response = await client.messages.create({
                 model: modelName,

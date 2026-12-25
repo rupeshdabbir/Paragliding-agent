@@ -214,6 +214,45 @@ function rel(filePath) {
     }
 })();
 
+// 9. React Inline Style Shorthand/Longhand Collision Guard
+(() => {
+    const check = 'React Style Safety';
+    const clientFiles = walkFiles(path.join(ROOT, 'client/src'), ['.js', '.jsx']);
+    // Mixing `inset` shorthand with `top`/`right`/`bottom`/`left` longhands in the same React
+    // style object causes style wiping when switching styles on resize (e.g., opening/closing DevTools).
+    const insetWithLonghand = /\binset\s*:\s*[^,}\n]+,\s*(?:top|right|bottom|left)\s*:/;
+    for (const file of clientFiles) {
+        const src = fs.readFileSync(file, 'utf-8');
+        if (insetWithLonghand.test(src)) {
+            fail(check, `${rel(file)} mixes CSS shorthand "inset" with longhand top/right/bottom/left in an inline style — use explicit longhands or a CSS class`);
+        }
+    }
+})();
+
+// 10. SSE & Gemini Streaming Safety Guard
+(() => {
+    const check = 'Streaming Safety Guard';
+    const chatRoute = fs.readFileSync(path.join(ROOT, 'server/routes/chat.js'), 'utf-8');
+    if (chatRoute.includes("req.on('close'") && chatRoute.includes('/stream')) {
+        fail(check, "server/routes/chat.js must listen to res.on('close') guarded by !res.writableEnded — in Node 18+ POST req.on('close') fires after body read and silently drops SSE events");
+    }
+    if (!chatRoute.includes(': keepalive')) {
+        fail(check, 'server/routes/chat.js SSE endpoint must emit periodic ": keepalive" heartbeats so proxies do not drop long turns');
+    }
+
+    const geminiSvc = fs.readFileSync(path.join(ROOT, 'server/services/gemini.js'), 'utf-8');
+    const thoughtIdx = geminiSvc.indexOf('if (part.thought)');
+    const textIdx = geminiSvc.indexOf('else if (part.text)');
+    if (thoughtIdx === -1 || textIdx === -1 || thoughtIdx > textIdx) {
+        fail(check, 'server/services/gemini.js must check part.thought BEFORE part.text so Gemini thinking tokens never leak into streamed replies');
+    }
+
+    const useChatHook = fs.readFileSync(path.join(ROOT, 'client/src/hooks/useChat.js'), 'utf-8');
+    if (!useChatHook.includes('STREAM_IDLE_TIMEOUT_MS')) {
+        fail(check, 'client/src/hooks/useChat.js must enforce an SSE stream inactivity watchdog timeout');
+    }
+})();
+
 // Print summary
 if (warnings.length > 0) {
     console.warn(warnings.join('\n'));
@@ -226,4 +265,4 @@ if (failures.length > 0) {
     process.exit(1);
 }
 
-console.log('✅ All 8 SkyPilot Guardrail checks passed!');
+console.log('✅ All 10 SkyPilot Guardrail checks passed!');

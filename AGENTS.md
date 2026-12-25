@@ -41,7 +41,7 @@ npm run verify
   - `routes/`: `sites.js` (per-site batched weather), `forecast.js` (soaring/shear telemetry + 7-day verdicts), `brief.js`, `weather.js`, `search.js`, `chat.js` (`POST /api/chat` + SSE `POST /api/chat/stream`), `validate.js`, `models.js` (live cloud model discovery).
   - `tools/`: `getSites.js` (3-tier resilient site discovery), `getWeather.js` (Open-Meteo multi-altitude `mph`, soaring vars, & `getBatchWeather`), `analyzeFlyingConditions.js`.
   - `services/`: `aiVerdict.js` (bounded `NodeCache` 7-day verdicts + regional brief), `modelDiscovery.js` (live `/models` discovery + ranking across all cloud providers), `gemini.js` (`@google/genai` SDK), `cache.js`.
-  - `utils/`: `windUtils.js` (deterministic flyability, gust spread, vertical wind shear, LCL cloudbase, & CAPE/thermal engine), `aiClient.js` (multi-provider tool-calling + streaming + fallback chains), `geminiClient.js`, `validation.js`.
+  - `utils/`: `windUtils.js` (deterministic flyability, gust spread, vertical wind shear, LCL cloudbase, & CAPE/thermal engine), `aiClient.js` (multi-provider tool-calling + streaming + fallback chains), `modelHealth.js` (per-key smart cooldown & free-tier adaptive fallback circuit breaker), `geminiClient.js`, `validation.js`.
   - `test/skypilot.test.js`: Automated unit, domain safety, and live HTTP route contract suite.
 - **`client/` (React + Vite + PWA Frontend, port `5173` — see [`client/AGENTS.md`](./client/AGENTS.md))**
   - `src/utils/aiHeaders.jsx` & `src/utils/analytics.js`: Client AI catalog wrapper, live model cache, `localStorage` helpers, and unified PostHog wrapper.

@@ -13,7 +13,8 @@ SkyPilot uses a **Live Provider Model Discovery + Single-Source Curated Catalog 
 
 When Google, Anthropic, OpenAI, or xAI releases a new model:
 - Users with an API key get the new model automatically via `POST /api/models` (cached 30 minutes) and during key validation (`POST /api/validate`).
-- `getProviderFallbackChain()` in `shared/aiCatalog.js` honors ANY safe live-discovered or custom cloud model ID first, backed by the curated fallback chain on 404/429/503.
+- `getProviderFallbackChain()` in `shared/aiCatalog.js` honors ANY safe live-discovered or custom cloud model ID first, backed by the curated fallback chain.
+- `server/utils/modelHealth.js` wraps every cloud call in a **per-key smart adaptive fallback circuit breaker**: Gemini defaults to `gemini-helium` (Best Free Tier) and smartly cascades across `gemini-4-neon` → `gemini-3.5-flash-lite` → `gemini-3.8-flash` → `gemini-3.1-flash-lite` → `gemini-2.5-flash`, cooling down rate-limited models (2 min) and deprioritizing paid-only models (`403` / `limit: 0` / billing, 30 min) on free-tier keys without affecting paid keys.
 - `AIModelStudio.jsx` renders live models, search filtering, a 1-click Refresh button, and a `+ Use a custom or preview model ID` escape hatch.
 
 ## 2. Updating Pre-Key Curated Defaults (`shared/aiCatalog.js`)

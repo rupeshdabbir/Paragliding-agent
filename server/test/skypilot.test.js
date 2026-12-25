@@ -18,8 +18,16 @@ import {
   AI_MODELS,
   getProviderFallbackChain,
   resolveProviderModel,
+  classifyFallbackError,
   isFallbackEligibleError,
+  isModelFreeTierFriendly,
 } from '../config/aiCatalog.js';
+import {
+  getSmartFallbackChain,
+  recordModelFailure,
+  recordModelSuccess,
+  clearModelHealth,
+} from '../utils/modelHealth.js';
 import {
   parseCoordinates,
   parseBoundedNumber,
@@ -301,16 +309,29 @@ describe('weather & site cache service', () => {
 });
 
 describe('Declarative AI Model Catalog (shared/aiCatalog.js)', () => {
-  it('registers Gemini 3.5 Flash-Lite (default), Gemini 3.8 Flash, 3.7 Flash, and 2.5 Flash fallback chain', () => {
+  it('registers Gemini 4 Helium as recommended default with Neon & Flash-Lite smart fallback chain', () => {
+    assert.ok(AI_MODELS['gemini-4-helium']);
+    assert.equal(AI_MODELS['gemini-4-helium'].recommended, true);
+    assert.equal(AI_MODELS['gemini-4-helium'].freeTier, true);
+    assert.equal(AI_PROVIDERS.gemini.defaultModel, 'gemini-4-helium');
+
+    assert.ok(AI_MODELS['gemini-helium']);
+    assert.ok(AI_MODELS['gemini-4-neon']);
     assert.ok(AI_MODELS['gemini-3.5-flash-lite']);
     assert.ok(AI_MODELS['gemini-3.8-flash']);
-    assert.ok(AI_MODELS['gemini-3.7-flash']);
+    assert.ok(AI_MODELS['gemini-3.1-flash-lite']);
     assert.ok(AI_MODELS['gemini-2.5-flash']);
 
-    const chain = getProviderFallbackChain('gemini', 'gemini-3.8-flash');
-    assert.equal(chain[0], 'gemini-3.8-flash');
-    assert.ok(chain.includes('gemini-3.5-flash-lite'));
-    assert.ok(chain.includes('gemini-2.5-flash'));
+    const defaultChain = getProviderFallbackChain('gemini', null);
+    assert.equal(defaultChain[0], 'gemini-4-helium');
+    assert.ok(defaultChain.includes('gemini-4-neon'));
+    assert.ok(defaultChain.includes('gemini-3.5-flash-lite'));
+    assert.ok(defaultChain.includes('gemini-3.1-flash-lite'));
+    assert.ok(defaultChain.includes('gemini-2.5-flash'));
+
+    const preferredChain = getProviderFallbackChain('gemini', 'gemini-3.8-flash');
+    assert.equal(preferredChain[0], 'gemini-3.8-flash');
+    assert.ok(preferredChain.includes('gemini-4-helium'));
   });
 
   it('curates Local WebAI to maximum 2 high-capability WebGPU models (Qwen 3 4B & 8B)', () => {
@@ -323,8 +344,9 @@ describe('Declarative AI Model Catalog (shared/aiCatalog.js)', () => {
   });
 
   it('honors newly discovered / future cloud model IDs first while preserving curated fallbacks', () => {
-    const geminiFuture = getProviderFallbackChain('gemini', 'gemini-4.5-flash');
-    assert.equal(geminiFuture[0], 'gemini-4.5-flash');
+    const geminiFuture = getProviderFallbackChain('gemini', 'gemini-5-flash');
+    assert.equal(geminiFuture[0], 'gemini-5-flash');
+    assert.ok(geminiFuture.includes('gemini-helium'));
     assert.ok(geminiFuture.includes('gemini-3.5-flash-lite'));
 
     const claudeFuture = getProviderFallbackChain('anthropic', 'claude-sonnet-6-0');
@@ -337,36 +359,82 @@ describe('Declarative AI Model Catalog (shared/aiCatalog.js)', () => {
 
     // Cross-provider model IDs should not hijack another provider
     const crossProvider = resolveProviderModel('gemini', 'claude-sonnet-5-6');
-    assert.equal(crossProvider, 'gemini-3.5-flash-lite');
+    assert.equal(crossProvider, 'gemini-4-helium');
   });
 
   it('resolves preferred model or defaults cleanly across all providers', () => {
     assert.equal(resolveProviderModel('gemini', 'gemini-3.8-flash'), 'gemini-3.8-flash');
-    assert.equal(resolveProviderModel('gemini', null), 'gemini-3.5-flash-lite');
+    assert.equal(resolveProviderModel('gemini', null), 'gemini-4-helium');
     assert.equal(resolveProviderModel('openai', 'gpt-6.3-astra'), 'gpt-6.3-astra');
     assert.ok(AI_PROVIDERS.anthropic.fallbackChain.length >= 2);
   });
 
-  it('identifies fallback-eligible model errors (404, 429, 503)', () => {
+  it('classifies auth vs tier/quota/overload errors accurately for smart fallback', () => {
     assert.equal(isFallbackEligibleError(new Error('404 Model not found')), true);
-    assert.equal(isFallbackEligibleError(new Error('503 Service Unavailable')), true);
+    assert.equal(classifyFallbackError(new Error('403 Permission denied: paid tier billing required')).reason, 'tier_or_unavailable');
+    assert.equal(classifyFallbackError(new Error('429 RESOURCE_EXHAUSTED quota exceeded retry in 45s')).cooldownSeconds, 45);
+    assert.equal(classifyFallbackError(new Error('503 Service Unavailable')).reason, 'overloaded');
+
+    // Invalid API keys must NEVER trigger model fallback
     assert.equal(isFallbackEligibleError(new Error('401 Invalid API key')), false);
+    assert.equal(classifyFallbackError(new Error('API_KEY_INVALID: API key not valid')).reason, 'auth');
+
+    assert.equal(isModelFreeTierFriendly('gemini-helium'), true);
+    assert.equal(isModelFreeTierFriendly('gemini-3.5-flash-lite'), true);
+    assert.equal(isModelFreeTierFriendly('gemini-4-neon'), false);
+  });
+
+  it('adapts fallback order per API key via modelHealth circuit breaker (free-tier vs paid isolation)', () => {
+    clearModelHealth();
+    const freeKey = 'AIzaSy_FREE_TEST_KEY';
+    const paidKey = 'AIzaSy_PAID_TEST_KEY';
+
+    // Simulate Helium hitting 429 and Neon hitting a free-tier billing gate on freeKey
+    recordModelFailure('gemini', freeKey, 'gemini-4-helium', new Error('429 Quota exceeded'));
+    recordModelFailure('gemini', freeKey, 'gemini-helium', new Error('429 Quota exceeded'));
+    recordModelFailure('gemini', freeKey, 'gemini-4-neon', new Error('403 Free tier limit: 0 — billing required'));
+
+    // Next call on freeKey jumps straight to gemini-3.5-flash-lite (skipping cooling Helium & paid Neon)
+    const freeChain = getSmartFallbackChain('gemini', 'gemini-4-helium', freeKey);
+    assert.equal(freeChain[0], 'gemini-3.5-flash-lite');
+    assert.ok(freeChain.indexOf('gemini-3.5-flash-lite') < freeChain.indexOf('gemini-4-neon'));
+
+    // Separate paidKey is unaffected and still tries 4-Helium first and includes Neon ahead of Flash-Lite
+    const paidChain = getSmartFallbackChain('gemini', 'gemini-4-helium', paidKey);
+    assert.equal(paidChain[0], 'gemini-4-helium');
+    assert.ok(paidChain.indexOf('gemini-4-neon') < paidChain.indexOf('gemini-3.5-flash-lite'));
+
+    // When 4-Helium recovers on freeKey, it returns to #1 while paid Neon stays deprioritized behind Flash-Lite
+    recordModelSuccess('gemini', freeKey, 'gemini-4-helium');
+    const recoveredFreeChain = getSmartFallbackChain('gemini', 'gemini-4-helium', freeKey);
+    assert.equal(recoveredFreeChain[0], 'gemini-4-helium');
+    assert.ok(recoveredFreeChain.indexOf('gemini-3.5-flash-lite') < recoveredFreeChain.indexOf('gemini-4-neon'));
+
+    clearModelHealth();
   });
 });
 
 describe('Live Provider Model Discovery Parsers (modelDiscovery.js)', () => {
-  it('filters non-chat models and ranks newest versions first across Gemini, Claude, OpenAI, and Grok', () => {
-    assert.ok(extractVersionRank('gemini-4.0-flash') > extractVersionRank('gemini-3.8-flash'));
+  it('filters non-chat models and ranks Gemini 4 Helium #1 + newest versions first across providers', () => {
+    assert.ok(extractVersionRank('gemini-4-helium') > extractVersionRank('gemini-helium'));
+    assert.ok(extractVersionRank('gemini-helium') > extractVersionRank('gemini-4-neon'));
+    assert.ok(extractVersionRank('gemini-4-neon') > extractVersionRank('gemini-3.8-flash'));
 
     const gemini = parseGeminiModels({
       models: [
         { name: 'models/embedding-001', supportedGenerationMethods: ['embedContent'] },
         { name: 'models/gemini-2.5-flash', displayName: 'Gemini 2.5 Flash', supportedGenerationMethods: ['generateContent'] },
-        { name: 'models/gemini-4.0-flash', displayName: 'Gemini 4.0 Flash', supportedGenerationMethods: ['generateContent'] },
+        { name: 'models/gemini-3.5-flash-lite', displayName: 'Gemini 3.5 Flash-Lite', supportedGenerationMethods: ['generateContent'] },
+        { name: 'models/gemini-4-neon', displayName: 'Gemini 4 Neon', supportedGenerationMethods: ['generateContent'] },
+        { name: 'models/gemini-4-helium', displayName: 'Gemini 4 Helium', supportedGenerationMethods: ['generateContent'] },
         { name: 'models/imagen-4.0', supportedGenerationMethods: ['predict'] },
       ],
     });
-    assert.deepEqual(gemini.map((m) => m.id), ['gemini-4.0-flash', 'gemini-2.5-flash']);
+    assert.deepEqual(
+      gemini.map((m) => m.id),
+      ['gemini-4-helium', 'gemini-4-neon', 'gemini-3.5-flash-lite', 'gemini-2.5-flash']
+    );
+    assert.equal(gemini[0].recommended, true);
 
     const anthropic = parseAnthropicModels({
       data: [
@@ -489,11 +557,12 @@ describe('Express API Route Contracts (live ephemeral server)', () => {
     }
   });
 
-  it('GET /api/health returns 200 ok with security headers', async () => {
+  it('GET /api/health returns 200 ok with security headers and x-request-id telemetry header', async () => {
     const res = await fetch(`${baseUrl}/api/health`);
     assert.equal(res.status, 200);
     assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
     assert.equal(res.headers.get('x-frame-options'), 'DENY');
+    assert.ok(res.headers.get('x-request-id')?.length >= 8, 'Expected x-request-id header');
     const body = await res.json();
     assert.equal(body.status, 'ok');
   });

@@ -10,7 +10,9 @@ export {
     AI_PROVIDERS,
     PROVIDER_MODELS,
     isSafeModelId,
+    isModelFreeTierFriendly,
     getProviderFallbackChain,
     resolveProviderModel,
+    classifyFallbackError,
     isFallbackEligibleError,
 } from '../../shared/aiCatalog.js';

@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import {
-    LocateFixed, X, Send, Trash2, Wind,
+    LocateFixed, X, Send, Square, Trash2, Wind,
     Minimize2, Maximize2, Columns, Sparkles, GripVertical, MapPin, Key
 } from 'lucide-react';
 import ChatMessage, { ThinkingIndicator } from '../ChatMessage.jsx';
@@ -24,7 +24,7 @@ export default function ChatDrawer({
     setChatWidthPx,
     onDragStart,
 }) {
-    const { messages, loading, thinkingStep, sendMessage, clearMessages } = useChat();
+    const { messages, loading, thinkingStep, sendMessage, stopStreaming, clearMessages } = useChat();
     const [input, setInput] = useState('');
     const [shareLocation, setShareLocation] = useState(true);
     const messagesEndRef = useRef(null);
@@ -72,30 +72,11 @@ export default function ChatDrawer({
 
     const isEmpty = messages.length === 0;
 
-    const containerStyle = isMobile ? {
-        position: 'fixed', inset: 0, top: 0,
-        zIndex: 6000,
-        display: 'flex',
-        flexDirection: 'column',
-        background: 'var(--color-sheet-bg)',
-        backdropFilter: 'blur(24px)',
-        transform: open ? 'translateX(0)' : 'translateX(100%)',
-        transition: 'transform 0.35s cubic-bezier(0.34, 1.06, 0.64, 1)',
-        paddingTop: 'var(--navbar-height)',
-    } : {
-        position: 'absolute', right: 0, top: 0, bottom: 0, zIndex: 2500,
-        width: chatWidthPx,
-        display: 'flex', flexDirection: 'column',
-        background: 'var(--color-sheet-bg)',
-        backdropFilter: 'blur(24px)',
-        borderLeft: '1px solid var(--color-border-base)',
-        boxShadow: 'var(--color-elevation-lg)',
-        transform: open ? 'translateX(0)' : 'translateX(100%)',
-        transition: 'transform 0.35s cubic-bezier(0.34, 1.06, 0.64, 1)',
-    };
-
     return (
-        <div style={containerStyle}>
+        <div
+            className={`chat-drawer ${isMobile ? 'is-mobile' : 'is-desktop'} ${open ? 'is-open' : ''}`}
+            style={!isMobile ? { width: `min(${chatWidthPx}px, calc(100vw - 24px))` } : undefined}
+        >
             {!isMobile && open && (
                 <div
                     onMouseDown={onDragStart}
@@ -123,13 +104,13 @@ export default function ChatDrawer({
 
             {/* Header */}
             <div style={{
-                display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+                display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8,
                 padding: '14px 16px 12px', borderBottom: '1px solid var(--color-border-subtle)',
                 flexShrink: 0,
             }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: 1 }}>
                     <div style={{
-                        width: 34, height: 34, borderRadius: 10,
+                        width: 34, height: 34, borderRadius: 10, flexShrink: 0,
                         background: 'var(--color-sky-gradient)',
                         display: 'flex', alignItems: 'center', justifyContent: 'center',
                         boxShadow: loading ? '0 0 0 0 rgba(0,200,255,0)' : '0 3px 12px rgba(0,200,255,0.35)',
@@ -137,32 +118,33 @@ export default function ChatDrawer({
                     }}>
                         <Wind size={16} color="#fff" />
                     </div>
-                    <div>
-                        <div style={{ fontFamily: 'var(--font-heading)', fontWeight: 700, fontSize: '0.95rem', color: 'var(--color-text-heading)' }}>
+                    <div style={{ minWidth: 0 }}>
+                        <div style={{ fontFamily: 'var(--font-heading)', fontWeight: 700, fontSize: '0.95rem', color: 'var(--color-text-heading)', whiteSpace: 'nowrap' }}>
                             Sky<span style={{ color: 'var(--color-sky)' }}>Pilot</span>
                         </div>
-                        <div style={{ fontSize: '0.7rem', color: 'var(--color-text-dim)', display: 'flex', alignItems: 'center', gap: 6 }}>
-                            <span style={{ color: loading ? 'var(--color-sky)' : 'var(--color-text-dim)', transition: 'color 0.3s ease' }}>
-                                {loading ? '✦ Streaming...' : 'AI Flight Advisor'}
+                        <div style={{ fontSize: '0.7rem', color: 'var(--color-text-dim)', display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'nowrap', minWidth: 0 }}>
+                            <span style={{ color: loading ? 'var(--color-sky)' : 'var(--color-text-dim)', transition: 'color 0.3s ease', whiteSpace: 'nowrap', flexShrink: 0 }}>
+                                {loading ? '✦ Streaming…' : 'AI Flight Advisor'}
                             </span>
                             {hasKey && (
                                 <button
                                     onClick={() => window.dispatchEvent(new Event('open-settings'))}
                                     title="Click to switch AI model"
                                     style={{
-                                        fontSize: '0.55rem', padding: '2px 6px', borderRadius: 4,
+                                        fontSize: '0.58rem', padding: '2px 6px', borderRadius: 4,
                                         background: 'var(--color-surface-3)', border: '1px solid var(--color-border-base)',
                                         color: 'var(--color-text-dim)', fontFamily: 'monospace',
                                         cursor: 'pointer', transition: 'all 0.2s',
+                                        whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 130,
                                     }}
                                 >
-                                    {messages[messages.length - 1]?.usedModel || activeModelLabel || 'gemini-3.5-flash-lite'}
+                                    {messages[messages.length - 1]?.usedModel || activeModelLabel || 'gemini-4-helium'}
                                 </button>
                             )}
                         </div>
                     </div>
                 </div>
-                <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexShrink: 0 }}>
                     {contextSite && (
                         <div style={{
                             display: 'flex', alignItems: 'center', gap: 5,
@@ -344,19 +326,36 @@ export default function ChatDrawer({
                             maxHeight: 100, overflowY: 'auto', transition: 'border-color 0.2s ease',
                         }}
                     />
-                    <button onClick={handleSend} disabled={!input.trim() || loading} style={{
-                        width: 42, height: 42, borderRadius: 11, border: 'none',
-                        background: input.trim() && !loading ? 'var(--color-sky-gradient)' : 'var(--color-surface-3)',
-                        color: input.trim() && !loading ? '#fff' : 'var(--color-text-dim)',
-                        cursor: input.trim() && !loading ? 'pointer' : 'not-allowed',
-                        display: 'flex', alignItems: 'center', justifyContent: 'center',
-                        flexShrink: 0,
-                        boxShadow: input.trim() && !loading ? '0 3px 14px rgba(0,200,255,0.3)' : 'none',
-                    }}>
-                        {loading
-                            ? <div style={{ width: 14, height: 14, border: '2px solid rgba(255,255,255,0.4)', borderTopColor: '#fff', borderRadius: '50%', animation: 'spin 0.8s linear infinite' }} />
-                            : <Send size={16} />}
-                    </button>
+                    {loading ? (
+                        <button
+                            onClick={stopStreaming}
+                            title="Stop streaming"
+                            aria-label="Stop streaming"
+                            style={{
+                                width: 42, height: 42, borderRadius: 11,
+                                border: '1px solid var(--color-rating-nogo-border)',
+                                background: 'var(--color-rating-nogo-bg)',
+                                color: 'var(--color-no-go)',
+                                cursor: 'pointer',
+                                display: 'flex', alignItems: 'center', justifyContent: 'center',
+                                flexShrink: 0,
+                            }}
+                        >
+                            <Square size={14} fill="currentColor" />
+                        </button>
+                    ) : (
+                        <button onClick={handleSend} disabled={!input.trim()} style={{
+                            width: 42, height: 42, borderRadius: 11, border: 'none',
+                            background: input.trim() ? 'var(--color-sky-gradient)' : 'var(--color-surface-3)',
+                            color: input.trim() ? '#fff' : 'var(--color-text-dim)',
+                            cursor: input.trim() ? 'pointer' : 'not-allowed',
+                            display: 'flex', alignItems: 'center', justifyContent: 'center',
+                            flexShrink: 0,
+                            boxShadow: input.trim() ? '0 3px 14px rgba(0,200,255,0.3)' : 'none',
+                        }}>
+                            <Send size={16} />
+                        </button>
+                    )}
                 </div>
                 <p style={{ fontSize: '0.65rem', color: 'var(--color-text-faint)', marginTop: 7, textAlign: 'center' }}>
                     Enter to send · Shift+Enter for new line

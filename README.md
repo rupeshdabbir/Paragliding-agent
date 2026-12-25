@@ -1,6 +1,6 @@
 # 🪂 SkyPilot — AI Paragliding Assistant
 
-SkyPilot is a full-stack AI-powered paragliding conditions advisor. It helps pilots evaluate whether conditions are safe to fly at paragliding sites near them. By combining real-time multi-altitude weather data from Open-Meteo, resilient 3-tier launch site discovery, and your choice of **100% Free On-Device Browser AI (WebAI)** or **Cloud BYOK LLMs (Gemini 3.8 Flash, Gemini 3.5 Flash-Lite, Claude, GPT, Grok)**, SkyPilot provides clear **GO / MARGINAL / NO-GO** assessments, interactive maps, and conversational advice.
+SkyPilot is a full-stack AI-powered paragliding conditions advisor. It helps pilots evaluate whether conditions are safe to fly at paragliding sites near them. By combining real-time multi-altitude weather data from Open-Meteo, resilient 3-tier launch site discovery, and your choice of **Cloud BYOK LLMs (Gemini Helium default with smart Neon & Flash-Lite fallback, Claude, GPT, Grok)** or **100% Free On-Device Browser AI (WebGPU Qwen 3)**, SkyPilot provides clear **GO / MARGINAL / NO-GO** assessments, interactive maps, and conversational advice.
 
 ## 📸 Screenshots & Walkthrough
 
@@ -28,7 +28,7 @@ SkyPilot is a full-stack AI-powered paragliding conditions advisor. It helps pil
 
 | Track | Provider | Models | Cost / Key |
 | :--- | :--- | :--- | :--- |
-| **Cloud AI (Default)** | **Google Gemini** | **Auto-synced live** (defaults: `gemini-3.5-flash-lite`, `gemini-3.8-flash`) | Free Tier / BYOK |
+| **Cloud AI (Default)** | **Google Gemini** | **Auto-synced live** (recommended: `gemini-helium`, smart fallback: `gemini-4-neon` → `gemini-3.5-flash-lite` → `gemini-3.8-flash` → `gemini-3.1-flash-lite`) | Free Tier / BYOK |
 | **Cloud AI** | **Anthropic Claude** | **Auto-synced live** (defaults: `claude-sonnet-5-6`, `claude-haiku-5-5`, `claude-opus-5-6`) | BYOK |
 | **Cloud AI** | **OpenAI GPT** | **Auto-synced live** (defaults: `gpt-6.2-sol`, `gpt-6.1-terra`, `gpt-6.3-astra`) | BYOK |
 | **Cloud AI** | **xAI Grok** | **Auto-synced live** (defaults: `grok-4.7`, `grok-4.20-0309-reasoning`) | BYOK |
@@ -85,7 +85,7 @@ flowchart TD
     UI -->|Track B: Provider = webai| Orchestrator["Client AI Orchestrator (aiOrchestrator.js)"]
 
     Express --> Catalog["Single-Source AI Catalog (shared/aiCatalog.js)"]
-    Catalog --> Gemini["@google/genai (Gemini 3.5 Flash-Lite / 3.8 Flash + Live /models)"]
+    Catalog --> Gemini["@google/genai (Gemini Helium + Smart Neon / Flash-Lite Fallback)"]
     Catalog --> OtherCloud["Claude / OpenAI GPT / xAI Grok + Live /models"]
 
     Orchestrator --> Engine["WebAI Engine (webAiEngine.js)"]

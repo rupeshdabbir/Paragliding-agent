@@ -1580,6 +1580,11 @@ h6 {
   color: var(--color-sky);
 }
 
+.ai-tier-pill.is-free {
+  background: var(--color-rating-go-bg);
+  color: var(--color-go);
+}
+
 .ai-model-row-sub {
   display: flex;
   align-items: center;
@@ -1629,6 +1634,30 @@ h6 {
   padding: 16px;
   font-size: 0.76rem;
   color: var(--color-text-dim);
+}
+
+.ai-fallback-hint {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 2px 0 0;
+  padding: 6px 9px;
+  border-radius: 9px;
+  background: var(--color-surface-2);
+  border: 1px solid var(--color-border-subtle);
+  font-size: 0.69rem;
+  line-height: 1.35;
+  color: var(--color-text-muted);
+}
+
+.ai-fallback-hint svg {
+  color: var(--color-go);
+  flex-shrink: 0;
+}
+
+.ai-fallback-hint strong {
+  color: var(--color-text-secondary);
+  font-weight: 600;
 }
 
 /* Custom Model ID Escape Hatch */
@@ -1937,4 +1966,47 @@ h6 {
   .ai-model-id {
     display: none;
   }
+}
+
+/* ============================================================
+   Chat Drawer (Resize-Safe CSS Layout — Immune to DevTools / Viewport Flips)
+   ============================================================ */
+.chat-drawer {
+  display: flex;
+  flex-direction: column;
+  background: var(--color-sheet-bg);
+  backdrop-filter: blur(24px);
+  -webkit-backdrop-filter: blur(24px);
+  transform: translateX(100%);
+  transition: transform 0.35s cubic-bezier(0.34, 1.06, 0.64, 1);
+  pointer-events: none;
+}
+
+.chat-drawer.is-open {
+  transform: translateX(0);
+  pointer-events: auto;
+}
+
+.chat-drawer.is-desktop {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: auto;
+  height: 100%;
+  z-index: 2500;
+  border-left: 1px solid var(--color-border-base);
+  box-shadow: var(--color-elevation-lg);
+}
+
+.chat-drawer.is-mobile {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  width: 100%;
+  height: 100dvh;
+  z-index: 6000;
+  padding-top: var(--navbar-height);
 }

@@ -19,6 +19,7 @@ import forecastRouter from './routes/forecast.js';
 import briefRouter from './routes/brief.js';
 import validateRouter from './routes/validate.js';
 import modelsRouter from './routes/models.js';
+import { requestTelemetryMiddleware, logTelemetry } from './utils/telemetry.js';
 
 const app = express();
 const PORT = process.env.PORT || 3001;
@@ -50,11 +51,8 @@ const limiter = rateLimit({
 });
 app.use(limiter);
 
-// Request logging
-app.use((req, res, next) => {
-    console.log(`[${new Date().toISOString()}] ${req.method} ${req.path}`);
-    next();
-});
+// Structured request telemetry & correlation ID (`x-request-id`)
+app.use(requestTelemetryMiddleware);
 
 // API Routes
 app.use('/api/chat', chatRouter);
@@ -77,12 +75,18 @@ app.get('/api/health', (req, res) => {
 
 // Global error handler
 app.use((err, req, res, next) => {
-    console.error('[Error]', err.message, err.stack);
+    logTelemetry('http_unhandled_error', {
+        reqId: req.reqId,
+        method: req.method,
+        path: req.path,
+        error: err.message,
+    }, 'error');
 
     // Strip stack traces and internal paths in production
     const isProd = process.env.NODE_ENV === 'production';
     res.status(500).json({
-        error: isProd ? 'Internal server error' : (err.message || 'Internal server error')
+        error: isProd ? 'Internal server error' : (err.message || 'Internal server error'),
+        reqId: req.reqId,
     });
 });
 

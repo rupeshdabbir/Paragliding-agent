@@ -6,7 +6,7 @@
  * Driven by shared/aiCatalog.js so newly discovered cloud models work automatically.
  */
 
-import { getProviderFallbackChain, isFallbackEligibleError } from '../config/aiCatalog.js';
+import { getSmartFallbackChain, recordModelFailure, recordModelSuccess } from './modelHealth.js';
 
 const OPENAI_BASE_URLS = {
     openai: undefined, // use SDK default
@@ -46,6 +46,7 @@ async function runOpenAIAgent({
     preferredModel,
     onChunk = null,
     onToolStart = null,
+    onStatus = null,
 }) {
     if (!apiKey) {
         throw new Error(`No API key found for ${provider}. Please configure your key in AI Model Studio.`);
@@ -56,7 +57,7 @@ async function runOpenAIAgent({
         apiKey,
         baseURL: OPENAI_BASE_URLS[provider],
     });
-    const fallbackChain = getProviderFallbackChain(provider, preferredModel);
+    const fallbackChain = getSmartFallbackChain(provider, preferredModel, apiKey);
     const tools = toolDeclarations.map(toOpenAITool);
 
     const attemptWithModel = async (model) => {
@@ -188,6 +189,7 @@ async function runOpenAIAgent({
             );
 
             oaiMessages.push(...toolResponses);
+            if (onStatus) onStatus('Synthesizing flight brief ✨');
         }
 
         return { reply: 'I reached the maximum number of reasoning steps. Please try again.', toolResults, usedModel: model };
@@ -197,11 +199,14 @@ async function runOpenAIAgent({
     for (let i = 0; i < fallbackChain.length; i++) {
         const model = fallbackChain[i];
         try {
-            return await attemptWithModel(model);
+            const result = await attemptWithModel(model);
+            recordModelSuccess(provider, apiKey, model);
+            return result;
         } catch (err) {
             lastErr = err;
-            if (isFallbackEligibleError(err) && i < fallbackChain.length - 1) {
-                console.warn(`[${provider}] ${model} unavailable (${(err.message || '').slice(0, 100)}). Falling back to ${fallbackChain[i + 1]}`);
+            const info = recordModelFailure(provider, apiKey, model, err);
+            if (info.eligible && i < fallbackChain.length - 1) {
+                console.warn(`[${provider}] ${model} fallback (${info.reason}, cooldown ${info.cooldownSeconds}s): ${(err.message || '').slice(0, 100)}. Trying ${fallbackChain[i + 1]}`);
                 continue;
             }
             throw err;
@@ -221,13 +226,14 @@ async function runAnthropicAgent({
     preferredModel,
     onChunk = null,
     onToolStart = null,
+    onStatus = null,
 }) {
     if (!apiKey) {
         throw new Error('No API key found for Anthropic Claude. Please configure your key in AI Model Studio.');
     }
     const Anthropic = (await import('@anthropic-ai/sdk')).default;
     const client = new Anthropic({ apiKey });
-    const fallbackChain = getProviderFallbackChain('anthropic', preferredModel);
+    const fallbackChain = getSmartFallbackChain('anthropic', preferredModel, apiKey);
     const tools = toolDeclarations.map(toAnthropicTool);
 
     const attemptWithModel = async (model) => {
@@ -309,6 +315,7 @@ async function runAnthropicAgent({
                 );
 
                 anthropicMessages.push({ role: 'user', content: toolResultBlocks });
+                if (onStatus) onStatus('Synthesizing flight brief ✨');
             } else {
                 const textBlocks = response.content.filter((b) => b.type === 'text');
                 const reply = textBlocks.map((b) => b.text).join('\n');
@@ -323,11 +330,14 @@ async function runAnthropicAgent({
     for (let i = 0; i < fallbackChain.length; i++) {
         const model = fallbackChain[i];
         try {
-            return await attemptWithModel(model);
+            const result = await attemptWithModel(model);
+            recordModelSuccess('anthropic', apiKey, model);
+            return result;
         } catch (err) {
             lastErr = err;
-            if (isFallbackEligibleError(err) && i < fallbackChain.length - 1) {
-                console.warn(`[anthropic] ${model} unavailable (${(err.message || '').slice(0, 100)}). Falling back to ${fallbackChain[i + 1]}`);
+            const info = recordModelFailure('anthropic', apiKey, model, err);
+            if (info.eligible && i < fallbackChain.length - 1) {
+                console.warn(`[anthropic] ${model} fallback (${info.reason}, cooldown ${info.cooldownSeconds}s): ${(err.message || '').slice(0, 100)}. Trying ${fallbackChain[i + 1]}`);
                 continue;
             }
             throw err;
@@ -338,7 +348,19 @@ async function runAnthropicAgent({
 
 // ─── Gemini agent loop ────────────────────────────────────────────────────────
 
-async function runGeminiAgent({ apiKey, userMessage, history, userLocation, pilotProfile, preferredModel, onChunk, onToolStart }) {
+async function runGeminiAgent({
+    apiKey,
+    userMessage,
+    history,
+    userLocation,
+    pilotProfile,
+    preferredModel,
+    onChunk,
+    onToolStart,
+    onStatus,
+    signal,
+    reqId,
+}) {
     const { runAgent } = await import('../services/gemini.js');
     return await runAgent({
         userMessage,
@@ -349,6 +371,9 @@ async function runGeminiAgent({ apiKey, userMessage, history, userLocation, pilo
         preferredModel,
         onChunk,
         onToolStart,
+        onStatus,
+        signal,
+        reqId,
     });
 }
 
@@ -367,6 +392,9 @@ export async function runProviderAgent({
     toolHandlers,
     onChunk = null,
     onToolStart = null,
+    onStatus = null,
+    signal = null,
+    reqId = null,
 }) {
     switch (provider) {
         case 'gemini':
@@ -379,6 +407,9 @@ export async function runProviderAgent({
                 preferredModel,
                 onChunk,
                 onToolStart,
+                onStatus,
+                signal,
+                reqId,
             });
 
         case 'openai':
@@ -397,6 +428,7 @@ export async function runProviderAgent({
                 preferredModel,
                 onChunk,
                 onToolStart,
+                onStatus,
             });
         }
 
@@ -414,6 +446,7 @@ export async function runProviderAgent({
                 preferredModel,
                 onChunk,
                 onToolStart,
+                onStatus,
             });
         }
 

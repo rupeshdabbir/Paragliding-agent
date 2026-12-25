@@ -25,43 +25,85 @@ function friendlyError(rawMessage) {
         return { message: "You've hit the API rate limit. Wait a minute, then try again.", code: '429' };
     if (m.includes('401') || m.includes('unauthorized') || m.includes('invalid api key') || m.includes('no api key'))
         return { message: 'Your API key looks missing, invalid, or expired. Check your key in AI Model Studio.', code: 'auth' };
+    if (m.includes('timed out') || m.includes('timeout'))
+        return { message: 'The AI stream timed out before finishing. Try again or switch to a faster model in AI Model Studio.', code: 'timeout' };
     if (m.includes('failed to fetch') || m.includes('networkerror') || m.includes('network'))
         return { message: 'Network error — check your connection and try again.', code: 'network' };
     return { message: rawMessage || 'Something went wrong on our end. Please try again.', code: 'unknown' };
 }
 
+const STREAM_IDLE_TIMEOUT_MS = 65_000;
+
 /**
- * Parse a `text/event-stream` response body chunk-by-chunk and dispatch typed SSE events.
+ * Parse a `text/event-stream` response body chunk-by-chunk with an inactivity
+ * watchdog so a stalled upstream connection can NEVER leave the UI spinning forever.
  */
-async function consumeSseStream(response, handlers) {
+async function consumeSseStream(response, handlers, { controller, idleTimeoutMs = STREAM_IDLE_TIMEOUT_MS } = {}) {
+    if (!response.body || typeof response.body.getReader !== 'function') {
+        throw new Error('Streaming response body unavailable');
+    }
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
     let buffer = '';
+    let idleTimer = null;
+    let timedOut = false;
 
-    while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
+    const resetWatchdog = () => {
+        if (idleTimer) clearTimeout(idleTimer);
+        idleTimer = setTimeout(() => {
+            timedOut = true;
+            controller?.abort();
+            reader.cancel().catch(() => {});
+        }, idleTimeoutMs);
+    };
 
-        const frames = buffer.split('\n\n');
-        buffer = frames.pop() || '';
+    const dispatchFrame = (rawFrame) => {
+        const frame = rawFrame.trim();
+        if (!frame) return;
+        let eventName = 'message';
+        const dataLines = [];
+        for (const line of frame.split('\n')) {
+            if (line.startsWith(':')) continue; // SSE comment / keepalive ping
+            if (line.startsWith('event:')) eventName = line.slice(6).trim();
+            else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim());
+        }
+        if (dataLines.length === 0) return;
+        try {
+            const payload = JSON.parse(dataLines.join('\n'));
+            handlers[eventName]?.(payload);
+        } catch {
+            // Ignore malformed partial frame
+        }
+    };
 
-        for (const frame of frames) {
-            if (!frame.trim()) continue;
-            let eventName = 'message';
-            const dataLines = [];
-            for (const line of frame.split('\n')) {
-                if (line.startsWith('event:')) eventName = line.slice(6).trim();
-                else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim());
-            }
-            if (dataLines.length === 0) continue;
-            try {
-                const payload = JSON.parse(dataLines.join('\n'));
-                handlers[eventName]?.(payload);
-            } catch {
-                // Ignore malformed partial frame
+    resetWatchdog();
+    try {
+        while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            resetWatchdog();
+            buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
+
+            const frames = buffer.split('\n\n');
+            buffer = frames.pop() || '';
+            for (const frame of frames) {
+                dispatchFrame(frame);
             }
         }
+        // Flush any remaining buffered bytes on stream EOF
+        buffer += decoder.decode().replace(/\r\n/g, '\n');
+        if (buffer.trim()) {
+            for (const frame of buffer.split('\n\n')) {
+                dispatchFrame(frame);
+            }
+        }
+    } catch (err) {
+        if (timedOut) {
+            throw new Error('Stream timed out waiting for AI response');
+        }
+        throw err;
+    } finally {
+        if (idleTimer) clearTimeout(idleTimer);
     }
 }
 
@@ -215,51 +257,67 @@ export function useChat() {
             let streamError = null;
             let donePayload = null;
             const activeModel = getAIModel(getAIProvider());
+            const streamStartMs = Date.now();
 
-            await consumeSseStream(res, {
-                status: (payload) => {
-                    if (payload?.step) {
-                        liveStatusReceivedRef.current = true;
-                        setThinkingStep(payload.step);
-                    }
+            await consumeSseStream(
+                res,
+                {
+                    status: (payload) => {
+                        if (payload?.step) {
+                            liveStatusReceivedRef.current = true;
+                            setThinkingStep(payload.step);
+                        }
+                    },
+                    chunk: (payload) => {
+                        const delta = payload?.delta || '';
+                        if (!delta) return;
+                        streamedText += delta;
+                        if (!addedPlaceholder) {
+                            addedPlaceholder = true;
+                            setMessages((prev) => [
+                                ...prev,
+                                {
+                                    id: streamingMsgId,
+                                    role: 'model',
+                                    content: streamedText,
+                                    timestamp: new Date().toISOString(),
+                                    usedModel: activeModel,
+                                },
+                            ]);
+                        } else {
+                            setMessages((prev) =>
+                                prev.map((m) => (m.id === streamingMsgId ? { ...m, content: streamedText } : m))
+                            );
+                        }
+                    },
+                    done: (payload) => {
+                        donePayload = payload;
+                    },
+                    error: (payload) => {
+                        const e = new Error(payload?.error || 'Streaming AI error');
+                        e.usedModel = payload?.usedModel;
+                        streamError = e;
+                    },
                 },
-                chunk: (payload) => {
-                    const delta = payload?.delta || '';
-                    if (!delta) return;
-                    streamedText += delta;
-                    if (!addedPlaceholder) {
-                        addedPlaceholder = true;
-                        setMessages((prev) => [
-                            ...prev,
-                            {
-                                id: streamingMsgId,
-                                role: 'model',
-                                content: streamedText,
-                                timestamp: new Date().toISOString(),
-                                usedModel: activeModel,
-                            },
-                        ]);
-                    } else {
-                        setMessages((prev) =>
-                            prev.map((m) => (m.id === streamingMsgId ? { ...m, content: streamedText } : m))
-                        );
-                    }
-                },
-                done: (payload) => {
-                    donePayload = payload;
-                },
-                error: (payload) => {
-                    const e = new Error(payload?.error || 'Streaming AI error');
-                    e.usedModel = payload?.usedModel;
-                    streamError = e;
-                },
-            });
+                { controller }
+            );
 
             if (streamError) throw streamError;
+
+            if (!donePayload && !streamedText.trim()) {
+                throw new Error('Connection closed before the AI finished responding. Please try again.');
+            }
 
             const finalReply = donePayload?.reply || streamedText || 'No response generated.';
             const finalToolResults = donePayload?.toolResults || [];
             const finalModel = donePayload?.usedModel || activeModel;
+
+            trackEvent('chat_stream_completed', {
+                provider: getAIProvider(),
+                model: finalModel,
+                durationMs: Date.now() - streamStartMs,
+                toolCount: finalToolResults.length,
+            });
 
             if (!addedPlaceholder) {
                 setMessages((prev) => [
@@ -284,6 +342,11 @@ export function useChat() {
         } catch (err) {
             if (err.name === 'AbortError') return;
             const { message: friendlyMsg, code: errorCode } = friendlyError(err.message);
+            trackEvent('chat_stream_error', {
+                provider: getAIProvider(),
+                model: err.usedModel || getAIModel(getAIProvider()),
+                code: errorCode,
+            });
             setError(friendlyMsg);
             setMessages((prev) => [
                 ...prev,
@@ -301,6 +364,11 @@ export function useChat() {
         }
     }, [messages]);
 
+    const stopStreaming = useCallback(() => {
+        abortRef.current?.abort();
+        setLoading(false);
+    }, []);
+
     const clearMessages = useCallback(() => {
         abortRef.current?.abort();
         setMessages([]);
@@ -308,5 +376,5 @@ export function useChat() {
         setLoading(false);
     }, []);
 
-    return { messages, loading, error, thinkingStep, sendMessage, clearMessages };
+    return { messages, loading, error, thinkingStep, sendMessage, stopStreaming, clearMessages };
 }

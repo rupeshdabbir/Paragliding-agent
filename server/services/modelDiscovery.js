@@ -11,7 +11,7 @@
 
 import crypto from 'node:crypto';
 import NodeCache from 'node-cache';
-import { AI_MODELS, AI_PROVIDERS, PROVIDER_MODELS } from '../config/aiCatalog.js';
+import { AI_MODELS, AI_PROVIDERS, PROVIDER_MODELS, isModelFreeTierFriendly } from '../config/aiCatalog.js';
 
 const discoveryCache = new NodeCache({
     stdTTL: 30 * 60, // 30 minutes
@@ -27,10 +27,18 @@ function keyHash(apiKey) {
 }
 
 /**
- * Extract numeric version score from a model ID for descending sort (e.g. "gemini-3.8-flash" -> 3.8).
+ * Extract numeric version score from a model ID for descending sort
+ * (e.g. "gemini-helium" -> 450, "gemini-4-neon" -> 440, "gemini-3.8-flash" -> 308).
  */
 export function extractVersionRank(id = '') {
     const clean = String(id).toLowerCase();
+    // Element-named Gemini 4+ generation models (prefer versioned gemini-4-helium first)
+    if (clean === 'gemini-4-helium') return 455;
+    if (clean.includes('helium')) return 450;
+    if (clean.includes('neon')) return 440;
+    if (clean.includes('carbon')) return 430;
+    if (clean.includes('hydrogen')) return 420;
+
     // Match patterns like 6.3, 5-6, 4.20, 3.8, 2.5
     const match = clean.match(/(?:^|[-_a-z])(\d+)(?:[.-](\d{1,2}))?(?:[-_]|$)/);
     if (!match) return 0;
@@ -44,8 +52,14 @@ export function extractVersionRank(id = '') {
  */
 function inferTier(id = '', name = '') {
     const s = `${id} ${name}`.toLowerCase();
+    if (s.includes('helium')) {
+        return { tier: 'Recommended', badge: 'Recommended · Best Free Tier', badgeColor: '#22c55e' };
+    }
+    if (s.includes('neon') || s.includes('carbon')) {
+        return { tier: 'Frontier', badge: 'Frontier · Paid Tier', badgeColor: '#00c8ff' };
+    }
     if (s.includes('lite') || s.includes('mini') || s.includes('haiku') || s.includes('nano') || s.includes('luna') || s.includes('terra')) {
-        return { tier: 'Fast', badge: 'Fast', badgeColor: '#22c55e' };
+        return { tier: 'Fast', badge: 'Fast · High Quota', badgeColor: '#22c55e' };
     }
     if (s.includes('opus') || s.includes('pro') || s.includes('astra') || s.includes('fable') || s.includes('ultra')) {
         return { tier: 'Flagship', badge: 'Flagship', badgeColor: '#a855f7' };
@@ -86,6 +100,7 @@ function enrichModel(providerId, raw) {
         badge: known?.badge || inferred.badge,
         badgeColor: known?.badgeColor || inferred.badgeColor,
         recommended: Boolean(known?.recommended),
+        freeTier: providerId === 'gemini' ? isModelFreeTierFriendly(raw.id) : Boolean(known?.freeTier),
         description: known?.description || raw.description || `Live ${AI_PROVIDERS[providerId]?.name || providerId} model available on your account.`,
         createdAt: raw.createdAt || 0,
         source: 'live',
@@ -118,14 +133,34 @@ export function parseGeminiModels(payload) {
     }
 
     models.sort((a, b) => {
+        // 1. Recommended model (Gemini Helium) always leads
         if (a.recommended !== b.recommended) return a.recommended ? -1 : 1;
+        const aHelium = a.id.includes('helium') ? 1 : 0;
+        const bHelium = b.id.includes('helium') ? 1 : 0;
+        if (aHelium !== bHelium) return bHelium - aHelium;
+        // 2. Newest generation / version rank
         const vDiff = extractVersionRank(b.id) - extractVersionRank(a.id);
         if (vDiff !== 0) return vDiff;
-        const aFlash = a.id.includes('flash') ? 1 : 0;
-        const bFlash = b.id.includes('flash') ? 1 : 0;
-        if (aFlash !== bFlash) return bFlash - aFlash;
+        // 3. Free-tier friendly Flash-Lite / Flash tie-breaker
+        const aFree = isModelFreeTierFriendly(a.id) ? 1 : 0;
+        const bFree = isModelFreeTierFriendly(b.id) ? 1 : 0;
+        if (aFree !== bFree) return bFree - aFree;
         return a.id.localeCompare(b.id);
     });
+
+    // If Google returns a preview Helium variant not in static catalog, promote it as recommended
+    if (models.length > 0 && !models.some((m) => m.recommended)) {
+        const bestFreeIdx = models.findIndex((m) => m.id.includes('helium'))
+            ?? -1;
+        const pickIdx = bestFreeIdx >= 0
+            ? bestFreeIdx
+            : Math.max(0, models.findIndex((m) => isModelFreeTierFriendly(m.id)));
+        models[pickIdx] = {
+            ...models[pickIdx],
+            recommended: true,
+            badge: 'Recommended · Best Free Tier',
+        };
+    }
 
     return models.slice(0, 15);
 }
