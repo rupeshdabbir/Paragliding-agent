@@ -23,6 +23,16 @@ All wind speeds in SkyPilot are normalized to **mph** (Open-Meteo is queried wit
 - **Gust Spread (`gustsMph - speedMph`) — Mechanical Turbulence / Rotor Guard**:
   - `> 12 mph`: `flyable: false`, category `DANGEROUS_GUST_SPREAD` -> `NO_GO`
   - `> 8 mph`: `flyable: true`, category `GUSTY` -> flagged as an issue (`MARGINAL` or `NO_GO`)
+- **Vertical Wind Shear (`computeWindShear`: 10m vs 80m/180m AGL)**:
+  - **SEVERE** -> `NO_GO`: speed delta `> 14 mph` OR directional shift `>= 90°` (with aloft wind `>= 12 mph`)
+  - **MODERATE** -> issue (`MARGINAL` or `NO_GO`): speed delta `> 9 mph` OR directional shift `>= 60°` (with aloft wind `>= 10 mph`)
+- **LCL Cloudbase (`computeCloudbaseFt`)**:
+  - Aviation approximation: `cloudbaseAglFt = round(((T - Td) / 2.5) * 1000)`
+  - `cloudbaseAglFt < 600 ft` sets `fogRisk: true`
+- **Thermal Quality & Overdevelopment (`computeThermalQuality`)**:
+  - **OVERDEVELOPMENT** (`CAPE >= 1200 J/kg`): sets `overdevelopmentRisk: true` -> `NO_GO` (thunderstorm / cloud-suck hazard)
+  - **STRONG**: `CAPE >= 400 J/kg` OR (`thermalTopAglFt >= 4500 ft` with solar `>= 400 W/m²` and cloud cover `< 75%`)
+  - **MODERATE**: `CAPE >= 150 J/kg` OR (`thermalTopAglFt >= 2000 ft` with solar `>= 220 W/m²` and cloud cover `< 85%`)
 
 ## 2. Launch Wind Direction Scoring (`windDirections`)
 

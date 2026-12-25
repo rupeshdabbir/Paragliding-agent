@@ -1,71 +1,50 @@
 import express from 'express';
-import { resolveProviderModel } from '../config/aiCatalog.js';
+import { discoverProviderModels } from '../services/modelDiscovery.js';
+import { AI_PROVIDERS } from '../config/aiCatalog.js';
 
 const router = express.Router();
 
-// Validates the API key by making a lightweight request to the provider's API.
+/**
+ * POST /api/validate
+ * Validates a BYOK API key via the provider's lightweight `/models` endpoint
+ * (never burns billable inference tokens) AND returns the provider's live
+ * discovered models in the same round-trip so the UI updates instantly.
+ */
 router.post('/', async (req, res) => {
-    const { provider, apiKey } = req.body;
+    const { provider, apiKey } = req.body || {};
 
     if (!provider) {
         return res.status(400).json({ valid: false, error: 'Provider is required.' });
     }
 
-    // Client-side WebAI requires no server API key
-    if (provider === 'webai') {
-        return res.json({ valid: true });
+    const normalizedProvider = String(provider).toLowerCase().trim();
+    if (!AI_PROVIDERS[normalizedProvider]) {
+        return res.status(400).json({ valid: false, error: `Unknown provider: ${provider}` });
     }
 
-    if (!apiKey) {
+    // Local Browser AI requires no server API key
+    if (normalizedProvider === 'webai') {
+        const result = await discoverProviderModels('webai', null);
+        return res.json({ valid: true, models: result.models, source: 'catalog' });
+    }
+
+    if (!apiKey || !String(apiKey).trim()) {
         return res.status(400).json({ valid: false, error: 'Provider and API key are required.' });
     }
 
     try {
-        if (provider === 'gemini') {
-            const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${apiKey}`);
-            if (response.ok) {
-                return res.json({ valid: true });
-            } else {
-                return res.json({ valid: false, error: 'Invalid Google Gemini API Key' });
-            }
-        }
-        else if (provider === 'openai') {
-            const response = await fetch('https://api.openai.com/v1/models', {
-                headers: { 'Authorization': `Bearer ${apiKey}` },
-            });
-            if (response.ok) return res.json({ valid: true });
-            return res.json({ valid: false, error: 'Invalid OpenAI API Key' });
-        }
-        else if (provider === 'anthropic') {
-            const response = await fetch('https://api.anthropic.com/v1/messages', {
-                method: 'POST',
-                headers: {
-                    'x-api-key': apiKey,
-                    'anthropic-version': '2023-06-01',
-                    'content-type': 'application/json',
-                },
-                body: JSON.stringify({
-                    model: resolveProviderModel('anthropic'),
-                    max_tokens: 1,
-                    messages: [{ role: 'user', content: 'hello' }],
-                }),
-            });
-            if (response.status === 401) {
-                return res.json({ valid: false, error: 'Invalid Anthropic API Key' });
-            }
-            return res.json({ valid: true });
-        }
-        else if (provider === 'grok') {
-            const response = await fetch('https://api.x.ai/v1/models', {
-                headers: { 'Authorization': `Bearer ${apiKey}` },
-            });
-            if (response.ok) return res.json({ valid: true });
-            return res.json({ valid: false, error: 'Invalid xAI Grok API Key' });
-        }
-
-        return res.status(400).json({ valid: false, error: `Unknown provider: ${provider}` });
+        const discovered = await discoverProviderModels(normalizedProvider, apiKey, { forceRefresh: true });
+        return res.json({
+            valid: true,
+            models: discovered.models,
+            source: discovered.source,
+            fetchedAt: discovered.fetchedAt,
+        });
     } catch (err) {
-        console.error(`[validate] Error checking ${provider} key:`, err.message);
+        if (err.status === 401) {
+            return res.json({ valid: false, error: err.message });
+        }
+        console.error(`[validate] Error checking ${normalizedProvider} key:`, err.message);
         return res.json({ valid: false, error: `Failed to validate key: ${err.message}` });
     }
 });

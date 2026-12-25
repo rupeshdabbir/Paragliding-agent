@@ -1,11 +1,12 @@
 /**
- * Unified AI client — multi-provider with full function/tool calling.
+ * Unified AI client — multi-provider with full function/tool calling,
+ * real-time token streaming (`onChunk`), tool progress hooks (`onToolStart`),
+ * and automatic fallback chains across Gemini, OpenAI, Grok, and Anthropic.
  *
- * Supports: gemini, grok (xAI), anthropic (Claude), openai (GPT)
- * Driven by server/config/aiCatalog.js so adding models requires zero edits here.
+ * Driven by shared/aiCatalog.js so newly discovered cloud models work automatically.
  */
 
-import { getProviderFallbackChain, resolveProviderModel, isFallbackEligibleError } from '../config/aiCatalog.js';
+import { getProviderFallbackChain, isFallbackEligibleError } from '../config/aiCatalog.js';
 
 const OPENAI_BASE_URLS = {
     openai: undefined, // use SDK default
@@ -14,9 +15,6 @@ const OPENAI_BASE_URLS = {
 
 // ─── Tool declaration converters ──────────────────────────────────────────────
 
-/**
- * Convert a Gemini-style function declaration to OpenAI tool format.
- */
 export function toOpenAITool(decl) {
     return {
         type: 'function',
@@ -28,9 +26,6 @@ export function toOpenAITool(decl) {
     };
 }
 
-/**
- * Convert a Gemini-style function declaration to Anthropic tool format.
- */
 export function toAnthropicTool(decl) {
     return {
         name: decl.name,
@@ -39,11 +34,21 @@ export function toAnthropicTool(decl) {
     };
 }
 
-// ─── OpenAI / Grok agent loop ─────────────────────────────────────────────────
+// ─── OpenAI / Grok agent loop (streaming & non-streaming) ─────────────────────
 
-async function runOpenAIAgent({ provider, apiKey, systemPrompt, messages, toolDeclarations, toolHandlers, preferredModel }) {
+async function runOpenAIAgent({
+    provider,
+    apiKey,
+    systemPrompt,
+    messages,
+    toolDeclarations,
+    toolHandlers,
+    preferredModel,
+    onChunk = null,
+    onToolStart = null,
+}) {
     if (!apiKey) {
-        throw new Error(`No API key found for ${provider}. Please configure your key in Settings.`);
+        throw new Error(`No API key found for ${provider}. Please configure your key in AI Model Studio.`);
     }
     const { default: OpenAI } = await import('openai');
 
@@ -57,7 +62,7 @@ async function runOpenAIAgent({ provider, apiKey, systemPrompt, messages, toolDe
     const attemptWithModel = async (model) => {
         const oaiMessages = [
             { role: 'system', content: systemPrompt },
-            ...messages.map(m => ({
+            ...messages.map((m) => ({
                 role: m.role === 'model' ? 'assistant' : m.role,
                 content: m.content,
             })),
@@ -67,35 +72,89 @@ async function runOpenAIAgent({ provider, apiKey, systemPrompt, messages, toolDe
         let maxIterations = 10;
 
         while (maxIterations-- > 0) {
-            const response = await client.chat.completions.create({
-                model,
-                messages: oaiMessages,
-                tools,
-                tool_choice: 'auto',
-            });
+            let assistantContent = '';
+            let toolCalls = [];
+            let usage = null;
 
-            const choice = response.choices[0];
-            const assistantMsg = choice.message;
+            if (onChunk) {
+                const stream = await client.chat.completions.create({
+                    model,
+                    messages: oaiMessages,
+                    tools,
+                    tool_choice: 'auto',
+                    stream: true,
+                });
+
+                const toolCallMap = new Map();
+                for await (const part of stream) {
+                    if (part.usage) usage = part.usage;
+                    const delta = part.choices?.[0]?.delta;
+                    if (!delta) continue;
+
+                    if (delta.content) {
+                        assistantContent += delta.content;
+                        if (toolCallMap.size === 0) {
+                            onChunk(delta.content, assistantContent);
+                        }
+                    }
+
+                    if (Array.isArray(delta.tool_calls)) {
+                        for (const tc of delta.tool_calls) {
+                            const idx = tc.index ?? 0;
+                            if (!toolCallMap.has(idx)) {
+                                toolCallMap.set(idx, {
+                                    id: tc.id || `call_${idx}`,
+                                    type: 'function',
+                                    function: { name: '', arguments: '' },
+                                });
+                            }
+                            const entry = toolCallMap.get(idx);
+                            if (tc.id) entry.id = tc.id;
+                            if (tc.function?.name) entry.function.name += tc.function.name;
+                            if (tc.function?.arguments) entry.function.arguments += tc.function.arguments;
+                        }
+                    }
+                }
+                toolCalls = [...toolCallMap.values()];
+            } else {
+                const response = await client.chat.completions.create({
+                    model,
+                    messages: oaiMessages,
+                    tools,
+                    tool_choice: 'auto',
+                });
+                const choice = response.choices[0];
+                assistantContent = choice.message?.content || '';
+                toolCalls = choice.message?.tool_calls || [];
+                usage = response.usage;
+            }
+
+            const assistantMsg = {
+                role: 'assistant',
+                content: assistantContent || null,
+                ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
+            };
             oaiMessages.push(assistantMsg);
 
-            if (!assistantMsg.tool_calls || assistantMsg.tool_calls.length === 0) {
+            if (toolCalls.length === 0) {
                 return {
-                    reply: assistantMsg.content || '',
+                    reply: assistantContent,
                     toolResults,
-                    usage: response.usage,
+                    usage,
                     usedModel: model,
                 };
             }
 
             const toolResponses = await Promise.all(
-                assistantMsg.tool_calls.map(async (toolCall) => {
+                toolCalls.map(async (toolCall) => {
                     const { name } = toolCall.function;
                     let args;
                     try {
-                        args = JSON.parse(toolCall.function.arguments);
+                        args = JSON.parse(toolCall.function.arguments || '{}');
                     } catch {
                         args = {};
                     }
+                    if (onToolStart) onToolStart(name, args);
 
                     const handler = toolHandlers[name];
                     if (!handler) {
@@ -151,11 +210,20 @@ async function runOpenAIAgent({ provider, apiKey, systemPrompt, messages, toolDe
     throw lastErr;
 }
 
-// ─── Anthropic agent loop ─────────────────────────────────────────────────────
+// ─── Anthropic agent loop (streaming & non-streaming) ─────────────────────────
 
-async function runAnthropicAgent({ apiKey, systemPrompt, messages, toolDeclarations, toolHandlers, preferredModel }) {
+async function runAnthropicAgent({
+    apiKey,
+    systemPrompt,
+    messages,
+    toolDeclarations,
+    toolHandlers,
+    preferredModel,
+    onChunk = null,
+    onToolStart = null,
+}) {
     if (!apiKey) {
-        throw new Error('No API key found for Anthropic Claude. Please configure your key in Settings.');
+        throw new Error('No API key found for Anthropic Claude. Please configure your key in AI Model Studio.');
     }
     const Anthropic = (await import('@anthropic-ai/sdk')).default;
     const client = new Anthropic({ apiKey });
@@ -163,7 +231,7 @@ async function runAnthropicAgent({ apiKey, systemPrompt, messages, toolDeclarati
     const tools = toolDeclarations.map(toAnthropicTool);
 
     const attemptWithModel = async (model) => {
-        const anthropicMessages = messages.map(m => ({
+        const anthropicMessages = messages.map((m) => ({
             role: m.role === 'model' ? 'assistant' : m.role,
             content: m.content,
         }));
@@ -172,30 +240,42 @@ async function runAnthropicAgent({ apiKey, systemPrompt, messages, toolDeclarati
         let maxIterations = 10;
 
         while (maxIterations-- > 0) {
-            const response = await client.messages.create({
-                model,
-                max_tokens: 2048,
-                system: systemPrompt,
-                tools,
-                messages: anthropicMessages,
-            });
+            let response;
+            if (onChunk && typeof client.messages.stream === 'function') {
+                let accumulated = '';
+                const stream = client.messages.stream({
+                    model,
+                    max_tokens: 2048,
+                    system: systemPrompt,
+                    tools,
+                    messages: anthropicMessages,
+                });
+                stream.on('text', (delta) => {
+                    accumulated += delta;
+                    onChunk(delta, accumulated);
+                });
+                response = await stream.finalMessage();
+            } else {
+                response = await client.messages.create({
+                    model,
+                    max_tokens: 2048,
+                    system: systemPrompt,
+                    tools,
+                    messages: anthropicMessages,
+                });
+            }
 
             anthropicMessages.push({ role: 'assistant', content: response.content });
 
-            if (response.stop_reason === 'end_turn') {
-                const textBlocks = response.content.filter(b => b.type === 'text');
-                const reply = textBlocks.map(b => b.text).join('\n');
-                return { reply, toolResults, usage: response.usage, usedModel: model };
-            }
-
             if (response.stop_reason === 'tool_use') {
-                const toolUseBlocks = response.content.filter(b => b.type === 'tool_use');
+                const toolUseBlocks = response.content.filter((b) => b.type === 'tool_use');
 
                 const toolResultBlocks = await Promise.all(
                     toolUseBlocks.map(async (toolUse) => {
                         const { id, name, input } = toolUse;
-                        const handler = toolHandlers[name];
+                        if (onToolStart) onToolStart(name, input || {});
 
+                        const handler = toolHandlers[name];
                         if (!handler) {
                             toolResults.push({ tool: name, args: input, error: `Unknown tool: ${name}` });
                             return {
@@ -230,8 +310,8 @@ async function runAnthropicAgent({ apiKey, systemPrompt, messages, toolDeclarati
 
                 anthropicMessages.push({ role: 'user', content: toolResultBlocks });
             } else {
-                const textBlocks = response.content.filter(b => b.type === 'text');
-                const reply = textBlocks.map(b => b.text).join('\n');
+                const textBlocks = response.content.filter((b) => b.type === 'text');
+                const reply = textBlocks.map((b) => b.text).join('\n');
                 return { reply, toolResults, usage: response.usage, usedModel: model };
             }
         }
@@ -258,9 +338,18 @@ async function runAnthropicAgent({ apiKey, systemPrompt, messages, toolDeclarati
 
 // ─── Gemini agent loop ────────────────────────────────────────────────────────
 
-async function runGeminiAgent({ apiKey, userMessage, history, userLocation, pilotProfile, preferredModel }) {
+async function runGeminiAgent({ apiKey, userMessage, history, userLocation, pilotProfile, preferredModel, onChunk, onToolStart }) {
     const { runAgent } = await import('../services/gemini.js');
-    return await runAgent({ userMessage, history, userLocation, apiKey, pilotProfile, preferredModel });
+    return await runAgent({
+        userMessage,
+        history,
+        userLocation,
+        apiKey,
+        pilotProfile,
+        preferredModel,
+        onChunk,
+        onToolStart,
+    });
 }
 
 // ─── Public API ───────────────────────────────────────────────────────────────
@@ -276,10 +365,21 @@ export async function runProviderAgent({
     systemPrompt,
     toolDeclarations,
     toolHandlers,
+    onChunk = null,
+    onToolStart = null,
 }) {
     switch (provider) {
         case 'gemini':
-            return await runGeminiAgent({ apiKey, userMessage, history, userLocation, pilotProfile, preferredModel });
+            return await runGeminiAgent({
+                apiKey,
+                userMessage,
+                history,
+                userLocation,
+                pilotProfile,
+                preferredModel,
+                onChunk,
+                onToolStart,
+            });
 
         case 'openai':
         case 'grok': {
@@ -287,7 +387,17 @@ export async function runProviderAgent({
                 ...history,
                 { role: 'user', content: userMessage },
             ];
-            return await runOpenAIAgent({ provider, apiKey, systemPrompt, messages, toolDeclarations, toolHandlers, preferredModel });
+            return await runOpenAIAgent({
+                provider,
+                apiKey,
+                systemPrompt,
+                messages,
+                toolDeclarations,
+                toolHandlers,
+                preferredModel,
+                onChunk,
+                onToolStart,
+            });
         }
 
         case 'anthropic': {
@@ -295,7 +405,16 @@ export async function runProviderAgent({
                 ...history,
                 { role: 'user', content: userMessage },
             ];
-            return await runAnthropicAgent({ apiKey, systemPrompt, messages, toolDeclarations, toolHandlers, preferredModel });
+            return await runAnthropicAgent({
+                apiKey,
+                systemPrompt,
+                messages,
+                toolDeclarations,
+                toolHandlers,
+                preferredModel,
+                onChunk,
+                onToolStart,
+            });
         }
 
         default:

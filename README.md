@@ -15,12 +15,12 @@ SkyPilot is a full-stack AI-powered paragliding conditions advisor. It helps pil
 ## 🚀 Key Features
 
 - **Resilient 3-Tier Site Discovery:** Automatically discovers free-flight launches via ParaglidingEarth, OpenStreetMap Overpass API (`sport=free_flying`), and a curated global launch catalog (`server/data/fallbackSites.json`) so the map never fails even if an upstream directory is under maintenance.
-- **Flagship AI Model Studio (On-Device WebAI + Cloud BYOK):**
-  - **🟢 Free On-Device AI (WebAI):** Run open-source models 100% locally in your browser via WebGPU (`@mlc-ai/web-llm`) or **Chrome Built-in AI (`Gemini Nano` — 0 MB download)** with zero API keys or subscription costs. Includes hardware-aware model recommendations (`Qwen 2.5 3B`, `Hermes 3 Llama 3.2 3B`, `Qwen 2.5 1.5B`, `Phi 3.5 Mini`), live download progress, and 1-click cache cleanup.
-  - **🔑 Cloud API Keys (BYOK):** Connect your own API key for Google Gemini (**`gemini-3.5-flash-lite`** & **`gemini-3.8-flash`**), Anthropic Claude (`Haiku 4.5` & `Sonnet 4.5`), OpenAI (`GPT-4.1 Mini` & `GPT-4.1`), or xAI (`Grok 3 Mini` & `Grok 3`) with automatic provider fallback chains. Keys stay strictly in your browser's `localStorage`.
-- **Hourly & 7-Day Forecasts:** Detailed breakdowns of wind by altitude (`33ft`, `262ft`, `394ft`, `591ft` AGL), wind direction alignment, gusts, and 7-day heatmaps.
+- **Modern AI Model Studio (Cloud-First with Live Model Discovery + Free Local AI Fallback):**
+  - **☁️ Cloud AI (Default · Auto-Synced Models):** Connect your own API key for Google Gemini (Free Tier), Anthropic Claude, OpenAI GPT, or xAI Grok. SkyPilot queries each provider's live `/models` endpoint (`POST /api/models`) so newly released models show up automatically with zero redeploys, plus a custom model ID option and automatic fallback chains. Keys stay strictly in your browser's `localStorage`.
+  - **🟢 Local Browser AI (FREE Fallback):** Zero-key, private GPU inference via `@mlc-ai/web-llm`, intentionally curated to **2 high-capability models** (**`Qwen 3 4B`** for most laptops and **`Qwen 3 8B`** for Apple Silicon / discrete GPUs) so safety verdicts stay reliable without confusing choices.
+- **Per-Site Batched Weather & Soaring Meteorology:** Queries Open-Meteo in a single batched coordinate request (`getBatchWeather`) so every map pin gets true site-local wind, gusts, direction, and shear risk. Detailed forecasts surface **vertical wind shear** (surface vs 262ft/591ft AGL speed delta & directional shift), **LCL cloudbase** (with fog risk alerts), **thermal ceiling (boundary layer height)**, and **CAPE overdevelopment risk**, alongside an interactive hourly timeline and 7-day heatmap.
 - **Favorites & Morning Brief:** Star your favorite paragliding sites and receive a regional morning briefing ranking nearby sites for the day.
-- **Site-Specific AI Chat:** Ask questions like *"Can I fly Mussel Rock today?"* or *"When is the best window this week?"* with live telemetry and streaming responses.
+- **Real-Time Streaming AI Chat (`POST /api/chat/stream`):** Ask questions like *"Can I fly Mussel Rock today?"* or *"When is the best window this week?"* with live tool-step status updates and SSE token streaming powered by the official `@google/genai` SDK, Anthropic Claude, OpenAI GPT, xAI Grok, or on-device WebGPU.
 
 ---
 
@@ -28,12 +28,11 @@ SkyPilot is a full-stack AI-powered paragliding conditions advisor. It helps pil
 
 | Track | Provider | Models | Cost / Key |
 | :--- | :--- | :--- | :--- |
-| **On-Device (Browser)** | **Chrome Built-in AI** | `chrome-built-in` (Gemini Nano) | **Free · 0 MB Download · No Key** |
-| **On-Device (WebGPU)** | **WebLLM (MLC)** | `Qwen 2.5 3B` (★ Recommended), `Hermes 3 3B`, `Qwen 2.5 1.5B`, `Phi 3.5 Mini` | **Free · Cached in Browser · No Key** |
-| **Cloud BYOK** | **Google Gemini** | `gemini-3.5-flash-lite` (★ Default), `gemini-3.8-flash`, `gemini-2.5-flash` (fallback) | Free Tier / BYOK |
-| **Cloud BYOK** | **Anthropic Claude** | `claude-haiku-4-5-20251001`, `claude-sonnet-4-5-20250929` | BYOK |
-| **Cloud BYOK** | **OpenAI** | `gpt-4.1-mini`, `gpt-4.1` | BYOK |
-| **Cloud BYOK** | **xAI Grok** | `grok-3-mini`, `grok-3` | BYOK |
+| **Cloud AI (Default)** | **Google Gemini** | **Auto-synced live** (defaults: `gemini-3.5-flash-lite`, `gemini-3.8-flash`) | Free Tier / BYOK |
+| **Cloud AI** | **Anthropic Claude** | **Auto-synced live** (defaults: `claude-sonnet-5-6`, `claude-haiku-5-5`, `claude-opus-5-6`) | BYOK |
+| **Cloud AI** | **OpenAI GPT** | **Auto-synced live** (defaults: `gpt-6.2-sol`, `gpt-6.1-terra`, `gpt-6.3-astra`) | BYOK |
+| **Cloud AI** | **xAI Grok** | **Auto-synced live** (defaults: `grok-4.7`, `grok-4.20-0309-reasoning`) | BYOK |
+| **Local AI (Fallback)** | **WebLLM (WebGPU)** | Curated to 2 capable models: `Qwen 3 4B` (★ Recommended), `Qwen 3 8B` (Pro GPU) | **FREE · Cached Locally · No Key** |
 
 ---
 
@@ -82,16 +81,15 @@ flowchart TD
     Studio["SettingsModal: AI Model Studio"]
     Studio --> UI
 
-    UI -->|Track A: Cloud BYOK Headers| Express["Express Backend (/api/forecast, /api/chat, /api/brief)"]
+    UI -->|Track A: Cloud BYOK Headers & SSE| Express["Express Backend (/api/forecast, /api/chat/stream, /api/brief, /api/models)"]
     UI -->|Track B: Provider = webai| Orchestrator["Client AI Orchestrator (aiOrchestrator.js)"]
 
     Express --> Catalog["Single-Source AI Catalog (shared/aiCatalog.js)"]
-    Catalog --> Gemini["Gemini 3.5 Flash-Lite / 3.8 Flash"]
-    Catalog --> OtherCloud["Claude / GPT-4.1 / Grok 3"]
+    Catalog --> Gemini["@google/genai (Gemini 3.5 Flash-Lite / 3.8 Flash + Live /models)"]
+    Catalog --> OtherCloud["Claude / OpenAI GPT / xAI Grok + Live /models"]
 
     Orchestrator --> Engine["WebAI Engine (webAiEngine.js)"]
-    Engine -->|0 MB Native| Nano["Chrome Built-in AI (self.LanguageModel)"]
-    Engine -->|WebGPU Worker| WebLLM["@mlc-ai/web-llm (Qwen 2.5 3B / Hermes 3 / Phi 3.5)"]
+    Engine -->|WebGPU Worker| WebLLM["@mlc-ai/web-llm (Qwen 3 4B / Qwen 3 8B)"]
 ```
 
 ### 3-Tier Site Discovery (`server/tools/getSites.js`)

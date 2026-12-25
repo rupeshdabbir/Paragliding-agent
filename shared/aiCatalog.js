@@ -1,14 +1,19 @@
 /**
- * Single Source of Truth — Declarative AI Provider & Model Registry
+ * Single Source of Truth — Declarative AI Provider & Curated Model Registry
  *
  * Shared by both `server/` (Node ESM) and `client/` (Vite ESM).
- * Adding a new cloud or client-side WebAI model requires ONLY adding an entry here.
- * All fallback chains, default models, validation checks, Settings UI cards,
- * Onboarding pickers, and WebAI cache checks read directly from this registry.
+ *
+ * Maintenance model:
+ * - Cloud providers auto-discover the latest models live from each provider's
+ *   official `/models` API via `POST /api/models` (and during key validation).
+ * - The entries below serve as (a) curated pre-key defaults, (b) resilient
+ *   offline/fallback chains, and (c) the strictly curated 2-model Local WebAI roster.
+ * - `getProviderFallbackChain()` honors ANY valid dynamically discovered or
+ *   custom cloud model ID first, falling back to the curated chain on 404/429/503.
  */
 
 export const AI_MODELS = {
-    // ── Google Gemini (Cloud BYOK) ───────────────────────────────────────────
+    // ── Google Gemini (Cloud BYOK — Curated Defaults & Fallbacks) ────────────
     'gemini-3.5-flash-lite': {
         id: 'gemini-3.5-flash-lite',
         providerId: 'gemini',
@@ -16,13 +21,14 @@ export const AI_MODELS = {
         name: 'Gemini 3.5 Flash-Lite',
         shortLabel: 'Gemini 3.5 Flash-Lite',
         creator: 'Google',
-        badge: '★ Default · Ultra-Fast & Highest Quota',
+        tier: 'Fast',
+        badge: 'Recommended · Free Tier',
         badgeColor: '#22c55e',
         recommended: true,
         speedRating: 5,
         reasoningRating: 4,
         costTier: 'Free Tier',
-        description: 'Lowest-latency Gemini model with the most generous free-tier rate limits for rapid site checks.',
+        description: 'Ultra-fast responses with the most generous Google AI Studio free-tier limits.',
     },
     'gemini-3.8-flash': {
         id: 'gemini-3.8-flash',
@@ -31,13 +37,14 @@ export const AI_MODELS = {
         name: 'Gemini 3.8 Flash',
         shortLabel: 'Gemini 3.8 Flash',
         creator: 'Google',
-        badge: '🧠 Frontier Reasoning',
+        tier: 'Reasoning',
+        badge: 'Frontier Reasoning',
         badgeColor: '#00c8ff',
         recommended: false,
         speedRating: 5,
         reasoningRating: 5,
         costTier: 'Free Tier / Low Cost',
-        description: 'Latest frontier Flash model for nuanced 7-day meteorological synthesis and multi-tool agent chat.',
+        description: 'Frontier Flash model for nuanced 7-day meteorological synthesis and multi-tool chat.',
     },
     'gemini-3.7-flash': {
         id: 'gemini-3.7-flash',
@@ -46,14 +53,15 @@ export const AI_MODELS = {
         name: 'Gemini 3.7 Flash',
         shortLabel: 'Gemini 3.7 Flash',
         creator: 'Google',
+        tier: 'Legacy',
         badge: 'Legacy Fallback',
-        badgeColor: '#00c8ff',
+        badgeColor: '#64748b',
         recommended: false,
         hiddenInPicker: true,
         speedRating: 5,
         reasoningRating: 5,
         costTier: 'Free Tier / Low Cost',
-        description: 'Previous-generation Flash model retained in the fallback chain for compatibility.',
+        description: 'Previous-generation Flash retained in the automatic fallback chain.',
     },
     'gemini-2.5-flash': {
         id: 'gemini-2.5-flash',
@@ -62,6 +70,7 @@ export const AI_MODELS = {
         name: 'Gemini 2.5 Flash',
         shortLabel: 'Gemini 2.5 Flash',
         creator: 'Google',
+        tier: 'Legacy',
         badge: 'Legacy Fallback',
         badgeColor: '#64748b',
         recommended: false,
@@ -72,131 +81,139 @@ export const AI_MODELS = {
         description: 'Stable fallback model used automatically if newer tiers hit quota.',
     },
 
-    // ── Client-Side WebAI (Free / On-Device) ─────────────────────────────────
-    'Qwen2.5-3B-Instruct-q4f16_1-MLC': {
-        id: 'Qwen2.5-3B-Instruct-q4f16_1-MLC',
-        providerId: 'webai',
-        executionTarget: 'client-webgpu',
-        name: 'Qwen 2.5 3B Instruct',
-        shortLabel: 'Qwen 2.5 3B',
-        creator: 'Alibaba Cloud',
-        badge: '🏆 Recommended Open-Source',
-        badgeColor: '#22c55e',
-        recommended: true,
-        downloadSizeLabel: '~1.8 GB',
-        downloadSizeMB: 1800,
-        vramRequiredMB: 2505,
-        speedRating: 4,
-        reasoningRating: 5,
-        costTier: '100% Free (WebGPU)',
-        description: 'Best balance of download size, strict JSON adherence, and numerical wind-threshold reasoning.',
-    },
-    'chrome-built-in': {
-        id: 'chrome-built-in',
-        providerId: 'webai',
-        executionTarget: 'client-builtin',
-        name: 'Chrome Built-in AI (Gemini Nano)',
-        shortLabel: 'Gemini Nano (Built-in)',
-        creator: 'Google Chrome',
-        badge: '⚡ Instant · 0 MB Download',
-        badgeColor: '#00c8ff',
-        recommended: false,
-        downloadSizeLabel: '0 MB (Built-in)',
-        downloadSizeMB: 0,
-        vramRequiredMB: 0,
-        speedRating: 5,
-        reasoningRating: 4,
-        costTier: '100% Free (On-Device)',
-        description: 'Uses Chrome’s native on-device Prompt API (self.LanguageModel). Zero weight download required when enabled.',
-    },
-    'Hermes-3-Llama-3.2-3B-q4f16_1-MLC': {
-        id: 'Hermes-3-Llama-3.2-3B-q4f16_1-MLC',
-        providerId: 'webai',
-        executionTarget: 'client-webgpu',
-        name: 'Hermes 3 (Llama 3.2 3B)',
-        shortLabel: 'Hermes 3 3B',
-        creator: 'Nous Research / Meta',
-        badge: '🛠️ Best for Agent Chat',
-        badgeColor: '#a855f7',
-        recommended: false,
-        downloadSizeLabel: '~1.7 GB',
-        downloadSizeMB: 1700,
-        vramRequiredMB: 2260,
-        speedRating: 4,
-        reasoningRating: 5,
-        costTier: '100% Free (WebGPU)',
-        description: 'Fine-tuned on Llama 3.2 3B specifically for agentic instructions, tool calling, and structured reasoning.',
-    },
-    'Qwen2.5-1.5B-Instruct-q4f16_1-MLC': {
-        id: 'Qwen2.5-1.5B-Instruct-q4f16_1-MLC',
-        providerId: 'webai',
-        executionTarget: 'client-webgpu',
-        name: 'Qwen 2.5 1.5B Instruct',
-        shortLabel: 'Qwen 2.5 1.5B (Lite)',
-        creator: 'Alibaba Cloud',
-        badge: '🪶 Ultra-Lite (<1 GB)',
-        badgeColor: '#38bdf8',
-        recommended: false,
-        downloadSizeLabel: '~950 MB',
-        downloadSizeMB: 950,
-        vramRequiredMB: 1630,
-        speedRating: 5,
-        reasoningRating: 4,
-        costTier: '100% Free (WebGPU)',
-        description: 'Fast sub-1 GB download ideal for integrated GPUs, lower-memory laptops, and quick setup.',
-    },
-    'Phi-3.5-mini-instruct-q4f16_1-MLC': {
-        id: 'Phi-3.5-mini-instruct-q4f16_1-MLC',
-        providerId: 'webai',
-        executionTarget: 'client-webgpu',
-        name: 'Phi 3.5 Mini Instruct (3.8B)',
-        shortLabel: 'Phi 3.5 Mini',
-        creator: 'Microsoft',
-        badge: '🧠 Max Reasoning (Pro GPU)',
+    // ── Anthropic Claude (Cloud BYOK — Curated Defaults & Fallbacks) ─────────
+    'claude-sonnet-5-6': {
+        id: 'claude-sonnet-5-6',
+        providerId: 'anthropic',
+        executionTarget: 'server-cloud',
+        name: 'Claude Sonnet 5.6',
+        shortLabel: 'Sonnet 5.6',
+        creator: 'Anthropic',
+        tier: 'Balanced',
+        badge: 'Recommended',
         badgeColor: '#f59e0b',
-        recommended: false,
-        downloadSizeLabel: '~2.1 GB',
-        downloadSizeMB: 2150,
-        vramRequiredMB: 3672,
-        speedRating: 3,
+        recommended: true,
+        speedRating: 5,
         reasoningRating: 5,
-        costTier: '100% Free (WebGPU)',
-        description: 'Dense 3.8B textbook-trained model that rivals 7B models on analytical synthesis for Apple Silicon & discrete GPUs.',
+        costTier: 'Paid',
+        description: 'Balanced speed and deep meteorological safety reasoning with strong tool calling.',
     },
-
-    // ── Anthropic Claude (Cloud BYOK) ────────────────────────────────────────
+    'claude-haiku-5-5': {
+        id: 'claude-haiku-5-5',
+        providerId: 'anthropic',
+        executionTarget: 'server-cloud',
+        name: 'Claude Haiku 5.5',
+        shortLabel: 'Haiku 5.5',
+        creator: 'Anthropic',
+        tier: 'Fast',
+        badge: 'Ultra-Fast',
+        badgeColor: '#fbbf24',
+        recommended: false,
+        speedRating: 5,
+        reasoningRating: 4,
+        costTier: 'Paid (Low Cost)',
+        description: 'Low-latency, cost-efficient Claude model for quick site checks.',
+    },
+    'claude-opus-5-6': {
+        id: 'claude-opus-5-6',
+        providerId: 'anthropic',
+        executionTarget: 'server-cloud',
+        name: 'Claude Opus 5.6',
+        shortLabel: 'Opus 5.6',
+        creator: 'Anthropic',
+        tier: 'Flagship',
+        badge: 'Flagship',
+        badgeColor: '#d97706',
+        recommended: false,
+        speedRating: 4,
+        reasoningRating: 5,
+        costTier: 'Paid (Premium)',
+        description: 'Top-tier Claude reasoning for complex XC planning and micro-meteorology.',
+    },
     'claude-haiku-4-5-20251001': {
         id: 'claude-haiku-4-5-20251001',
         providerId: 'anthropic',
         executionTarget: 'server-cloud',
         name: 'Claude Haiku 4.5',
-        shortLabel: 'Claude Haiku 4.5',
+        shortLabel: 'Haiku 4.5',
         creator: 'Anthropic',
-        badge: '★ Recommended · Fast',
-        badgeColor: '#f59e0b',
-        recommended: true,
+        tier: 'Legacy',
+        badge: 'Legacy Fallback',
+        badgeColor: '#64748b',
+        recommended: false,
+        hiddenInPicker: true,
         speedRating: 5,
         reasoningRating: 4,
         costTier: 'Paid (Low Cost)',
-        description: 'Fast, cost-effective Claude 4.5 model with sharp safety reasoning and tool calling.',
+        description: 'Previous-generation Claude Haiku retained for automatic fallback.',
     },
     'claude-sonnet-4-5-20250929': {
         id: 'claude-sonnet-4-5-20250929',
         providerId: 'anthropic',
         executionTarget: 'server-cloud',
         name: 'Claude Sonnet 4.5',
-        shortLabel: 'Claude Sonnet 4.5',
+        shortLabel: 'Sonnet 4.5',
         creator: 'Anthropic',
-        badge: '🧠 Deep Analysis',
-        badgeColor: '#d97706',
+        tier: 'Legacy',
+        badge: 'Legacy Fallback',
+        badgeColor: '#64748b',
         recommended: false,
+        hiddenInPicker: true,
         speedRating: 4,
         reasoningRating: 5,
         costTier: 'Paid',
-        description: 'Anthropic’s flagship reasoning model for nuanced micro-meteorology and XC route assessment.',
+        description: 'Previous-generation Claude Sonnet retained for automatic fallback.',
     },
 
-    // ── OpenAI GPT (Cloud BYOK) ──────────────────────────────────────────────
+    // ── OpenAI GPT (Cloud BYOK — Curated Defaults & Fallbacks) ───────────────
+    'gpt-6.2-sol': {
+        id: 'gpt-6.2-sol',
+        providerId: 'openai',
+        executionTarget: 'server-cloud',
+        name: 'GPT-6.2 Sol',
+        shortLabel: 'GPT-6.2 Sol',
+        creator: 'OpenAI',
+        tier: 'Balanced',
+        badge: 'Recommended',
+        badgeColor: '#10b981',
+        recommended: true,
+        speedRating: 5,
+        reasoningRating: 5,
+        costTier: 'Paid',
+        description: 'Balanced everyday OpenAI model with reliable tool calling and structured verdicts.',
+    },
+    'gpt-6.1-terra': {
+        id: 'gpt-6.1-terra',
+        providerId: 'openai',
+        executionTarget: 'server-cloud',
+        name: 'GPT-6.1 Terra',
+        shortLabel: 'GPT-6.1 Terra',
+        creator: 'OpenAI',
+        tier: 'Fast',
+        badge: 'Fast',
+        badgeColor: '#34d399',
+        recommended: false,
+        speedRating: 5,
+        reasoningRating: 4,
+        costTier: 'Paid (Low Cost)',
+        description: 'Fast, efficient OpenAI model for responsive chat and forecast checks.',
+    },
+    'gpt-6.3-astra': {
+        id: 'gpt-6.3-astra',
+        providerId: 'openai',
+        executionTarget: 'server-cloud',
+        name: 'GPT-6.3 Astra',
+        shortLabel: 'GPT-6.3 Astra',
+        creator: 'OpenAI',
+        tier: 'Flagship',
+        badge: 'Flagship',
+        badgeColor: '#059669',
+        recommended: false,
+        speedRating: 4,
+        reasoningRating: 5,
+        costTier: 'Paid (Premium)',
+        description: 'Flagship OpenAI reasoning model for deep multi-site atmospheric analysis.',
+    },
     'gpt-4.1-mini': {
         id: 'gpt-4.1-mini',
         providerId: 'openai',
@@ -204,13 +221,15 @@ export const AI_MODELS = {
         name: 'GPT-4.1 Mini',
         shortLabel: 'GPT-4.1 Mini',
         creator: 'OpenAI',
-        badge: '★ Recommended · Fast',
-        badgeColor: '#10b981',
-        recommended: true,
+        tier: 'Legacy',
+        badge: 'Legacy Fallback',
+        badgeColor: '#64748b',
+        recommended: false,
+        hiddenInPicker: true,
         speedRating: 5,
         reasoningRating: 4,
         costTier: 'Paid (Low Cost)',
-        description: 'Fast, low-latency OpenAI model with rock-solid JSON formatting and function calling.',
+        description: 'Stable OpenAI fallback model.',
     },
     'gpt-4.1': {
         id: 'gpt-4.1',
@@ -219,16 +238,50 @@ export const AI_MODELS = {
         name: 'GPT-4.1',
         shortLabel: 'GPT-4.1',
         creator: 'OpenAI',
-        badge: '🧠 Flagship',
-        badgeColor: '#059669',
+        tier: 'Legacy',
+        badge: 'Legacy Fallback',
+        badgeColor: '#64748b',
+        recommended: false,
+        hiddenInPicker: true,
+        speedRating: 4,
+        reasoningRating: 5,
+        costTier: 'Paid',
+        description: 'Stable OpenAI fallback model.',
+    },
+
+    // ── xAI Grok (Cloud BYOK — Curated Defaults & Fallbacks) ─────────────────
+    'grok-4.7': {
+        id: 'grok-4.7',
+        providerId: 'grok',
+        executionTarget: 'server-cloud',
+        name: 'Grok 4.7',
+        shortLabel: 'Grok 4.7',
+        creator: 'xAI',
+        tier: 'Flagship',
+        badge: 'Recommended',
+        badgeColor: '#a855f7',
+        recommended: true,
+        speedRating: 5,
+        reasoningRating: 5,
+        costTier: 'Paid',
+        description: 'Current xAI flagship model for rapid flight reasoning and agent tool calling.',
+    },
+    'grok-4.20-0309-reasoning': {
+        id: 'grok-4.20-0309-reasoning',
+        providerId: 'grok',
+        executionTarget: 'server-cloud',
+        name: 'Grok 4.20 Reasoning',
+        shortLabel: 'Grok 4.20',
+        creator: 'xAI',
+        tier: 'Reasoning',
+        badge: 'Deep Reasoning',
+        badgeColor: '#7c3aed',
         recommended: false,
         speedRating: 4,
         reasoningRating: 5,
         costTier: 'Paid',
-        description: 'Full-scale GPT-4.1 model for deep multi-site synthesis.',
+        description: '1M-context Grok reasoning model for detailed multi-day weather synthesis.',
     },
-
-    // ── xAI Grok (Cloud BYOK) ────────────────────────────────────────────────
     'grok-3-mini': {
         id: 'grok-3-mini',
         providerId: 'grok',
@@ -236,13 +289,15 @@ export const AI_MODELS = {
         name: 'Grok 3 Mini',
         shortLabel: 'Grok 3 Mini',
         creator: 'xAI',
-        badge: '★ Recommended · Fast',
-        badgeColor: '#a855f7',
-        recommended: true,
+        tier: 'Legacy',
+        badge: 'Legacy Fallback',
+        badgeColor: '#64748b',
+        recommended: false,
+        hiddenInPicker: true,
         speedRating: 5,
         reasoningRating: 4,
         costTier: 'Paid (Low Cost)',
-        description: 'Ultra-fast reasoning model from xAI with full tool-calling support.',
+        description: 'Previous-generation Grok fallback model.',
     },
     'grok-3': {
         id: 'grok-3',
@@ -251,41 +306,59 @@ export const AI_MODELS = {
         name: 'Grok 3',
         shortLabel: 'Grok 3',
         creator: 'xAI',
-        badge: '🧠 Flagship',
-        badgeColor: '#7c3aed',
+        tier: 'Legacy',
+        badge: 'Legacy Fallback',
+        badgeColor: '#64748b',
         recommended: false,
+        hiddenInPicker: true,
         speedRating: 4,
         reasoningRating: 5,
         costTier: 'Paid',
-        description: 'xAI’s flagship large model for comprehensive atmospheric analysis.',
+        description: 'Previous-generation Grok fallback model.',
+    },
+
+    // ── Local Browser AI (FREE Fallback — Strictly Curated to 2 Capable Models)
+    'Qwen3-4B-q4f16_1-MLC': {
+        id: 'Qwen3-4B-q4f16_1-MLC',
+        providerId: 'webai',
+        executionTarget: 'client-webgpu',
+        name: 'Qwen 3 4B',
+        shortLabel: 'Qwen 3 4B (Local)',
+        creator: 'Alibaba Cloud',
+        tier: 'Balanced',
+        badge: 'Recommended · Most Laptops',
+        badgeColor: '#10b981',
+        recommended: true,
+        downloadSizeLabel: '~2.4 GB',
+        downloadSizeMB: 2400,
+        vramRequiredMB: 3432,
+        speedRating: 4,
+        reasoningRating: 5,
+        costTier: 'FREE (On-Device)',
+        description: 'High-accuracy 4B model with strong wind math and structured safety verdicts. Runs smoothly on most WebGPU laptops.',
+    },
+    'Qwen3-8B-q4f16_1-MLC': {
+        id: 'Qwen3-8B-q4f16_1-MLC',
+        providerId: 'webai',
+        executionTarget: 'client-webgpu',
+        name: 'Qwen 3 8B',
+        shortLabel: 'Qwen 3 8B (Local)',
+        creator: 'Alibaba Cloud',
+        tier: 'Flagship',
+        badge: 'Max Local Accuracy · Pro GPU',
+        badgeColor: '#0ea5e9',
+        recommended: false,
+        downloadSizeLabel: '~4.5 GB',
+        downloadSizeMB: 4500,
+        vramRequiredMB: 5696,
+        speedRating: 3,
+        reasoningRating: 5,
+        costTier: 'FREE (On-Device)',
+        description: 'Near-cloud-grade 8B reasoning for Apple Silicon & discrete GPUs when you want maximum safety accuracy offline.',
     },
 };
 
 export const AI_PROVIDERS = {
-    webai: {
-        id: 'webai',
-        name: 'WebAI',
-        company: 'On-Device',
-        label: 'On-Device WebAI',
-        track: 'local',
-        requiresApiKey: false,
-        badge: '100% Free · No Key',
-        badgeColor: '#00c8ff',
-        accentColor: '#00c8ff',
-        gradient: 'linear-gradient(135deg, #00c8ff, #22c55e)',
-        placeholder: '',
-        storageKey: 'webaiEnabled',
-        modelStorageKey: 'webaiModel',
-        defaultModel: 'Qwen2.5-3B-Instruct-q4f16_1-MLC',
-        keyUrl: 'https://webgpu.io/',
-        keyLabel: 'WebGPU Browser Info',
-        modelHint: 'Qwen2.5-3B / Gemini Nano',
-        description: 'Run open-source AI models or Chrome Built-in AI directly in your browser — 100% free, private, no API key required.',
-        fallbackChain: [
-            'Qwen2.5-3B-Instruct-q4f16_1-MLC',
-            'Qwen2.5-1.5B-Instruct-q4f16_1-MLC',
-        ],
-    },
     gemini: {
         id: 'gemini',
         name: 'Gemini',
@@ -293,6 +366,7 @@ export const AI_PROVIDERS = {
         label: 'Google Gemini',
         track: 'cloud',
         requiresApiKey: true,
+        supportsLiveDiscovery: true,
         badge: 'Free tier',
         badgeColor: '#22c55e',
         accentColor: '#4285f4',
@@ -304,7 +378,7 @@ export const AI_PROVIDERS = {
         keyUrl: 'https://aistudio.google.com/app/apikey',
         keyLabel: 'Google AI Studio',
         modelHint: 'gemini-3.5-flash-lite',
-        description: 'Recommended Cloud — free tier key, Gemini 3.5 Flash-Lite (default) & 3.8 Flash with automatic fallback.',
+        description: 'Free tier available — auto-discovers the latest Gemini Flash & Pro models with your key.',
         fallbackChain: [
             'gemini-3.5-flash-lite',
             'gemini-3.8-flash',
@@ -319,6 +393,7 @@ export const AI_PROVIDERS = {
         label: 'Anthropic Claude',
         track: 'cloud',
         requiresApiKey: true,
+        supportsLiveDiscovery: true,
         badge: 'Paid',
         badgeColor: '#f59e0b',
         accentColor: '#d97706',
@@ -326,12 +401,14 @@ export const AI_PROVIDERS = {
         placeholder: 'sk-ant-...',
         storageKey: 'anthropicApiKey',
         modelStorageKey: 'anthropicModel',
-        defaultModel: 'claude-haiku-4-5-20251001',
+        defaultModel: 'claude-sonnet-5-6',
         keyUrl: 'https://console.anthropic.com/',
         keyLabel: 'Anthropic Console',
-        modelHint: 'claude-haiku-4-5-20251001',
-        description: 'Exceptional reasoning & safety analysis — supports Claude Haiku 4.5 & Sonnet 4.5.',
+        modelHint: 'claude-sonnet-5-6',
+        description: 'Sharp safety reasoning & tool use — auto-discovers the latest Claude models live.',
         fallbackChain: [
+            'claude-sonnet-5-6',
+            'claude-haiku-5-5',
             'claude-haiku-4-5-20251001',
             'claude-sonnet-4-5-20250929',
         ],
@@ -343,6 +420,7 @@ export const AI_PROVIDERS = {
         label: 'OpenAI GPT',
         track: 'cloud',
         requiresApiKey: true,
+        supportsLiveDiscovery: true,
         badge: 'Paid',
         badgeColor: '#10b981',
         accentColor: '#059669',
@@ -350,12 +428,14 @@ export const AI_PROVIDERS = {
         placeholder: 'sk-...',
         storageKey: 'openaiApiKey',
         modelStorageKey: 'openaiModel',
-        defaultModel: 'gpt-4.1-mini',
+        defaultModel: 'gpt-6.2-sol',
         keyUrl: 'https://platform.openai.com/api-keys',
         keyLabel: 'OpenAI Platform',
-        modelHint: 'gpt-4.1-mini',
-        description: 'Industry standard, reliable tool calling — supports GPT-4.1 Mini & GPT-4.1.',
+        modelHint: 'gpt-6.2-sol',
+        description: 'Reliable structured outputs & tool use — auto-discovers the latest GPT models live.',
         fallbackChain: [
+            'gpt-6.2-sol',
+            'gpt-6.1-terra',
             'gpt-4.1-mini',
             'gpt-4.1',
         ],
@@ -367,6 +447,7 @@ export const AI_PROVIDERS = {
         label: 'xAI Grok',
         track: 'cloud',
         requiresApiKey: true,
+        supportsLiveDiscovery: true,
         badge: 'Paid',
         badgeColor: '#a855f7',
         accentColor: '#7c3aed',
@@ -374,20 +455,47 @@ export const AI_PROVIDERS = {
         placeholder: 'xai-...',
         storageKey: 'grokApiKey',
         modelStorageKey: 'grokModel',
-        defaultModel: 'grok-3-mini',
+        defaultModel: 'grok-4.7',
         keyUrl: 'https://console.x.ai/',
         keyLabel: 'xAI Console',
-        modelHint: 'grok-3-mini',
-        description: 'Ultra-fast responses, full tool calling — supports Grok 3 Mini & Grok 3.',
+        modelHint: 'grok-4.7',
+        description: 'High-speed reasoning & tool calling — auto-discovers the latest Grok models live.',
         fallbackChain: [
+            'grok-4.7',
+            'grok-4.20-0309-reasoning',
             'grok-3-mini',
             'grok-3',
+        ],
+    },
+    webai: {
+        id: 'webai',
+        name: 'Local AI',
+        company: 'In-Browser · FREE',
+        label: 'Local Browser AI (FREE)',
+        track: 'local',
+        requiresApiKey: false,
+        supportsLiveDiscovery: false,
+        badge: 'FREE · No Key',
+        badgeColor: '#10b981',
+        accentColor: '#10b981',
+        gradient: 'linear-gradient(135deg, #10b981, #0ea5e9)',
+        placeholder: '',
+        storageKey: 'webaiEnabled',
+        modelStorageKey: 'webaiModel',
+        defaultModel: 'Qwen3-4B-q4f16_1-MLC',
+        keyUrl: 'https://webgpu.io/',
+        keyLabel: 'WebGPU Browser Info',
+        modelHint: 'Qwen 3 4B / 8B',
+        description: 'Free fallback option running 100% locally on your GPU — zero API keys, private, curated to 2 high-capability models.',
+        fallbackChain: [
+            'Qwen3-4B-q4f16_1-MLC',
+            'Qwen3-8B-q4f16_1-MLC',
         ],
     },
 };
 
 /**
- * Visible picker models grouped by providerId (excludes hiddenInPicker fallbacks).
+ * Visible curated picker models grouped by providerId (excludes hiddenInPicker fallbacks).
  */
 export const PROVIDER_MODELS = Object.keys(AI_PROVIDERS).reduce((acc, providerId) => {
     acc[providerId] = Object.values(AI_MODELS).filter(
@@ -397,17 +505,44 @@ export const PROVIDER_MODELS = Object.keys(AI_PROVIDERS).reduce((acc, providerId
 }, {});
 
 /**
- * Get the ordered fallback model list for a provider, prioritizing `preferredModel`
- * if valid for that provider.
+ * Safe model ID validator for dynamically discovered or custom user-supplied cloud model IDs.
+ */
+export function isSafeModelId(modelId) {
+    return typeof modelId === 'string' && /^[a-zA-Z0-9._:/-]{2,120}$/.test(modelId.trim());
+}
+
+/**
+ * Get the ordered fallback model list for a provider, prioritizing `preferredModel`.
+ *
+ * For cloud providers, ANY safe dynamically discovered or custom model ID is
+ * honored first (so newly released models work immediately with zero code changes),
+ * backed by the provider's curated fallbackChain if the primary returns 404/429/503.
+ *
+ * For `webai`, only verified curated local models are accepted.
  */
 export function getProviderFallbackChain(providerId = 'gemini', preferredModel = null) {
     const provider = AI_PROVIDERS[providerId] || AI_PROVIDERS.gemini;
     const baseChain = [...(provider.fallbackChain || [provider.defaultModel])];
+    const trimmed = typeof preferredModel === 'string' ? preferredModel.trim() : '';
 
-    if (preferredModel && AI_MODELS[preferredModel]?.providerId === provider.id) {
-        return [preferredModel, ...baseChain.filter((m) => m !== preferredModel)];
+    if (!trimmed || !isSafeModelId(trimmed)) {
+        return baseChain;
     }
-    return baseChain;
+
+    if (provider.id === 'webai') {
+        if (AI_MODELS[trimmed]?.providerId === 'webai') {
+            return [trimmed, ...baseChain.filter((m) => m !== trimmed)];
+        }
+        return baseChain;
+    }
+
+    // Reject if the model clearly belongs to a different known provider
+    const knownMeta = AI_MODELS[trimmed];
+    if (knownMeta && knownMeta.providerId !== provider.id) {
+        return baseChain;
+    }
+
+    return [trimmed, ...baseChain.filter((m) => m !== trimmed)];
 }
 
 /**

@@ -1,10 +1,120 @@
 import express from 'express';
 import { getSites } from '../tools/getSites.js';
-import { getWeather } from '../tools/getWeather.js';
-import { getSiteWindScore, isWindSpeedFlyable, scoreFlyingConditions } from '../utils/windUtils.js';
+import { getWeather, getBatchWeather } from '../tools/getWeather.js';
+import {
+    degreesToCardinal,
+    getSiteWindScore,
+    isWindSpeedFlyable,
+    computeWindShear,
+    computeThermalQuality,
+    scoreFlyingConditions,
+} from '../utils/windUtils.js';
 import { parseCoordinates, parseBoundedNumber } from '../utils/validation.js';
 
 const router = express.Router();
+
+function evaluateSiteWithWeather(site, weather) {
+    const today =
+        weather.current?.time?.slice(0, 10) ||
+        weather.hourly?.times?.[0]?.slice(0, 10) ||
+        new Date().toISOString().slice(0, 10);
+
+    const daylightIndices = (weather.hourly?.times || [])
+        .map((t, i) => ({ t, i }))
+        .filter(({ t }) => {
+            const hr = parseInt(t.slice(11, 13), 10);
+            return t.startsWith(today) && hr >= 7 && hr <= 19;
+        });
+
+    const currentWindMph = Math.round(weather.current?.windSpeed10m ?? 0);
+    const currentGustMph = Math.round(weather.current?.windGusts ?? 0);
+    const currentWindDeg = weather.current?.windDirection10m ?? 0;
+    const currentWindDir = degreesToCardinal(currentWindDeg);
+
+    if (daylightIndices.length === 0) {
+        const windCheck = isWindSpeedFlyable(weather.current?.windSpeed10m, weather.current?.windGusts, site.siteTypes);
+        const windScore = getSiteWindScore(site.windDirections, currentWindDeg);
+        const conditions = scoreFlyingConditions({
+            windScore,
+            windCheck,
+            cloudCover: weather.current?.cloudCover ?? 0,
+            visibility: weather.current?.visibility ?? 10000,
+            precipitation: weather.current?.precipitation ?? 0,
+        });
+        return {
+            ...site,
+            rating: conditions.rating,
+            windScore,
+            currentWindMph,
+            currentGustMph,
+            currentWindDir,
+            currentWindDeg,
+            shearRisk: 'LOW',
+        };
+    }
+
+    let goCount = 0;
+    const total = daylightIndices.length;
+    let representativeWindScore = 0;
+    let worstShear = 'LOW';
+
+    for (const { i } of daylightIndices) {
+        const windSpeed = weather.hourly.windSpeed10m[i] ?? 0;
+        const windGusts = weather.hourly.windGusts[i] ?? 0;
+        const windDir = weather.hourly.windDirection10m[i] ?? 0;
+        const cloudCover = weather.hourly.cloudCover[i] ?? 0;
+        const visibility = weather.hourly.visibility[i] ?? 10000;
+        const precipitation = weather.hourly.precipitation[i] ?? 0;
+
+        const windCheck = isWindSpeedFlyable(windSpeed, windGusts, site.siteTypes);
+        const windScore = getSiteWindScore(site.windDirections, windDir);
+        const windShear = computeWindShear({
+            speed10m: windSpeed,
+            dir10m: windDir,
+            speed80m: weather.hourly.windSpeed80m?.[i],
+            dir80m: weather.hourly.windDirection80m?.[i],
+            speed180m: weather.hourly.windSpeed180m?.[i],
+            dir180m: weather.hourly.windDirection180m?.[i],
+        });
+        const thermal = computeThermalQuality({
+            cape: weather.hourly.cape?.[i],
+            boundaryLayerHeightM: weather.hourly.boundaryLayerHeight?.[i],
+            shortwaveRadiation: weather.hourly.shortwaveRadiation?.[i],
+            cloudCover,
+        });
+
+        const conditions = scoreFlyingConditions({
+            windScore,
+            windCheck,
+            cloudCover,
+            visibility,
+            precipitation,
+            windShear,
+            thermal,
+        });
+
+        if (conditions.rating === 'GO') goCount++;
+        if (windScore > representativeWindScore) representativeWindScore = windScore;
+        if (windShear.level === 'SEVERE') worstShear = 'SEVERE';
+        else if (windShear.level === 'MODERATE' && worstShear === 'LOW') worstShear = 'MODERATE';
+    }
+
+    let rating;
+    if (goCount === 0) rating = 'NO_GO';
+    else if (goCount >= total * 0.5) rating = 'GO';
+    else rating = 'MARGINAL';
+
+    return {
+        ...site,
+        rating,
+        windScore: representativeWindScore,
+        currentWindMph,
+        currentGustMph,
+        currentWindDir,
+        currentWindDeg,
+        shearRisk: worstShear,
+    };
+}
 
 // GET /api/sites?lat=&lng=&distance=&limit=
 router.get('/', async (req, res) => {
@@ -15,67 +125,37 @@ router.get('/', async (req, res) => {
     const limit = parseBoundedNumber(req.query.limit, 10, { min: 1, max: 50, integer: true });
 
     try {
-        const [sites, weather] = await Promise.all([
-            getSites({ lat: coords.lat, lng: coords.lng, distance, limit }),
-            getWeather({ lat: coords.lat, lng: coords.lng }),
-        ]);
+        const sites = await getSites({ lat: coords.lat, lng: coords.lng, distance, limit });
 
-        // Use site-local date from Open-Meteo (timezone: 'auto') rather than server UTC date,
-        // preventing after-4pm Pacific mismatches with /api/forecast.
-        const today =
-            weather.current?.time?.slice(0, 10) ||
-            weather.hourly?.times?.[0]?.slice(0, 10) ||
-            new Date().toISOString().slice(0, 10);
+        if (sites.length === 0) {
+            const centerWeather = await getWeather({ lat: coords.lat, lng: coords.lng });
+            return res.json({ sites: [], weather: centerWeather.current });
+        }
 
-        const daylightIndices = weather.hourly.times
-            .map((t, i) => ({ t, i }))
-            .filter(({ t }) => {
-                const hr = parseInt(t.slice(11, 13), 10);
-                return t.startsWith(today) && hr >= 7 && hr <= 19;
-            });
+        // Batch per-site Open-Meteo weather in ONE HTTP request so coastal and inland
+        // sites each get their own true local wind, shear, and rating.
+        let perSiteWeather = [];
+        try {
+            perSiteWeather = await getBatchWeather(
+                sites.map((s) => ({ lat: s.lat, lng: s.lng })),
+                { forecastDays: 2 }
+            );
+        } catch (batchErr) {
+            console.warn('[sites] Batched Open-Meteo failed, falling back to search-center weather:', batchErr.message);
+            const fallbackWeather = await getWeather({ lat: coords.lat, lng: coords.lng });
+            perSiteWeather = sites.map(() => fallbackWeather);
+        }
 
-        const enriched = sites.map(site => {
-            if (daylightIndices.length === 0) {
-                const windCheck = isWindSpeedFlyable(weather.current.windSpeed10m, weather.current.windGusts, site.siteTypes);
-                const windScore = getSiteWindScore(site.windDirections, weather.current.windDirection10m);
-                const conditions = scoreFlyingConditions({
-                    windScore, windCheck,
-                    cloudCover: weather.current.cloudCover,
-                    visibility: weather.current.visibility,
-                    precipitation: weather.current.precipitation,
-                });
-                return { ...site, rating: conditions.rating, windScore };
-            }
-
-            let goCount = 0;
-            const total = daylightIndices.length;
-            let representativeWindScore = 0;
-
-            for (const { i } of daylightIndices) {
-                const windSpeed = weather.hourly.windSpeed10m[i] ?? 0;
-                const windGusts = weather.hourly.windGusts[i] ?? 0;
-                const windDir = weather.hourly.windDirection10m[i] ?? 0;
-                const cloudCover = weather.hourly.cloudCover[i] ?? 0;
-                const visibility = weather.hourly.visibility[i] ?? 10000;
-                const precipitation = weather.hourly.precipitation[i] ?? 0;
-
-                const windCheck = isWindSpeedFlyable(windSpeed, windGusts, site.siteTypes);
-                const windScore = getSiteWindScore(site.windDirections, windDir);
-                const conditions = scoreFlyingConditions({ windScore, windCheck, cloudCover, visibility, precipitation });
-
-                if (conditions.rating === 'GO') goCount++;
-                if (windScore > representativeWindScore) representativeWindScore = windScore;
-            }
-
-            let rating;
-            if (goCount === 0) rating = 'NO_GO';
-            else if (goCount >= total * 0.5) rating = 'GO';
-            else rating = 'MARGINAL';
-
-            return { ...site, rating, windScore: representativeWindScore };
+        const enriched = sites.map((site, idx) => {
+            const siteWeather = perSiteWeather[idx] || perSiteWeather[0];
+            return evaluateSiteWithWeather(site, siteWeather);
         });
 
-        res.json({ sites: enriched, weather: weather.current });
+        res.json({
+            sites: enriched,
+            weather: perSiteWeather[0]?.current || null,
+            perSiteWeatherEnabled: true,
+        });
     } catch (err) {
         console.error('[sites] Error:', err.message);
         res.status(500).json({ error: err.message });

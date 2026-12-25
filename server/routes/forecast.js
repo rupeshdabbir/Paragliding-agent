@@ -1,7 +1,15 @@
 import express from 'express';
 import { getSites } from '../tools/getSites.js';
 import { getExtendedWeather } from '../tools/getWeather.js';
-import { degreesToCardinal, getSiteWindScore, isWindSpeedFlyable, scoreFlyingConditions } from '../utils/windUtils.js';
+import {
+    degreesToCardinal,
+    getSiteWindScore,
+    isWindSpeedFlyable,
+    computeWindShear,
+    computeCloudbaseFt,
+    computeThermalQuality,
+    scoreFlyingConditions,
+} from '../utils/windUtils.js';
 import { getAiWeeklyVerdicts } from '../services/aiVerdict.js';
 import { parseCoordinates, parseAIRequestHeaders, parsePilotProfileHeader } from '../utils/validation.js';
 
@@ -88,26 +96,66 @@ router.get('/', async (req, res) => {
 
             const windScore = getSiteWindScore(windDirections, windDir);
             const windCheck = isWindSpeedFlyable(windSpeed, windGusts, site?.siteTypes);
-            const conditions = scoreFlyingConditions({ windScore, windCheck, cloudCover, visibility, precipitation });
+            const windShear = computeWindShear({
+                speed10m: windSpeed,
+                dir10m: windDir,
+                speed80m: rawWeather.hourly.windSpeed80m?.[i],
+                dir80m: rawWeather.hourly.windDirection80m?.[i],
+                speed180m: rawWeather.hourly.windSpeed180m?.[i],
+                dir180m: rawWeather.hourly.windDirection180m?.[i],
+            });
+            const cloudbase = computeCloudbaseFt(
+                rawWeather.hourly.temperature?.[i],
+                rawWeather.hourly.dewPoint?.[i],
+                site?.altitude || 0
+            );
+            const thermal = computeThermalQuality({
+                cape: rawWeather.hourly.cape?.[i],
+                boundaryLayerHeightM: rawWeather.hourly.boundaryLayerHeight?.[i],
+                shortwaveRadiation: rawWeather.hourly.shortwaveRadiation?.[i],
+                cloudCover,
+            });
+            const conditions = scoreFlyingConditions({
+                windScore,
+                windCheck,
+                cloudCover,
+                visibility,
+                precipitation,
+                windShear,
+                thermal,
+            });
 
             return {
                 time,
-                hour: new Date(time).getHours(),
+                hour: parseInt(time.slice(11, 13), 10),
                 windSpeed10m: windSpeed,
                 windSpeed80m: rawWeather.hourly.windSpeed80m?.[i],
                 windSpeed120m: rawWeather.hourly.windSpeed120m?.[i],
                 windSpeed180m: rawWeather.hourly.windSpeed180m?.[i],
                 windDirection: windDir,
+                windDirection80m: rawWeather.hourly.windDirection80m?.[i],
+                windDirection180m: rawWeather.hourly.windDirection180m?.[i],
                 windDirectionCardinal: degreesToCardinal(windDir),
                 windGusts,
                 cloudCover,
                 visibility,
                 precipitation,
                 temperature: rawWeather.hourly.temperature?.[i],
+                dewPoint: rawWeather.hourly.dewPoint?.[i],
                 humidity: rawWeather.hourly.humidity?.[i],
                 pressure: rawWeather.hourly.pressure?.[i],
                 weatherCode: rawWeather.hourly.weatherCode?.[i],
                 windScore,
+                windShear,
+                cloudbaseAglFt: cloudbase.cloudbaseAglFt,
+                cloudbaseAslFt: cloudbase.cloudbaseAslFt,
+                fogRisk: cloudbase.fogRisk,
+                boundaryLayerFt: thermal.thermalTopAglFt,
+                cape: thermal.cape,
+                liftedIndex: rawWeather.hourly.liftedIndex?.[i],
+                thermalLevel: thermal.level,
+                thermalLabel: thermal.label,
+                overdevelopmentRisk: thermal.overdevelopmentRisk,
                 rating: conditions.rating,
                 issues: conditions.issues,
                 positives: conditions.positives,
@@ -162,6 +210,39 @@ router.get('/', async (req, res) => {
                 : 0;
             const dominantDirs = [...new Set(dayLightHours.map(h => h.windDirectionCardinal).filter(Boolean))].join('/');
 
+            // Soaring & shear daylight summaries
+            const maxShearMph = dayLightHours.length > 0
+                ? Math.max(...dayLightHours.map(h => h.windShear?.speedDeltaMph || 0))
+                : 0;
+            const maxDirShiftDeg = dayLightHours.length > 0
+                ? Math.max(...dayLightHours.map(h => h.windShear?.dirShiftDeg || 0))
+                : 0;
+            const shearRisk = dayLightHours.some(h => h.windShear?.level === 'SEVERE')
+                ? 'SEVERE'
+                : dayLightHours.some(h => h.windShear?.level === 'MODERATE')
+                    ? 'MODERATE'
+                    : 'LOW';
+
+            const cloudbases = dayLightHours.map(h => h.cloudbaseAglFt).filter(v => v != null);
+            const avgCloudbaseAglFt = cloudbases.length > 0
+                ? Math.round(cloudbases.reduce((a, b) => a + b, 0) / cloudbases.length)
+                : null;
+            const minCloudbaseAglFt = cloudbases.length > 0 ? Math.min(...cloudbases) : null;
+
+            const blhs = dayLightHours.map(h => h.boundaryLayerFt).filter(v => v != null);
+            const maxBoundaryLayerFt = blhs.length > 0 ? Math.max(...blhs) : null;
+
+            const capes = dayLightHours.map(h => h.cape).filter(v => v != null);
+            const maxCape = capes.length > 0 ? Math.max(...capes) : null;
+            const overdevelopmentRisk = dayLightHours.some(h => h.overdevelopmentRisk);
+            const thermalLevel = overdevelopmentRisk
+                ? 'OVERDEVELOPMENT'
+                : dayLightHours.some(h => h.thermalLevel === 'STRONG')
+                    ? 'STRONG'
+                    : dayLightHours.some(h => h.thermalLevel === 'MODERATE')
+                        ? 'MODERATE'
+                        : 'STABLE';
+
             return {
                 date,
                 dayRating,
@@ -178,6 +259,17 @@ router.get('/', async (req, res) => {
                 avgCloudPct: avgCloud,
                 maxPrecipMm: Number(maxPrecip.toFixed(2)),
                 dominantWindDirs: dominantDirs,
+                soaring: {
+                    maxShearMph,
+                    maxDirShiftDeg,
+                    shearRisk,
+                    avgCloudbaseAglFt,
+                    minCloudbaseAglFt,
+                    maxBoundaryLayerFt,
+                    maxCape,
+                    thermalLevel,
+                    overdevelopmentRisk,
+                },
                 hours,
             };
         });

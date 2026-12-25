@@ -3,7 +3,7 @@ import { cache } from '../services/cache.js';
 
 export const getWeatherDeclaration = {
     name: 'get_weather_forecast',
-    description: 'Get current weather conditions and hourly forecast for a specific location. Returns wind speeds at multiple altitudes (10m, 80m, 120m, 180m), wind direction, gusts, temperature, cloud cover, visibility, precipitation, humidity, and pressure. Essential for evaluating paragliding conditions.',
+    description: 'Get current weather conditions and hourly forecast for a specific location. Returns wind speeds & directions at multiple altitudes (10m, 80m, 120m, 180m), gusts, dewpoint, boundary layer thermal height, CAPE instability, cloud cover, visibility, precipitation, humidity, and pressure. Essential for evaluating paragliding conditions.',
     parameters: {
         type: 'object',
         properties: {
@@ -15,8 +15,96 @@ export const getWeatherDeclaration = {
     },
 };
 
+const HOURLY_VARS = [
+    'wind_speed_10m', 'wind_speed_80m', 'wind_speed_120m', 'wind_speed_180m',
+    'wind_direction_10m', 'wind_direction_80m', 'wind_direction_120m', 'wind_direction_180m',
+    'wind_gusts_10m',
+    'temperature_2m',
+    'dew_point_2m',
+    'cloud_cover',
+    'visibility',
+    'precipitation',
+    'relative_humidity_2m',
+    'surface_pressure',
+    'weather_code',
+    'boundary_layer_height',
+    'cape',
+    'lifted_index',
+    'freezing_level_height',
+    'shortwave_radiation',
+];
+
+const CURRENT_VARS = [
+    'wind_speed_10m', 'wind_direction_10m', 'wind_gusts_10m',
+    'temperature_2m', 'dew_point_2m', 'cloud_cover', 'visibility', 'precipitation',
+    'relative_humidity_2m', 'surface_pressure', 'weather_code',
+];
+
+export function normalizeOpenMeteoPayload(data, forecastDays = 2) {
+    const current = data?.current || {};
+    const hourlyTimes = data?.hourly?.time || [];
+    const startIdx = current.time ? hourlyTimes.findIndex((t) => t >= current.time) : 0;
+
+    const slice = (arr) => {
+        if (!arr) return [];
+        if (forecastDays > 2) return arr;
+        const idx = startIdx >= 0 ? startIdx : 0;
+        return arr.slice(idx, idx + 12);
+    };
+
+    return {
+        current: {
+            time: current.time,
+            windSpeed10m: current.wind_speed_10m,
+            windDirection10m: current.wind_direction_10m,
+            windGusts: current.wind_gusts_10m,
+            temperature: current.temperature_2m,
+            dewPoint: current.dew_point_2m,
+            cloudCover: current.cloud_cover,
+            visibility: current.visibility,
+            precipitation: current.precipitation,
+            humidity: current.relative_humidity_2m,
+            pressure: current.surface_pressure,
+            weatherCode: current.weather_code,
+        },
+        hourly: {
+            times: slice(hourlyTimes),
+            windSpeed10m: slice(data?.hourly?.wind_speed_10m),
+            windSpeed80m: slice(data?.hourly?.wind_speed_80m),
+            windSpeed120m: slice(data?.hourly?.wind_speed_120m),
+            windSpeed180m: slice(data?.hourly?.wind_speed_180m),
+            windDirection10m: slice(data?.hourly?.wind_direction_10m),
+            windDirection80m: slice(data?.hourly?.wind_direction_80m),
+            windDirection120m: slice(data?.hourly?.wind_direction_120m),
+            windDirection180m: slice(data?.hourly?.wind_direction_180m),
+            windGusts: slice(data?.hourly?.wind_gusts_10m),
+            temperature: slice(data?.hourly?.temperature_2m),
+            dewPoint: slice(data?.hourly?.dew_point_2m),
+            cloudCover: slice(data?.hourly?.cloud_cover),
+            visibility: slice(data?.hourly?.visibility),
+            precipitation: slice(data?.hourly?.precipitation),
+            humidity: slice(data?.hourly?.relative_humidity_2m),
+            pressure: slice(data?.hourly?.surface_pressure),
+            weatherCode: slice(data?.hourly?.weather_code),
+            boundaryLayerHeight: slice(data?.hourly?.boundary_layer_height),
+            cape: slice(data?.hourly?.cape),
+            liftedIndex: slice(data?.hourly?.lifted_index),
+            freezingLevelHeight: slice(data?.hourly?.freezing_level_height),
+            shortwaveRadiation: slice(data?.hourly?.shortwave_radiation),
+        },
+        units: {
+            windSpeed: 'mph',
+            temperature: '°C',
+            visibility: 'm',
+            precipitation: 'mm/h',
+            pressure: 'hPa',
+            boundaryLayerHeight: 'm',
+            cape: 'J/kg',
+        },
+    };
+}
+
 export async function getWeather({ lat, lng, timezone = 'auto', models = 'best_match', forecastDays = 2 }) {
-    // Generate cache key incorporating models and forecastDays so 2-day and 7-day queries never collide
     const cacheKey = `${lat},${lng},${models},${forecastDays}`;
     const cached = cache.getWeather(cacheKey);
     if (cached) {
@@ -24,30 +112,11 @@ export async function getWeather({ lat, lng, timezone = 'auto', models = 'best_m
         return cached;
     }
 
-    const hourlyVars = [
-        'wind_speed_10m', 'wind_speed_80m', 'wind_speed_120m', 'wind_speed_180m',
-        'wind_direction_10m', 'wind_direction_80m', 'wind_direction_120m', 'wind_direction_180m',
-        'wind_gusts_10m',
-        'temperature_2m',
-        'cloud_cover',
-        'visibility',
-        'precipitation',
-        'relative_humidity_2m',
-        'surface_pressure',
-        'weather_code',
-    ];
-
-    const currentVars = [
-        'wind_speed_10m', 'wind_direction_10m', 'wind_gusts_10m',
-        'temperature_2m', 'cloud_cover', 'visibility', 'precipitation',
-        'relative_humidity_2m', 'surface_pressure', 'weather_code',
-    ];
-
     const params = {
         latitude: lat,
         longitude: lng,
-        hourly: hourlyVars.join(','),
-        current: currentVars.join(','),
+        hourly: HOURLY_VARS.join(','),
+        current: CURRENT_VARS.join(','),
         forecast_days: forecastDays,
         timezone,
         wind_speed_unit: 'mph',
@@ -59,70 +128,77 @@ export async function getWeather({ lat, lng, timezone = 'auto', models = 'best_m
         timeout: 10000,
     });
 
-    const data = response.data;
-    const current = data.current;
-
-    // Get next 12 hours of hourly data starting from current hour
-    // (Or full data if extended forecast is requested)
-    const hourlyTimes = data.hourly?.time || [];
-    // String comparison skips timezone issues since Open-Meteo returns '2026-03-07T14:00' format
-    const startIdx = hourlyTimes.findIndex(t => t >= current.time);
-
-    const slice = (arr) => {
-        if (!arr) return [];
-        if (forecastDays > 2) return arr; // return all data for extended forecast
-        return arr.slice(startIdx >= 0 ? startIdx : 0, (startIdx >= 0 ? startIdx : 0) + 12);
-    };
-
-    const result = {
-        current: {
-            time: current.time,
-            windSpeed10m: current.wind_speed_10m,
-            windDirection10m: current.wind_direction_10m,
-            windGusts: current.wind_gusts_10m,
-            temperature: current.temperature_2m,
-            cloudCover: current.cloud_cover,
-            visibility: current.visibility,
-            precipitation: current.precipitation,
-            humidity: current.relative_humidity_2m,
-            pressure: current.surface_pressure,
-            weatherCode: current.weather_code,
-        },
-        hourly: {
-            times: slice(hourlyTimes),
-            windSpeed10m: slice(data.hourly?.wind_speed_10m),
-            windSpeed80m: slice(data.hourly?.wind_speed_80m),
-            windSpeed120m: slice(data.hourly?.wind_speed_120m),
-            windSpeed180m: slice(data.hourly?.wind_speed_180m),
-            windDirection10m: slice(data.hourly?.wind_direction_10m),
-            windDirection80m: slice(data.hourly?.wind_direction_80m),
-            windDirection120m: slice(data.hourly?.wind_direction_120m),
-            windDirection180m: slice(data.hourly?.wind_direction_180m),
-            windGusts: slice(data.hourly?.wind_gusts_10m),
-            temperature: slice(data.hourly?.temperature_2m),
-            cloudCover: slice(data.hourly?.cloud_cover),
-            visibility: slice(data.hourly?.visibility),
-            precipitation: slice(data.hourly?.precipitation),
-            humidity: slice(data.hourly?.relative_humidity_2m),
-            pressure: slice(data.hourly?.surface_pressure),
-            weatherCode: slice(data.hourly?.weather_code),
-        },
-        units: {
-            windSpeed: 'mph',
-            temperature: '°C',
-            visibility: 'm',
-            precipitation: 'mm/h',
-            pressure: 'hPa',
-        },
-    };
-
+    const result = normalizeOpenMeteoPayload(response.data, forecastDays);
     cache.setWeather(cacheKey, result);
     return result;
 }
 
 /**
+ * Multi-site batched weather lookup using Open-Meteo's native comma-separated
+ * coordinate endpoint (`latitude=a,b,c&longitude=x,y,z`) in a single HTTP request.
+ *
+ * Checks per-site cache first, batches only uncached sites, caches each site
+ * individually, and returns results aligned 1-to-1 with `coordsList`.
+ */
+export async function getBatchWeather(
+    coordsList = [],
+    { timezone = 'auto', models = 'best_match', forecastDays = 2 } = {}
+) {
+    if (!Array.isArray(coordsList) || coordsList.length === 0) return [];
+
+    const results = new Array(coordsList.length).fill(null);
+    const uncached = [];
+
+    coordsList.forEach((coord, idx) => {
+        const key = `${coord.lat},${coord.lng},${models},${forecastDays}`;
+        const hit = cache.getWeather(key);
+        if (hit) {
+            results[idx] = hit;
+        } else {
+            uncached.push({ idx, lat: coord.lat, lng: coord.lng, key });
+        }
+    });
+
+    if (uncached.length === 0) {
+        return results;
+    }
+
+    // Batch in chunks of 25 coordinates per Open-Meteo request
+    const CHUNK_SIZE = 25;
+    for (let start = 0; start < uncached.length; start += CHUNK_SIZE) {
+        const chunk = uncached.slice(start, start + CHUNK_SIZE);
+        const params = {
+            latitude: chunk.map((c) => c.lat).join(','),
+            longitude: chunk.map((c) => c.lng).join(','),
+            hourly: HOURLY_VARS.join(','),
+            current: CURRENT_VARS.join(','),
+            forecast_days: forecastDays,
+            timezone,
+            wind_speed_unit: 'mph',
+        };
+        if (models) params.models = models;
+
+        const response = await axios.get('https://api.open-meteo.com/v1/forecast', {
+            params,
+            timeout: 12000,
+        });
+
+        // Open-Meteo returns an object for 1 coord and an array for 2+ coords
+        const payloads = Array.isArray(response.data) ? response.data : [response.data];
+        chunk.forEach((entry, i) => {
+            const raw = payloads[i];
+            if (!raw) return;
+            const normalized = normalizeOpenMeteoPayload(raw, forecastDays);
+            cache.setWeather(entry.key, normalized);
+            results[entry.idx] = normalized;
+        });
+    }
+
+    return results;
+}
+
+/**
  * Extended weather fetch — 7 full days of hourly data.
- * Wraps getWeather for simplicity.
  */
 export async function getExtendedWeather(lat, lng, models = 'best_match') {
     return await getWeather({ lat, lng, models, forecastDays: 7 });

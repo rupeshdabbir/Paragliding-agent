@@ -70,23 +70,21 @@ async function callJsonLLM(prompt, provider = 'gemini', apiKey = null, opts = {}
     const maxTokens = opts.maxTokens ?? 8192;
     const preferredModel = opts.preferredModel || opts.modelOverrides?.[provider] || null;
 
-    // ── Gemini ────────────────────────────────────────────────────────────────
+    // ── Gemini (Official @google/genai SDK) ───────────────────────────────────
     if (provider === 'gemini') {
         const ai = getGenAI(apiKey);
         return withFallbackChain('gemini', preferredModel, async (modelName) => {
-            const generativeModel = ai.getGenerativeModel({
+            console.log(`[aiVerdict] Calling Gemini (@google/genai) using ${modelName}…`);
+            const result = await ai.models.generateContent({
                 model: modelName,
-                generationConfig: {
+                contents: prompt,
+                config: {
                     temperature,
                     maxOutputTokens: maxTokens,
                     responseMimeType: 'application/json',
                 },
             });
-            console.log(`[aiVerdict] Calling Gemini using ${modelName}…`);
-            const result = await generativeModel.generateContent(prompt);
-            const raw = (result?.response?.text && typeof result.response.text === 'function')
-                ? result.response.text().trim()
-                : '';
+            const raw = typeof result?.text === 'string' ? result.text.trim() : '';
             return { raw, cleaned: stripFences(raw) };
         });
     }
@@ -170,7 +168,18 @@ export function buildDaySummary(hours = [], date) {
     const maxPrecip = Math.max(...daylight.map(h => h.precipitation || 0));
     const dirs = [...new Set(daylight.map(h => degreesToCardinal(h.windDirection || 0)))].join('/');
 
-    return `  ${date}: avg wind ${avgWind.toFixed(0)} mph from ${dirs}, max gusts ${maxGust.toFixed(0)} mph, cloud ${avgCloud.toFixed(0)}%, precip ${maxPrecip.toFixed(2)} mm/h`;
+    const blhs = daylight.map(h => h.boundaryLayerHeight).filter(v => v != null);
+    const maxBlhFt = blhs.length > 0 ? Math.round(Math.max(...blhs) * 3.28084) : null;
+    const capes = daylight.map(h => h.cape).filter(v => v != null);
+    const maxCape = capes.length > 0 ? Math.round(Math.max(...capes)) : null;
+    const maxAloft180 = Math.max(...daylight.map(h => h.windSpeed180m || 0));
+    const soaringExtra = [
+        maxAloft180 > 0 ? `591ft wind up to ${Math.round(maxAloft180)} mph` : null,
+        maxBlhFt != null ? `thermal top ~${maxBlhFt}ft` : null,
+        maxCape != null ? `CAPE ${maxCape} J/kg` : null,
+    ].filter(Boolean).join(', ');
+
+    return `  ${date}: avg wind ${avgWind.toFixed(0)} mph from ${dirs}, max gusts ${maxGust.toFixed(0)} mph, cloud ${avgCloud.toFixed(0)}%, precip ${maxPrecip.toFixed(2)} mm/h${soaringExtra ? `, ${soaringExtra}` : ''}`;
 }
 
 // ─── Weekly verdict ───────────────────────────────────────────────────────────
@@ -210,11 +219,14 @@ export async function getAiWeeklyVerdicts(
         hoursByDate[date].push({
             time,
             windSpeed10m: weather.hourly.windSpeed10m?.[i],
+            windSpeed180m: weather.hourly.windSpeed180m?.[i],
             windGusts: weather.hourly.windGusts?.[i],
             windDirection: weather.hourly.windDirection10m?.[i],
             cloudCover: weather.hourly.cloudCover?.[i],
             precipitation: weather.hourly.precipitation?.[i],
             visibility: weather.hourly.visibility?.[i],
+            boundaryLayerHeight: weather.hourly.boundaryLayerHeight?.[i],
+            cape: weather.hourly.cape?.[i],
         });
     });
 

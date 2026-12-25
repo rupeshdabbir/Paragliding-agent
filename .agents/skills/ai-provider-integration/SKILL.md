@@ -1,37 +1,31 @@
 ---
 name: ai-provider-integration
-description: Step-by-step guide for adding or updating Cloud LLM models (Gemini, Claude, OpenAI, Grok) or client-side WebAI models (WebLLM / Chrome Built-in Gemini Nano) in SkyPilot.
+description: Step-by-step guide for adding or updating Cloud LLM models (Gemini, Claude, OpenAI, Grok), live provider model discovery, or curated Local WebAI models in SkyPilot.
 ---
 
 # AI Provider & Model Integration Skill
 
-SkyPilot uses a **Single-Source Declarative AI Catalog (`shared/aiCatalog.js`) + Dual-Track Adapter Architecture**:
-- **Track A (Cloud BYOK)**: Server-side execution via user-supplied API keys (`x-ai-provider`, `x-ai-model`, `x-ai-api-key`) with automatic fallback chains across all cloud providers (`server/utils/aiClient.js`, `server/services/aiVerdict.js`, `server/services/gemini.js`).
-- **Track B (Client-Side WebAI)**: 100% in-browser execution via `@mlc-ai/web-llm` (WebGPU WebWorker) or Chrome's Built-in AI (`self.LanguageModel` — Gemini Nano).
+SkyPilot uses a **Live Provider Model Discovery + Single-Source Curated Catalog (`shared/aiCatalog.js`) Architecture**:
+- **Track A (Cloud BYOK — Default)**: Server-side execution via user-supplied API keys (`x-ai-provider`, `x-ai-model`, `x-ai-api-key`) with **live automatic model discovery** (`POST /api/models` + `server/services/modelDiscovery.js`) so newly released Gemini, Claude, GPT, and Grok models show up automatically without redeploys.
+- **Track B (Local Browser AI — FREE Fallback)**: Strictly curated to **at most 2 high-capability WebGPU models** (`Qwen3-4B-q4f16_1-MLC` and `Qwen3-8B-q4f16_1-MLC`) via `@mlc-ai/web-llm` so flight safety decisions stay reliable and users aren't overwhelmed.
 
-## 1. Single Source of Truth
+## 1. Zero-Maintenance Cloud Model Updates (Live Discovery)
 
-**NEVER duplicate model definitions across server and client.**
-All models, providers, defaults, and fallback chains live ONLY in:
-- **`shared/aiCatalog.js`** (`AI_MODELS`, `AI_PROVIDERS`, `PROVIDER_MODELS`, `getProviderFallbackChain`, `resolveProviderModel`, `isFallbackEligibleError`)
+When Google, Anthropic, OpenAI, or xAI releases a new model:
+- Users with an API key get the new model automatically via `POST /api/models` (cached 30 minutes) and during key validation (`POST /api/validate`).
+- `getProviderFallbackChain()` in `shared/aiCatalog.js` honors ANY safe live-discovered or custom cloud model ID first, backed by the curated fallback chain on 404/429/503.
+- `AIModelStudio.jsx` renders live models, search filtering, a 1-click Refresh button, and a `+ Use a custom or preview model ID` escape hatch.
 
-`server/config/aiCatalog.js` re-exports it for the backend, and `client/src/utils/aiHeaders.jsx` attaches JSX provider icons for the frontend.
+## 2. Updating Pre-Key Curated Defaults (`shared/aiCatalog.js`)
 
-## 2. Adding a New Cloud Model (e.g., Gemini 4.0 Flash)
+Only edit **`shared/aiCatalog.js`** (re-exported by `server/config/aiCatalog.js` and `client/src/utils/aiHeaders.jsx`):
+1. Update `AI_MODELS` and `AI_PROVIDERS.<provider>.defaultModel` / `fallbackChain`.
+2. Keep older stable models with `hiddenInPicker: true` inside `fallbackChain` so existing users never break.
+3. Run `npm run verify` to validate schema parity and discovery parsers.
 
-1. Add the model entry to `AI_MODELS` in `shared/aiCatalog.js` with `executionTarget: 'server-cloud'`, `providerId`, `name`, `shortLabel`, `creator`, `badge`, `badgeColor`, `description`, `speedRating`, `reasoningRating`, and `costTier`.
-2. Add its ID to `AI_PROVIDERS.<provider>.fallbackChain` (and update `defaultModel` if making it default).
-3. No changes are required in `SettingsModal.jsx`, `OnboardingStepper.jsx`, `server/services/gemini.js`, `server/utils/aiClient.js`, or `server/services/aiVerdict.js`.
-4. Run `npm run verify` — `scripts/guardrails.mjs` validates schema parity automatically.
+## 3. Curated Local WebAI Roster Rules (Max 2 Models)
 
-## 3. Adding a New Client-Side WebAI Model (WebLLM)
-
-1. Verify the exact model ID exists in `@mlc-ai/web-llm`'s `prebuiltAppConfig.model_list`.
-2. Add the model entry to `AI_MODELS` in `shared/aiCatalog.js` with:
-   - `providerId: 'webai'`
-   - `executionTarget: 'client-webgpu'` (NEVER `executionMode`!)
-   - `downloadSizeLabel`: e.g., `'~1.8 GB'` (NEVER `downloadSize`!)
-   - `downloadSizeMB`: numeric MB (e.g., `1800`)
-   - `vramRequiredMB`: numeric minimum recommended VRAM (e.g., `2505`)
-3. `SettingsModal.jsx`, `OnboardingStepper.jsx`, `webAiCapabilities.js`, and `webAiEngine.js` will automatically render the card, inspect IndexedDB cache status, and allow downloading/freeing its weights.
-4. Run `npm run verify` to validate schema and build.
+1. `PROVIDER_MODELS.webai` MUST stay `<= 2` capable models (enforced by `scripts/guardrails.mjs`).
+2. Verify exact model IDs exist in `@mlc-ai/web-llm`'s `prebuiltAppConfig.model_list` and avoid models with `max_history_size: 1` for multi-turn chat.
+3. Define `executionTarget: 'client-webgpu'`, `downloadSizeLabel`, `downloadSizeMB`, and `vramRequiredMB`.
+4. For Qwen 3 models, `webAiEngine.js` passes `extra_body: { enable_thinking: false }` and strips any `<think>` blocks defensively.

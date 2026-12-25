@@ -9,6 +9,7 @@ export {
     AI_MODELS,
     AI_PROVIDERS,
     PROVIDER_MODELS,
+    isSafeModelId,
     getProviderFallbackChain,
     resolveProviderModel,
     isFallbackEligibleError,

@@ -1,5 +1,7 @@
-import { getAIModel } from '../utils/aiHeaders.jsx';
+import { getAIModel, PROVIDER_MODELS } from '../utils/aiHeaders.jsx';
 import { detectWebAiCapabilities } from './webAiCapabilities.js';
+
+const DEFAULT_LOCAL_MODEL = 'Qwen3-4B-q4f16_1-MLC';
 
 let mlcWorker = null;
 let mlcEngine = null;
@@ -39,68 +41,31 @@ export function subscribeWebAiState(listener) {
 }
 
 /**
- * Resolves the effective WebAI model ID to load.
- * If 'chrome-built-in' is selected on a browser without Prompt API support,
- * automatically falls back to Qwen 2.5 3B on WebGPU if available.
+ * Strip any `<think>...</think>` reasoning blocks emitted by reasoning-capable local models.
  */
-async function resolveExecutableWebAiModel(requestedModelId) {
-  const modelId = requestedModelId || getAIModel('webai') || 'Qwen2.5-3B-Instruct-q4f16_1-MLC';
-  if (modelId === 'chrome-built-in') {
-    const caps = await detectWebAiCapabilities();
-    if (caps.chromeBuiltInSupported) {
-      return 'chrome-built-in';
-    }
-    if (caps.webGpuSupported) {
-      return caps.recommendedModelId !== 'chrome-built-in'
-        ? caps.recommendedModelId
-        : 'Qwen2.5-3B-Instruct-q4f16_1-MLC';
-    }
-    throw new Error(
-      'Chrome Built-in AI (Gemini Nano) is not enabled in this browser and WebGPU is unavailable. Enable Chrome Built-in AI flags or switch to a Cloud API key in Settings.'
-    );
-  }
-  return modelId;
+function stripThinkBlocks(text) {
+  return String(text || '')
+    .replace(/<think>[\s\S]*?<\/think>/gi, '')
+    .replace(/<think>[\s\S]*$/gi, '')
+    .trimStart();
 }
 
 /**
- * Ensures the specified WebAI model is loaded and ready for inference.
+ * Resolves the effective curated WebGPU model ID to load.
+ * Auto-migrates any legacy/unsupported saved IDs to `Qwen3-4B-q4f16_1-MLC`.
+ */
+function resolveExecutableWebAiModel(requestedModelId) {
+  const curatedIds = new Set((PROVIDER_MODELS.webai || []).map((m) => m.id));
+  const candidate = requestedModelId || getAIModel('webai') || DEFAULT_LOCAL_MODEL;
+  return curatedIds.has(candidate) ? candidate : DEFAULT_LOCAL_MODEL;
+}
+
+/**
+ * Ensures the specified local WebGPU model is loaded and ready for inference.
  */
 export async function ensureModelLoaded(requestedModelId) {
-  const modelId = await resolveExecutableWebAiModel(requestedModelId);
+  const modelId = resolveExecutableWebAiModel(requestedModelId);
 
-  if (modelId === 'chrome-built-in') {
-    updateState({
-      status: 'loading',
-      activeModelId: 'chrome-built-in',
-      progress: 0.2,
-      progressText: 'Checking Chrome Built-in Gemini Nano...',
-      error: null,
-    });
-
-    if (!('LanguageModel' in self) || typeof self.LanguageModel?.availability !== 'function') {
-      const err = new Error('Chrome Built-in AI (self.LanguageModel) is not supported in this browser.');
-      updateState({ status: 'error', error: err.message });
-      throw err;
-    }
-
-    const availability = await self.LanguageModel.availability();
-    if (availability === 'unavailable') {
-      const err = new Error('Chrome Built-in Gemini Nano is unavailable on this device.');
-      updateState({ status: 'error', error: err.message });
-      throw err;
-    }
-
-    updateState({
-      status: 'ready',
-      activeModelId: 'chrome-built-in',
-      progress: 1,
-      progressText: 'Chrome Built-in Gemini Nano ready (0 MB download)',
-      error: null,
-    });
-    return { type: 'chrome-built-in', modelId: 'chrome-built-in' };
-  }
-
-  // WebLLM via WebGPU Worker
   if (mlcEngine && loadedMlcModelId === modelId) {
     updateState({
       status: 'ready',
@@ -122,7 +87,7 @@ export async function ensureModelLoaded(requestedModelId) {
       const caps = await detectWebAiCapabilities();
       if (!caps.webGpuSupported) {
         throw new Error(
-          'WebGPU is not supported or enabled in your browser. Please use Chrome/Edge 113+ or Safari 18+, or configure a Cloud API key in Settings.'
+          'WebGPU is not available in this browser. Switch to Cloud AI (Google Gemini offers a free tier) in AI Model Studio.'
         );
       }
 
@@ -181,7 +146,7 @@ export async function ensureModelLoaded(requestedModelId) {
         activeModelId: modelId,
         progress: 0,
         progressText: '',
-        error: err.message || 'Failed to initialize WebAI model',
+        error: err.message || 'Failed to initialize local WebAI model',
       });
       throw err;
     } finally {
@@ -194,13 +159,14 @@ export async function ensureModelLoaded(requestedModelId) {
 }
 
 /**
- * Helper to strip markdown code fences and extract valid JSON.
+ * Helper to strip think blocks + markdown code fences and extract valid JSON.
  */
 function parseJsonSafely(rawText) {
-  if (!rawText || typeof rawText !== 'string') {
+  const withoutThink = stripThinkBlocks(rawText);
+  if (!withoutThink || typeof withoutThink !== 'string') {
     throw new Error('Empty response from local AI model');
   }
-  const cleaned = rawText
+  const cleaned = withoutThink
     .replace(/^```(?:json)?\s*/i, '')
     .replace(/\s*```$/i, '')
     .trim();
@@ -218,16 +184,14 @@ function parseJsonSafely(rawText) {
 }
 
 /**
- * Generates structured JSON output from either Chrome Built-in AI (`responseConstraint`)
- * or WebLLM (`response_format: { type: 'json_object' }`).
+ * Generates structured JSON output locally via WebLLM (`response_format: { type: 'json_object' }`).
  */
 export async function generateStructuredJson({
   modelId: requestedModelId,
   systemPrompt,
   userPrompt,
-  schema,
   temperature = 0.2,
-  maxTokens = 900,
+  maxTokens = 950,
 }) {
   const loaded = await ensureModelLoaded(requestedModelId);
   updateState({
@@ -237,50 +201,19 @@ export async function generateStructuredJson({
   });
 
   try {
-    if (loaded.type === 'chrome-built-in') {
-      let session = null;
-      try {
-        session = await self.LanguageModel.create({
-          initialPrompts: systemPrompt
-            ? [{ role: 'system', content: systemPrompt }]
-            : undefined,
-          monitor(m) {
-            m.addEventListener('downloadprogress', (e) => {
-              const pct = e.total ? e.loaded / e.total : e.loaded || 0;
-              updateState({
-                status: 'loading',
-                activeModelId: 'chrome-built-in',
-                progress: pct,
-                progressText: `Downloading Gemini Nano (${Math.round(pct * 100)}%)...`,
-              });
-            });
-          },
-        });
-        const promptOptions = schema ? { responseConstraint: schema } : undefined;
-        const raw = await session.prompt(userPrompt, promptOptions);
-        return {
-          data: parseJsonSafely(raw),
-          usedModel: 'chrome-built-in',
-        };
-      } finally {
-        if (session && typeof session.destroy === 'function') {
-          session.destroy();
-        }
-      }
-    }
-
-    // WebLLM JSON mode
     const messages = [];
     if (systemPrompt) messages.push({ role: 'system', content: systemPrompt });
     messages.push({ role: 'user', content: userPrompt });
 
-    const response = await loaded.engine.chat.completions.create({
+    const reqPayload = {
       messages,
       temperature,
       max_tokens: maxTokens,
       response_format: { type: 'json_object' },
-    });
+      ...(loaded.modelId.startsWith('Qwen3') ? { extra_body: { enable_thinking: false } } : {}),
+    };
 
+    const response = await loaded.engine.chat.completions.create(reqPayload);
     const raw = response.choices?.[0]?.message?.content || '{}';
     return {
       data: parseJsonSafely(raw),
@@ -297,7 +230,7 @@ export async function generateStructuredJson({
 }
 
 /**
- * Runs a streaming chat completion on-device.
+ * Runs a streaming chat completion locally on WebGPU.
  */
 export async function generateChatStream({
   modelId: requestedModelId,
@@ -314,66 +247,34 @@ export async function generateChatStream({
   });
 
   try {
-    if (loaded.type === 'chrome-built-in') {
-      let session = null;
-      try {
-        const systemMsg = messages.find((m) => m.role === 'system');
-        const nonSystem = messages.filter((m) => m.role !== 'system');
-        const historyPrompts = nonSystem.slice(0, -1).map((m) => ({
-          role: m.role === 'assistant' ? 'assistant' : 'user',
-          content: m.content,
-        }));
-        const latestUserMsg = nonSystem[nonSystem.length - 1]?.content || '';
-
-        const initialPrompts = [];
-        if (systemMsg) initialPrompts.push({ role: 'system', content: systemMsg.content });
-        initialPrompts.push(...historyPrompts);
-
-        session = await self.LanguageModel.create({
-          initialPrompts: initialPrompts.length > 0 ? initialPrompts : undefined,
-        });
-
-        let fullText = '';
-        if (typeof session.promptStreaming === 'function') {
-          const stream = session.promptStreaming(latestUserMsg);
-          for await (const chunk of stream) {
-            // Depending on Chrome version, chunk may be cumulative or delta
-            const delta = chunk.startsWith(fullText) ? chunk.slice(fullText.length) : chunk;
-            fullText += delta;
-            if (onChunk) onChunk(delta, fullText);
-          }
-        } else {
-          fullText = await session.prompt(latestUserMsg);
-          if (onChunk) onChunk(fullText, fullText);
-        }
-
-        return { reply: fullText, usedModel: 'chrome-built-in' };
-      } finally {
-        if (session && typeof session.destroy === 'function') {
-          session.destroy();
-        }
-      }
-    }
-
-    // WebLLM streaming chat
-    const chunks = await loaded.engine.chat.completions.create({
+    const reqPayload = {
       messages,
       temperature,
       max_tokens: maxTokens,
       stream: true,
-    });
+      ...(loaded.modelId.startsWith('Qwen3') ? { extra_body: { enable_thinking: false } } : {}),
+    };
 
-    let fullText = '';
+    const chunks = await loaded.engine.chat.completions.create(reqPayload);
+
+    let rawFull = '';
+    let prevVisible = '';
     for await (const chunk of chunks) {
       const delta = chunk.choices?.[0]?.delta?.content || '';
       if (delta) {
-        fullText += delta;
-        if (onChunk) onChunk(delta, fullText);
+        rawFull += delta;
+        const visible = stripThinkBlocks(rawFull);
+        if (visible.length > prevVisible.length) {
+          const visibleDelta = visible.slice(prevVisible.length);
+          prevVisible = visible;
+          if (onChunk) onChunk(visibleDelta, visible);
+        }
       }
     }
 
+    const finalReply = stripThinkBlocks(rawFull).trim();
     return {
-      reply: fullText || 'No response generated.',
+      reply: finalReply || 'No response generated.',
       usedModel: loaded.modelId,
     };
   } finally {
@@ -391,7 +292,7 @@ export async function generateChatStream({
  * and unloads it if active.
  */
 export async function deleteCachedModel(modelId) {
-  if (!modelId || modelId === 'chrome-built-in') return;
+  if (!modelId) return;
 
   const { deleteModelAllInfoInCache } = await import('@mlc-ai/web-llm');
   if (mlcEngine && loadedMlcModelId === modelId) {

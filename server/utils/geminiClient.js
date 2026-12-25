@@ -1,20 +1,19 @@
-import { GoogleGenerativeAI } from '@google/generative-ai';
+import { GoogleGenAI } from '@google/genai';
 
 /**
- * Unified utility to instantiate the GoogleGenerativeAI client.
- * Prioritizes a user-supplied API key (e.g., from request headers) 
- * over the server's default environment variable.
+ * Unified utility to instantiate the official GoogleGenAI client (`@google/genai`).
+ * Strict BYOK constraint: requires a user-supplied API key from request headers.
  *
- * @param {string|null} userApiKey - The API key provided by the user (if any)
- * @returns {GoogleGenerativeAI} The instantiated Gemini client
+ * @param {string|null} userApiKey - The API key provided by the user
+ * @returns {GoogleGenAI} The instantiated official Gemini SDK client
  * @throws {Error} If no API key is available
  */
 export function getGenAI(userApiKey) {
-    const keyToUse = userApiKey; // Strict BYOK constraint (no server fallback)
+    const keyToUse = typeof userApiKey === 'string' ? userApiKey.trim() : '';
 
     if (!keyToUse) {
-        throw new Error('No API key found. Please provide a Gemini API Key in the settings.');
+        throw new Error('No API key found. Please provide a Gemini API Key in AI Model Studio.');
     }
 
-    return new GoogleGenerativeAI(keyToUse);
+    return new GoogleGenAI({ apiKey: keyToUse });
 }

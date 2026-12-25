@@ -77,6 +77,11 @@ function rel(filePath) {
             fail(check, `Provider "${providerId}" has no visible picker models in PROVIDER_MODELS`);
         }
     }
+
+    // Product UX guardrail: keep Local WebAI curated to <= 2 high-capability models
+    if ((PROVIDER_MODELS.webai || []).length > 2) {
+        fail(check, `PROVIDER_MODELS.webai must contain at most 2 curated local models (found ${PROVIDER_MODELS.webai.length})`);
+    }
 })();
 
 // 2. Single Source of Truth & Known Drift Regressions

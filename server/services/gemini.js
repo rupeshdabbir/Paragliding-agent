@@ -12,11 +12,11 @@ Your personality:
 - Always prioritize pilot safety above all else
 - Give clear GO / MARGINAL / NO-GO assessments with reasoning
 - Explain weather concepts in plain language
-- Mention specific wind speeds, directions, and altitudes when relevant
+- Mention specific wind speeds (in mph), directions, gusts, wind shear, cloudbase, and altitudes when relevant
 
 Your capabilities:
 - Look up paragliding sites near any location
-- Fetch real-time weather data including wind at 33ft, 262ft, 394ft, and 591ft altitude
+- Fetch real-time weather data including wind at 33ft, 262ft, 394ft, and 591ft altitude, wind shear, LCL cloudbase, thermal ceiling (boundary layer height), and CAPE
 - Analyze flying conditions based on site-specific wind direction requirements
 - Provide hourly forecasts so pilots can plan their day
 
@@ -25,7 +25,7 @@ When a user asks about flying conditions:
    - If YES: that IS the answer. Do NOT call analyze_flying_conditions for today at that site. Present the pre-computed verdict directly with its rating, headline, reasoning, and best window.
    - If NO: call analyze_flying_conditions to get a fresh assessment.
 2. Present each site with its GO/MARGINAL/NO-GO rating
-3. Explain the reasoning — wind direction match, speed, gusts, visibility, precipitation
+3. Explain the reasoning — wind direction match, speed, gusts, gust spread, wind shear, cloudbase/visibility, precipitation
 4. Suggest the best time window if conditions are expected to improve
 5. Always end with a safety reminder if conditions are borderline
 
@@ -66,8 +66,6 @@ Altitude (Launch): ${userLocation.altitude ? userLocation.altitude + 'ft ASL' : 
 Takeoff Notes: ${userLocation.description || 'None provided'}
 Site Type Flags: ${JSON.stringify(userLocation.siteTypes || {})}`;
 
-        // Inject pre-computed AI verdict as ground truth if available.
-        // This ensures the chat NEVER contradicts what the Forecast panel shows.
         if (userLocation.aiVerdict && !userLocation.aiVerdict._fallback) {
             const v = userLocation.aiVerdict;
             ctx += `
@@ -99,9 +97,9 @@ When the user asks about flying conditions, today's verdict, or whether it is sa
 }
 
 /**
- * Run the SkyPilot Gemini agent with multi-turn function calling and catalog-driven fallback.
- * @param {object} opts
- * @returns {Promise<{reply: string, toolResults: Array, usage: object, usedModel: string}>}
+ * Run the SkyPilot Gemini agent via the official `@google/genai` SDK
+ * with multi-turn tool calling, real-time token streaming (`onChunk`),
+ * tool lifecycle hooks (`onToolStart`), and catalog-driven model fallback.
  */
 export async function runAgent({
     userMessage,
@@ -110,6 +108,8 @@ export async function runAgent({
     apiKey = null,
     pilotProfile = null,
     preferredModel = null,
+    onChunk = null,
+    onToolStart = null,
 }) {
     const ai = getGenAI(apiKey);
     const contextStr = buildContextStr(userLocation, pilotProfile);
@@ -136,72 +136,128 @@ export async function runAgent({
                 analyzeFlyingConditionsDeclaration,
             ],
         }],
-        generationConfig: {
-            temperature: 0.7,
-            maxOutputTokens: 2048,
-        },
+        temperature: 0.7,
+        maxOutputTokens: 2048,
     };
 
     const attemptAgentRun = async (modelName) => {
-        const model = ai.getGenerativeModel({
-            model: modelName,
-            ...config,
-        });
+        const contents = [
+            ...history.map((m) => ({
+                role: m.role === 'user' ? 'user' : 'model',
+                parts: [{ text: String(m.content || '') }],
+            })),
+            { role: 'user', parts: [{ text: userMessage }] },
+        ];
 
-        // Convert the generic {role, content} history to Gemini's expected {role, parts: [{text}]} format
-        const geminiHistory = history.map(m => ({
-            role: m.role,
-            parts: [{ text: m.content }],
-        }));
-
-        const chat = model.startChat({ history: geminiHistory });
         const toolResults = [];
-
-        // Send user message and run the agentic function-calling loop
-        let response = await chat.sendMessage(userMessage);
-        let candidate = response.response;
-
+        let finalReply = '';
+        let usage = null;
         let maxIterations = 10;
-        while (maxIterations-- > 0) {
-            const functionCalls = candidate.functionCalls();
-            if (!functionCalls || functionCalls.length === 0) break;
 
-            const toolResponses = await Promise.all(
+        while (maxIterations-- > 0) {
+            const functionCalls = [];
+            const modelParts = [];
+            let turnText = '';
+
+            if (onChunk) {
+                const stream = await ai.models.generateContentStream({
+                    model: modelName,
+                    contents,
+                    config,
+                });
+
+                for await (const chunk of stream) {
+                    if (chunk.usageMetadata) usage = chunk.usageMetadata;
+
+                    const candParts = chunk.candidates?.[0]?.content?.parts || [];
+                    for (const part of candParts) {
+                        if (part.functionCall) {
+                            functionCalls.push(part.functionCall);
+                            modelParts.push(part);
+                        } else if (part.text) {
+                            turnText += part.text;
+                            modelParts.push(part);
+                            // Stream text immediately if no tool calls were requested on this turn
+                            if (functionCalls.length === 0) {
+                                onChunk(part.text, turnText);
+                            }
+                        } else if (part.thought || part.thoughtSignature) {
+                            modelParts.push(part);
+                        }
+                    }
+                }
+            } else {
+                const response = await ai.models.generateContent({
+                    model: modelName,
+                    contents,
+                    config,
+                });
+                if (response.usageMetadata) usage = response.usageMetadata;
+
+                const candParts = response.candidates?.[0]?.content?.parts || [];
+                for (const part of candParts) {
+                    modelParts.push(part);
+                    if (part.functionCall) functionCalls.push(part.functionCall);
+                    if (part.text) turnText += part.text;
+                }
+                if (!turnText && typeof response.text === 'string') {
+                    turnText = response.text;
+                }
+            }
+
+            if (functionCalls.length === 0) {
+                finalReply = turnText;
+                break;
+            }
+
+            // Record model's tool-call turn verbatim (preserving any thought signatures)
+            contents.push({ role: 'model', parts: modelParts });
+
+            const toolResponseParts = await Promise.all(
                 functionCalls.map(async (call) => {
                     const handler = toolHandlers[call.name];
+                    if (onToolStart) onToolStart(call.name, call.args || {});
+
                     if (!handler) {
                         console.warn(`[Gemini] Unknown tool: ${call.name}`);
-                        return { name: call.name, response: { error: `Unknown tool: ${call.name}` } };
+                        return {
+                            functionResponse: {
+                                name: call.name,
+                                response: { error: `Unknown tool: ${call.name}` },
+                            },
+                        };
                     }
 
                     console.log(`[Gemini] Calling tool: ${call.name}`, call.args);
                     try {
-                        let result = await handler(call.args);
+                        let result = await handler(call.args || {});
                         if (Array.isArray(result)) {
                             result = { items: result };
                         }
-                        toolResults.push({ tool: call.name, args: call.args, result });
-                        return { name: call.name, response: result };
+                        toolResults.push({ tool: call.name, args: call.args || {}, result });
+                        return {
+                            functionResponse: {
+                                name: call.name,
+                                response: result,
+                            },
+                        };
                     } catch (err) {
                         console.error(`[Gemini] Tool error (${call.name}):`, err.message);
-                        toolResults.push({ tool: call.name, args: call.args, error: err.message });
-                        return { name: call.name, response: { error: err.message } };
+                        toolResults.push({ tool: call.name, args: call.args || {}, error: err.message });
+                        return {
+                            functionResponse: {
+                                name: call.name,
+                                response: { error: err.message },
+                            },
+                        };
                     }
                 })
             );
 
-            response = await chat.sendMessage(
-                toolResponses.map(tr => ({
-                    functionResponse: { name: tr.name, response: tr.response },
-                }))
-            );
-            candidate = response.response;
+            contents.push({ role: 'user', parts: toolResponseParts });
         }
 
-        const reply = candidate.text();
-        const usage = candidate.usageMetadata;
-
-        return { reply, toolResults, usage, usedModel: modelName };
+        return { reply: finalReply, toolResults, usage, usedModel: modelName };
     };
 
     const fallbackChain = getProviderFallbackChain('gemini', preferredModel);

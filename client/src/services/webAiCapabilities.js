@@ -1,10 +1,13 @@
 import { PROVIDER_MODELS } from '../utils/aiHeaders.jsx';
 
+const DEFAULT_LOCAL_MODEL = 'Qwen3-4B-q4f16_1-MLC';
+const PRO_LOCAL_MODEL = 'Qwen3-8B-q4f16_1-MLC';
+
 let cachedCapabilities = null;
 
 /**
- * Inspects browser support for Chrome Built-in AI (Gemini Nano), WebGPU (WebLLM),
- * storage quota, and which WebLLM models are already cached in IndexedDB/CacheStorage.
+ * Inspects browser support for WebGPU (WebLLM), GPU memory limits, storage quota,
+ * and which of our 2 curated high-capability local models are already cached.
  */
 export async function detectWebAiCapabilities({ forceRefresh = false } = {}) {
   if (cachedCapabilities && !forceRefresh) {
@@ -12,8 +15,6 @@ export async function detectWebAiCapabilities({ forceRefresh = false } = {}) {
   }
 
   const result = {
-    chromeBuiltInStatus: 'unavailable', // 'available' | 'downloadable' | 'downloading' | 'unavailable'
-    chromeBuiltInSupported: false,
     webGpuSupported: false,
     gpuVendor: null,
     gpuArchitecture: null,
@@ -23,27 +24,12 @@ export async function detectWebAiCapabilities({ forceRefresh = false } = {}) {
     storageUsageMB: 0,
     storageFreeMB: 0,
     cachedModels: {},
-    recommendedModelId: 'Qwen2.5-3B-Instruct-q4f16_1-MLC',
-    recommendationReason: 'Best overall balance of structured JSON accuracy, reasoning, and 1.9 GB download size',
+    recommendedModelId: DEFAULT_LOCAL_MODEL,
+    recommendationReason: 'Best balance of high-accuracy flight reasoning and laptop compatibility (~2.4 GB cached once).',
     anySupported: false,
   };
 
-  // 1. Check Chrome Built-in AI (Prompt API: self.LanguageModel)
-  try {
-    if (typeof self !== 'undefined' && 'LanguageModel' in self && typeof self.LanguageModel?.availability === 'function') {
-      const status = await self.LanguageModel.availability();
-      result.chromeBuiltInStatus = status || 'unavailable';
-      result.chromeBuiltInSupported = status === 'available' || status === 'downloadable' || status === 'downloading';
-      if (status === 'available') {
-        result.cachedModels['chrome-built-in'] = true;
-      }
-    }
-  } catch {
-    result.chromeBuiltInStatus = 'unavailable';
-    result.chromeBuiltInSupported = false;
-  }
-
-  // 2. Check WebGPU support & limits
+  // 1. Check WebGPU support & limits
   try {
     if (typeof navigator !== 'undefined' && 'gpu' in navigator && typeof navigator.gpu?.requestAdapter === 'function') {
       const adapter = await navigator.gpu.requestAdapter();
@@ -64,7 +50,7 @@ export async function detectWebAiCapabilities({ forceRefresh = false } = {}) {
     result.webGpuSupported = false;
   }
 
-  // 3. Check browser Storage Quota
+  // 2. Check browser Storage Quota
   try {
     if (typeof navigator !== 'undefined' && navigator.storage && typeof navigator.storage.estimate === 'function') {
       const estimate = await navigator.storage.estimate();
@@ -78,14 +64,14 @@ export async function detectWebAiCapabilities({ forceRefresh = false } = {}) {
     // Ignore storage estimate failure
   }
 
-  // 4. Check which WebLLM models are already cached in the browser
+  // 3. Check which curated local models are already cached in IndexedDB / CacheStorage
   if (result.webGpuSupported) {
     try {
       const { hasModelInCache } = await import('@mlc-ai/web-llm');
       const webAiModels = PROVIDER_MODELS.webai || [];
       await Promise.all(
         webAiModels
-          .filter(m => m.executionTarget === 'client-webgpu')
+          .filter((m) => m.executionTarget === 'client-webgpu')
           .map(async (m) => {
             try {
               const isCached = await hasModelInCache(m.id);
@@ -100,27 +86,25 @@ export async function detectWebAiCapabilities({ forceRefresh = false } = {}) {
     }
   }
 
-  // 5. Compute Hardware-Aware Model Recommendation
-  result.anySupported = result.chromeBuiltInSupported || result.webGpuSupported;
+  // 4. Compute Hardware-Aware Recommendation across the 2 curated models
+  result.anySupported = result.webGpuSupported;
 
-  if (result.cachedModels['Qwen2.5-3B-Instruct-q4f16_1-MLC']) {
-    result.recommendedModelId = 'Qwen2.5-3B-Instruct-q4f16_1-MLC';
-    result.recommendationReason = 'Already cached on your device & highest accuracy for structured aviation forecasts';
-  } else if (result.chromeBuiltInStatus === 'available') {
-    result.recommendedModelId = 'chrome-built-in';
-    result.recommendationReason = 'Chrome Built-in Gemini Nano is already installed on your browser (0 MB download)';
+  if (result.cachedModels[PRO_LOCAL_MODEL]) {
+    result.recommendedModelId = PRO_LOCAL_MODEL;
+    result.recommendationReason = 'Qwen 3 8B is already cached on your device for maximum offline accuracy.';
+  } else if (result.cachedModels[DEFAULT_LOCAL_MODEL]) {
+    result.recommendedModelId = DEFAULT_LOCAL_MODEL;
+    result.recommendationReason = 'Qwen 3 4B is already cached on your device and ready for instant offline forecasts.';
   } else if (result.webGpuSupported) {
-    const isLowMemory = result.maxBufferMB > 0 && result.maxBufferMB < 1024;
-    if (isLowMemory) {
-      result.recommendedModelId = 'Qwen2.5-1.5B-Instruct-q4f16_1-MLC';
-      result.recommendationReason = 'Ultra-lightweight 1.0 GB model tailored for your GPU memory limits';
+    if (result.maxBufferMB >= 4096) {
+      result.recommendedModelId = DEFAULT_LOCAL_MODEL;
+      result.recommendationReason = 'Your GPU supports both curated models. Qwen 3 4B is fastest; choose Qwen 3 8B for maximum local accuracy.';
     } else {
-      result.recommendedModelId = 'Qwen2.5-3B-Instruct-q4f16_1-MLC';
-      result.recommendationReason = 'Top-rated open-source 3B model for structured JSON weather verdicts (1.9 GB cached once)';
+      result.recommendedModelId = DEFAULT_LOCAL_MODEL;
+      result.recommendationReason = 'Qwen 3 4B is recommended for your GPU — strong flight reasoning in a ~2.4 GB one-time cache.';
     }
-  } else if (result.chromeBuiltInSupported) {
-    result.recommendedModelId = 'chrome-built-in';
-    result.recommendationReason = 'Uses Chrome Built-in Gemini Nano';
+  } else {
+    result.recommendationReason = 'WebGPU is unavailable in this browser. Use a free-tier Google Gemini API key under Cloud AI instead.';
   }
 
   cachedCapabilities = result;

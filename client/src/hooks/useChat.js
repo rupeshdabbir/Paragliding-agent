@@ -1,5 +1,5 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
-import { getAIHeaders, isWebAIActive, getAIModel } from '../utils/aiHeaders.jsx';
+import { getAIHeaders, isWebAIActive, getAIModel, getAIProvider } from '../utils/aiHeaders.jsx';
 import { runLocalChatAgent } from '../services/aiOrchestrator.js';
 import { trackEvent } from '../utils/analytics.js';
 
@@ -9,7 +9,7 @@ const THINKING_STEPS = [
     'Fetching pilot sites near you 🗺️',
     'Analyzing thermals & lift 🪂',
     'Reading site wind limits...',
-    'Cross-referencing HRRR model...',
+    'Checking wind shear & cloudbase...',
     'Calculating best launch window...',
     'Putting together your brief ✨',
 ];
@@ -17,17 +17,52 @@ const THINKING_STEPS = [
 function friendlyError(rawMessage) {
     if (!rawMessage) return { message: 'Something went wrong. Please try again.', code: 'unknown' };
     const m = rawMessage.toLowerCase();
-    if (m.includes('webgpu') || m.includes('chrome built-in'))
+    if (m.includes('webgpu') || m.includes('local'))
         return { message: rawMessage, code: 'webai' };
     if (m.includes('503') || m.includes('service unavailable') || m.includes('high demand'))
         return { message: 'The AI model is under very high demand right now. This is temporary — try again in a moment.', code: '503' };
     if (m.includes('429') || m.includes('rate limit') || m.includes('quota'))
         return { message: "You've hit the API rate limit. Wait a minute, then try again.", code: '429' };
-    if (m.includes('401') || m.includes('unauthorized') || m.includes('invalid api key'))
-        return { message: 'Your API key looks invalid or expired. Check your key in Settings.', code: 'auth' };
+    if (m.includes('401') || m.includes('unauthorized') || m.includes('invalid api key') || m.includes('no api key'))
+        return { message: 'Your API key looks missing, invalid, or expired. Check your key in AI Model Studio.', code: 'auth' };
     if (m.includes('failed to fetch') || m.includes('networkerror') || m.includes('network'))
         return { message: 'Network error — check your connection and try again.', code: 'network' };
     return { message: rawMessage || 'Something went wrong on our end. Please try again.', code: 'unknown' };
+}
+
+/**
+ * Parse a `text/event-stream` response body chunk-by-chunk and dispatch typed SSE events.
+ */
+async function consumeSseStream(response, handlers) {
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+
+    while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+
+        const frames = buffer.split('\n\n');
+        buffer = frames.pop() || '';
+
+        for (const frame of frames) {
+            if (!frame.trim()) continue;
+            let eventName = 'message';
+            const dataLines = [];
+            for (const line of frame.split('\n')) {
+                if (line.startsWith('event:')) eventName = line.slice(6).trim();
+                else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim());
+            }
+            if (dataLines.length === 0) continue;
+            try {
+                const payload = JSON.parse(dataLines.join('\n'));
+                handlers[eventName]?.(payload);
+            } catch {
+                // Ignore malformed partial frame
+            }
+        }
+    }
 }
 
 export function useChat() {
@@ -37,29 +72,37 @@ export function useChat() {
     const [thinkingStep, setThinkingStep] = useState(THINKING_STEPS[0]);
     const thinkingIntervalRef = useRef(null);
     const stepIndexRef = useRef(0);
+    const liveStatusReceivedRef = useRef(false);
+    const abortRef = useRef(null);
 
-    // Cycle through thinking steps while loading
+    // Cycle fallback thinking steps while loading until live SSE tool status arrives
     useEffect(() => {
         if (loading) {
             stepIndexRef.current = 0;
+            liveStatusReceivedRef.current = false;
             setThinkingStep(THINKING_STEPS[0]);
             thinkingIntervalRef.current = setInterval(() => {
+                if (liveStatusReceivedRef.current) return;
                 stepIndexRef.current = (stepIndexRef.current + 1) % THINKING_STEPS.length;
                 setThinkingStep(THINKING_STEPS[stepIndexRef.current]);
-            }, 1600);
-        } else {
-            if (thinkingIntervalRef.current) {
-                clearInterval(thinkingIntervalRef.current);
-                thinkingIntervalRef.current = null;
-            }
+            }, 1800);
+        } else if (thinkingIntervalRef.current) {
+            clearInterval(thinkingIntervalRef.current);
+            thinkingIntervalRef.current = null;
         }
         return () => {
             if (thinkingIntervalRef.current) clearInterval(thinkingIntervalRef.current);
         };
     }, [loading]);
 
+    useEffect(() => () => abortRef.current?.abort(), []);
+
     const sendMessage = useCallback(async (text, location = null) => {
         if (!text.trim()) return;
+
+        if (abortRef.current) abortRef.current.abort();
+        const controller = new AbortController();
+        abortRef.current = controller;
 
         const userMessage = {
             role: 'user',
@@ -67,11 +110,11 @@ export function useChat() {
             timestamp: new Date().toISOString(),
         };
 
-        setMessages(prev => [...prev, userMessage]);
+        setMessages((prev) => [...prev, userMessage]);
         setLoading(true);
         setError(null);
 
-        const history = messages.map(m => ({
+        const history = messages.map((m) => ({
             role: m.role === 'user' ? 'user' : 'model',
             content: m.content,
         }));
@@ -80,7 +123,7 @@ export function useChat() {
             trackEvent('chat_message_sent', { hasLocation: !!location });
             const pilotProfile = localStorage.getItem('skypilot_pilot_profile') || '';
 
-            // Branch 1: Free On-Device WebAI (WebLLM via WebGPU or Chrome Built-in Gemini Nano)
+            // Branch 1: Local Browser AI (WebGPU)
             if (isWebAIActive()) {
                 let parsedProfile = null;
                 try { parsedProfile = pilotProfile ? JSON.parse(pilotProfile) : null; } catch { /* ignore */ }
@@ -94,12 +137,13 @@ export function useChat() {
                     location,
                     pilotProfile: parsedProfile,
                     onThinkingStep: (stepLabel) => {
+                        liveStatusReceivedRef.current = true;
                         setThinkingStep(stepLabel);
                     },
                     onChunk: (_delta, fullText) => {
                         if (!addedPlaceholder) {
                             addedPlaceholder = true;
-                            setMessages(prev => [
+                            setMessages((prev) => [
                                 ...prev,
                                 {
                                     id: streamingMsgId,
@@ -110,15 +154,15 @@ export function useChat() {
                                 },
                             ]);
                         } else {
-                            setMessages(prev =>
-                                prev.map(m => (m.id === streamingMsgId ? { ...m, content: fullText } : m))
+                            setMessages((prev) =>
+                                prev.map((m) => (m.id === streamingMsgId ? { ...m, content: fullText } : m))
                             );
                         }
                     },
                 });
 
                 if (!addedPlaceholder) {
-                    setMessages(prev => [
+                    setMessages((prev) => [
                         ...prev,
                         {
                             role: 'model',
@@ -129,8 +173,8 @@ export function useChat() {
                         },
                     ]);
                 } else {
-                    setMessages(prev =>
-                        prev.map(m =>
+                    setMessages((prev) =>
+                        prev.map((m) =>
                             m.id === streamingMsgId
                                 ? {
                                     ...m,
@@ -145,10 +189,11 @@ export function useChat() {
                 return;
             }
 
-            // Branch 2: Cloud BYOK API
+            // Branch 2: Cloud BYOK SSE Streaming Chat (`/api/chat/stream`)
             const aiHeaders = getAIHeaders();
-            const res = await fetch('/api/chat', {
+            const res = await fetch('/api/chat/stream', {
                 method: 'POST',
+                signal: controller.signal,
                 headers: {
                     'Content-Type': 'application/json',
                     ...aiHeaders,
@@ -164,21 +209,83 @@ export function useChat() {
                 throw e;
             }
 
-            const data = await res.json();
+            const streamingMsgId = `cloud_${Date.now()}`;
+            let addedPlaceholder = false;
+            let streamedText = '';
+            let streamError = null;
+            let donePayload = null;
+            const activeModel = getAIModel(getAIProvider());
 
-            const aiMessage = {
-                role: 'model',
-                content: data.reply,
-                toolResults: data.toolResults || [],
-                timestamp: new Date().toISOString(),
-                usedModel: data.usedModel || 'unknown',
-            };
+            await consumeSseStream(res, {
+                status: (payload) => {
+                    if (payload?.step) {
+                        liveStatusReceivedRef.current = true;
+                        setThinkingStep(payload.step);
+                    }
+                },
+                chunk: (payload) => {
+                    const delta = payload?.delta || '';
+                    if (!delta) return;
+                    streamedText += delta;
+                    if (!addedPlaceholder) {
+                        addedPlaceholder = true;
+                        setMessages((prev) => [
+                            ...prev,
+                            {
+                                id: streamingMsgId,
+                                role: 'model',
+                                content: streamedText,
+                                timestamp: new Date().toISOString(),
+                                usedModel: activeModel,
+                            },
+                        ]);
+                    } else {
+                        setMessages((prev) =>
+                            prev.map((m) => (m.id === streamingMsgId ? { ...m, content: streamedText } : m))
+                        );
+                    }
+                },
+                done: (payload) => {
+                    donePayload = payload;
+                },
+                error: (payload) => {
+                    const e = new Error(payload?.error || 'Streaming AI error');
+                    e.usedModel = payload?.usedModel;
+                    streamError = e;
+                },
+            });
 
-            setMessages(prev => [...prev, aiMessage]);
+            if (streamError) throw streamError;
+
+            const finalReply = donePayload?.reply || streamedText || 'No response generated.';
+            const finalToolResults = donePayload?.toolResults || [];
+            const finalModel = donePayload?.usedModel || activeModel;
+
+            if (!addedPlaceholder) {
+                setMessages((prev) => [
+                    ...prev,
+                    {
+                        role: 'model',
+                        content: finalReply,
+                        toolResults: finalToolResults,
+                        timestamp: new Date().toISOString(),
+                        usedModel: finalModel,
+                    },
+                ]);
+            } else {
+                setMessages((prev) =>
+                    prev.map((m) =>
+                        m.id === streamingMsgId
+                            ? { ...m, content: finalReply, toolResults: finalToolResults, usedModel: finalModel }
+                            : m
+                    )
+                );
+            }
         } catch (err) {
+            if (err.name === 'AbortError') return;
             const { message: friendlyMsg, code: errorCode } = friendlyError(err.message);
             setError(friendlyMsg);
-            setMessages(prev => [
+            setMessages((prev) => [
                 ...prev,
                 {
                     role: 'model',
@@ -190,13 +297,15 @@ export function useChat() {
                 },
             ]);
         } finally {
-            setLoading(false);
+            if (abortRef.current === controller) setLoading(false);
         }
     }, [messages]);
 
     const clearMessages = useCallback(() => {
+        abortRef.current?.abort();
         setMessages([]);
         setError(null);
+        setLoading(false);
     }, []);
 
     return { messages, loading, error, thinkingStep, sendMessage, clearMessages };

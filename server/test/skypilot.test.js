@@ -3,10 +3,15 @@ import assert from 'node:assert/strict';
 
 import {
   degreesToCardinal,
+  angularDiffDeg,
   getSiteWindScore,
+  computeWindShear,
+  computeCloudbaseFt,
+  computeThermalQuality,
   isWindSpeedFlyable,
   scoreFlyingConditions,
 } from '../utils/windUtils.js';
+import { normalizeOpenMeteoPayload } from '../tools/getWeather.js';
 import { cache } from '../services/cache.js';
 import {
   AI_PROVIDERS,
@@ -28,6 +33,13 @@ import {
 } from '../../shared/pilotProfile.js';
 import { getSites } from '../tools/getSites.js';
 import { buildRuleBasedRegionalBrief } from '../services/aiVerdict.js';
+import {
+  parseGeminiModels,
+  parseAnthropicModels,
+  parseOpenAIModels,
+  parseGrokModels,
+  extractVersionRank,
+} from '../services/modelDiscovery.js';
 
 describe('windUtils domain rules', () => {
   it('converts degrees (including negative & >360) to 8-point cardinal directions accurately', () => {
@@ -102,6 +114,128 @@ describe('windUtils domain rules', () => {
       precipitation: 2.5,
     });
     assert.equal(rainCond.rating, 'NO_GO');
+
+    const severeShear = computeWindShear({
+      speed10m: 8,
+      dir10m: 270,
+      speed80m: 15,
+      dir80m: 290,
+      speed180m: 24,
+      dir180m: 10,
+    });
+    assert.equal(severeShear.level, 'SEVERE');
+    const shearNoGo = scoreFlyingConditions({
+      windScore,
+      windCheck,
+      cloudCover: 20,
+      visibility: 10000,
+      precipitation: 0,
+      windShear: severeShear,
+    });
+    assert.equal(shearNoGo.rating, 'NO_GO');
+
+    const overdev = computeThermalQuality({ cape: 1450, boundaryLayerHeightM: 2200, shortwaveRadiation: 650, cloudCover: 40 });
+    assert.equal(overdev.level, 'OVERDEVELOPMENT');
+    assert.equal(overdev.overdevelopmentRisk, true);
+    const capeNoGo = scoreFlyingConditions({
+      windScore,
+      windCheck,
+      cloudCover: 40,
+      visibility: 10000,
+      precipitation: 0,
+      thermal: overdev,
+    });
+    assert.equal(capeNoGo.rating, 'NO_GO');
+  });
+
+  it('computes angular diff, vertical wind shear, LCL cloudbase, and thermal quality accurately', () => {
+    assert.equal(angularDiffDeg(350, 10), 20);
+    assert.equal(angularDiffDeg(10, 190), 180);
+    assert.equal(angularDiffDeg(270, 270), 0);
+
+    const lowShear = computeWindShear({ speed10m: 10, dir10m: 270, speed80m: 13, dir80m: 280, speed180m: 15, dir180m: 285 });
+    assert.equal(lowShear.level, 'LOW');
+    assert.equal(lowShear.speedDeltaMph, 5);
+
+    const modShear = computeWindShear({ speed10m: 10, dir10m: 270, speed80m: 14, dir80m: 335, speed180m: 20, dir180m: 340 });
+    assert.equal(modShear.level, 'MODERATE');
+
+    const dirSevere = computeWindShear({ speed10m: 8, dir10m: 270, speed80m: 12, dir80m: 20, speed180m: 14, dir180m: 40 });
+    assert.equal(dirSevere.level, 'SEVERE');
+    assert.ok(dirSevere.dirShiftDeg >= 90);
+
+    const highBase = computeCloudbaseFt(22, 12, 1000);
+    assert.equal(highBase.cloudbaseAglFt, 4000);
+    assert.equal(highBase.cloudbaseAslFt, 5000);
+    assert.equal(highBase.fogRisk, false);
+
+    const fogBase = computeCloudbaseFt(13, 12, 500);
+    assert.equal(fogBase.cloudbaseAglFt, 400);
+    assert.equal(fogBase.fogRisk, true);
+
+    const stable = computeThermalQuality({ cape: 30, boundaryLayerHeightM: 400, shortwaveRadiation: 100, cloudCover: 70 });
+    assert.equal(stable.level, 'STABLE');
+
+    const modThermal = computeThermalQuality({ cape: 180, boundaryLayerHeightM: 800, shortwaveRadiation: 350, cloudCover: 30 });
+    assert.equal(modThermal.level, 'MODERATE');
+
+    const strongThermal = computeThermalQuality({ cape: 500, boundaryLayerHeightM: 1800, shortwaveRadiation: 700, cloudCover: 25 });
+    assert.equal(strongThermal.level, 'STRONG');
+  });
+
+  it('normalizes Open-Meteo soaring telemetry fields cleanly', () => {
+    const normalized = normalizeOpenMeteoPayload(
+      {
+        current: {
+          time: '2026-10-31T12:00',
+          wind_speed_10m: 12,
+          wind_direction_10m: 275,
+          wind_gusts_10m: 16,
+          temperature_2m: 20,
+          dew_point_2m: 10,
+          cloud_cover: 20,
+          visibility: 16000,
+          precipitation: 0,
+          relative_humidity_2m: 50,
+          surface_pressure: 1015,
+          weather_code: 1,
+        },
+        hourly: {
+          time: ['2026-10-31T12:00', '2026-10-31T13:00'],
+          wind_speed_10m: [12, 14],
+          wind_speed_80m: [15, 17],
+          wind_speed_120m: [16, 18],
+          wind_speed_180m: [18, 20],
+          wind_direction_10m: [275, 280],
+          wind_direction_80m: [280, 285],
+          wind_direction_120m: [285, 290],
+          wind_direction_180m: [290, 295],
+          wind_gusts_10m: [16, 18],
+          temperature_2m: [20, 21],
+          dew_point_2m: [10, 10],
+          cloud_cover: [20, 25],
+          visibility: [16000, 16000],
+          precipitation: [0, 0],
+          relative_humidity_2m: [50, 48],
+          surface_pressure: [1015, 1014],
+          weather_code: [1, 1],
+          boundary_layer_height: [1400, 1650],
+          cape: [320, 450],
+          lifted_index: [-1.2, -2.0],
+          freezing_level_height: [3400, 3500],
+          shortwave_radiation: [620, 680],
+        },
+      },
+      7
+    );
+    assert.equal(normalized.current.dewPoint, 10);
+    assert.deepEqual(normalized.hourly.dewPoint, [10, 10]);
+    assert.deepEqual(normalized.hourly.boundaryLayerHeight, [1400, 1650]);
+    assert.deepEqual(normalized.hourly.cape, [320, 450]);
+    assert.deepEqual(normalized.hourly.liftedIndex, [-1.2, -2.0]);
+    assert.deepEqual(normalized.hourly.shortwaveRadiation, [620, 680]);
+    assert.equal(normalized.units.windSpeed, 'mph');
+    assert.equal(normalized.units.cape, 'J/kg');
   });
 });
 
@@ -179,21 +313,37 @@ describe('Declarative AI Model Catalog (shared/aiCatalog.js)', () => {
     assert.ok(chain.includes('gemini-2.5-flash'));
   });
 
-  it('registers client-side WebAI open-source models and Chrome Built-in Gemini Nano', () => {
+  it('curates Local WebAI to maximum 2 high-capability WebGPU models (Qwen 3 4B & 8B)', () => {
     const webAiModels = Object.values(AI_MODELS)
-      .filter((m) => m.providerId === 'webai')
+      .filter((m) => m.providerId === 'webai' && !m.hiddenInPicker)
       .map((m) => m.id);
-    assert.ok(webAiModels.includes('chrome-built-in'));
-    assert.ok(webAiModels.includes('Qwen2.5-3B-Instruct-q4f16_1-MLC'));
-    assert.ok(webAiModels.includes('Hermes-3-Llama-3.2-3B-q4f16_1-MLC'));
-    assert.ok(webAiModels.includes('Qwen2.5-1.5B-Instruct-q4f16_1-MLC'));
-    assert.ok(webAiModels.includes('Phi-3.5-mini-instruct-q4f16_1-MLC'));
+    assert.equal(webAiModels.length, 2);
+    assert.ok(webAiModels.includes('Qwen3-4B-q4f16_1-MLC'));
+    assert.ok(webAiModels.includes('Qwen3-8B-q4f16_1-MLC'));
+  });
+
+  it('honors newly discovered / future cloud model IDs first while preserving curated fallbacks', () => {
+    const geminiFuture = getProviderFallbackChain('gemini', 'gemini-4.5-flash');
+    assert.equal(geminiFuture[0], 'gemini-4.5-flash');
+    assert.ok(geminiFuture.includes('gemini-3.5-flash-lite'));
+
+    const claudeFuture = getProviderFallbackChain('anthropic', 'claude-sonnet-6-0');
+    assert.equal(claudeFuture[0], 'claude-sonnet-6-0');
+    assert.ok(claudeFuture.includes('claude-sonnet-5-6'));
+
+    const openaiFuture = getProviderFallbackChain('openai', 'gpt-7.0-nova');
+    assert.equal(openaiFuture[0], 'gpt-7.0-nova');
+    assert.ok(openaiFuture.includes('gpt-6.2-sol'));
+
+    // Cross-provider model IDs should not hijack another provider
+    const crossProvider = resolveProviderModel('gemini', 'claude-sonnet-5-6');
+    assert.equal(crossProvider, 'gemini-3.5-flash-lite');
   });
 
   it('resolves preferred model or defaults cleanly across all providers', () => {
     assert.equal(resolveProviderModel('gemini', 'gemini-3.8-flash'), 'gemini-3.8-flash');
     assert.equal(resolveProviderModel('gemini', null), 'gemini-3.5-flash-lite');
-    assert.equal(resolveProviderModel('openai', 'gpt-4.1'), 'gpt-4.1');
+    assert.equal(resolveProviderModel('openai', 'gpt-6.3-astra'), 'gpt-6.3-astra');
     assert.ok(AI_PROVIDERS.anthropic.fallbackChain.length >= 2);
   });
 
@@ -201,6 +351,49 @@ describe('Declarative AI Model Catalog (shared/aiCatalog.js)', () => {
     assert.equal(isFallbackEligibleError(new Error('404 Model not found')), true);
     assert.equal(isFallbackEligibleError(new Error('503 Service Unavailable')), true);
     assert.equal(isFallbackEligibleError(new Error('401 Invalid API key')), false);
+  });
+});
+
+describe('Live Provider Model Discovery Parsers (modelDiscovery.js)', () => {
+  it('filters non-chat models and ranks newest versions first across Gemini, Claude, OpenAI, and Grok', () => {
+    assert.ok(extractVersionRank('gemini-4.0-flash') > extractVersionRank('gemini-3.8-flash'));
+
+    const gemini = parseGeminiModels({
+      models: [
+        { name: 'models/embedding-001', supportedGenerationMethods: ['embedContent'] },
+        { name: 'models/gemini-2.5-flash', displayName: 'Gemini 2.5 Flash', supportedGenerationMethods: ['generateContent'] },
+        { name: 'models/gemini-4.0-flash', displayName: 'Gemini 4.0 Flash', supportedGenerationMethods: ['generateContent'] },
+        { name: 'models/imagen-4.0', supportedGenerationMethods: ['predict'] },
+      ],
+    });
+    assert.deepEqual(gemini.map((m) => m.id), ['gemini-4.0-flash', 'gemini-2.5-flash']);
+
+    const anthropic = parseAnthropicModels({
+      data: [
+        { id: 'claude-haiku-5-5', display_name: 'Claude Haiku 5.5', created_at: '2026-06-01T00:00:00Z' },
+        { id: 'claude-opus-6-0', display_name: 'Claude Opus 6.0', created_at: '2026-12-01T00:00:00Z' },
+      ],
+    });
+    assert.equal(anthropic[0].id, 'claude-opus-6-0');
+
+    const openai = parseOpenAIModels({
+      data: [
+        { id: 'whisper-1', created: 1700000000 },
+        { id: 'gpt-6.3-astra', created: 1790000000 },
+        { id: 'gpt-6.3-astra-2026-10-01', created: 1790000000 },
+        { id: 'text-embedding-3-large', created: 1710000000 },
+      ],
+    });
+    assert.deepEqual(openai.map((m) => m.id), ['gpt-6.3-astra']);
+
+    const grok = parseGrokModels({
+      data: [
+        { id: 'grok-imagine-image-2.0', created: 1790000000 },
+        { id: 'grok-4.7', created: 1790000000 },
+        { id: 'grok-5.0', created: 1800000000 },
+      ],
+    });
+    assert.deepEqual(grok.map((m) => m.id), ['grok-4.7', 'grok-5.0']);
   });
 });
 
@@ -329,12 +522,40 @@ describe('Express API Route Contracts (live ephemeral server)', () => {
     assert.equal(body.valid, true);
   });
 
-  it('POST /api/chat rejects webai provider cleanly with 400', async () => {
-    const res = await fetch(`${baseUrl}/api/chat`, {
+  it('POST /api/chat and POST /api/chat/stream reject webai and missing message cleanly with 400', async () => {
+    for (const endpoint of ['/api/chat', '/api/chat/stream']) {
+      const resWebAi = await fetch(`${baseUrl}${endpoint}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-ai-provider': 'webai' },
+        body: JSON.stringify({ message: 'Can I fly today?' }),
+      });
+      assert.equal(resWebAi.status, 400, `Expected 400 for webai on ${endpoint}`);
+
+      const resMissing = await fetch(`${baseUrl}${endpoint}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      assert.equal(resMissing.status, 400, `Expected 400 for missing message on ${endpoint}`);
+    }
+  });
+
+  it('POST /api/models returns curated defaults without a key and 400 on unknown provider', async () => {
+    const res = await fetch(`${baseUrl}/api/models`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-ai-provider': 'webai' },
-      body: JSON.stringify({ message: 'Can I fly today?' }),
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ provider: 'gemini' }),
     });
-    assert.equal(res.status, 400);
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.source, 'catalog');
+    assert.ok(Array.isArray(body.models) && body.models.length >= 2);
+
+    const bad = await fetch(`${baseUrl}/api/models`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ provider: 'nonexistent' }),
+    });
+    assert.equal(bad.status, 400);
   });
 });
