@@ -273,7 +273,9 @@ export default function SiteForecast({ site, onVerdictReady, onForecastReady, is
                         </h3>
                         {site?.description && <ExpandableDescription text={site.description} />}
                         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', fontSize: '0.71rem', color: 'var(--color-text-dim)', alignItems: 'center' }}>
-                            {site?.altitude > 0 && <span>⛰️ {site.altitude}ft</span>}
+                            {site?.altitude > 0 && <span>⛰️ {site.altitude.toLocaleString()}ft</span>}
+                            {site?.verticalDropFt > 0 && <span title="Vertical drop to nearest LZ">Δ {site.verticalDropFt.toLocaleString()}ft</span>}
+                            {site?.region && <span>📍 {site.region}</span>}
                             {site?.siteTypes?.paragliding && <span>🪂 Paragliding</span>}
                             <span style={{ color: 'var(--color-border-strong)' }}>·</span>
                             <select
@@ -520,9 +522,15 @@ export default function SiteForecast({ site, onVerdictReady, onForecastReady, is
                                                 <>
                                                     <div style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--color-text-heading)', lineHeight: 1.35 }}>
                                                         Faces {formatSupportedWindDirections(dirs)}
+                                                        {effectiveSite.windArc && (
+                                                            <span style={{ fontSize: '0.7rem', fontWeight: 600, color: 'var(--color-sky)', marginLeft: 6, fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace' }}>
+                                                                ({effectiveSite.windArc})
+                                                            </span>
+                                                        )}
                                                     </div>
                                                     <div style={{ fontSize: '0.68rem', color: 'var(--color-text-muted)', marginTop: 3 }}>
                                                         Green = ideal · Amber = marginal · Arrow = current wind
+                                                        {effectiveSite.nearestLz?.name && ` · LZ ${effectiveSite.nearestLz.distanceKm} km`}
                                                     </div>
                                                 </>
                                             ) : (

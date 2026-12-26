@@ -1,33 +1,12 @@
 import axios from 'axios';
-import { readFileSync } from 'fs';
-import { fileURLToPath } from 'url';
-import { dirname, join } from 'path';
 import { cache } from '../services/cache.js';
+import {
+    haversineKm,
+    hasVerifiedWindDirections,
+    findCatalogSitesNearby,
+} from '../services/siteCatalog.js';
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
-let STATIC_CATALOG_SITES = [];
-try {
-    const catalogPath = join(__dirname, '..', 'data', 'sitesCatalog.json');
-    const parsedCatalog = JSON.parse(readFileSync(catalogPath, 'utf-8'));
-    STATIC_CATALOG_SITES = Array.isArray(parsedCatalog?.sites) ? parsedCatalog.sites : [];
-} catch {
-    STATIC_CATALOG_SITES = [];
-}
-
-if (STATIC_CATALOG_SITES.length === 0) {
-    try {
-        STATIC_CATALOG_SITES = JSON.parse(readFileSync(join(__dirname, '..', 'data', 'fallbackSites.json'), 'utf-8'));
-    } catch (err) {
-        console.warn('[getSites] Could not load static site catalogs:', err.message);
-    }
-}
-
-const CARDINALS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
-
-export function hasVerifiedWindDirections(dirs) {
-    if (!dirs || typeof dirs !== 'object') return false;
-    return CARDINALS.some((c) => Number(dirs[c]) >= 1);
-}
+export { haversineKm, hasVerifiedWindDirections };
 
 export const getSitesDeclaration = {
     name: 'get_paragliding_sites',
@@ -48,19 +27,6 @@ const BROWSER_HEADERS = {
     'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) SkyPilot/2.1 Safari/537.36',
     'Accept': 'application/json, text/plain, */*',
 };
-
-/**
- * Calculate Haversine distance in kilometers between two coordinates.
- */
-export function haversineKm(lat1, lng1, lat2, lng2) {
-    const R = 6371;
-    const dLat = ((lat2 - lat1) * Math.PI) / 180;
-    const dLng = ((lng2 - lng1) * Math.PI) / 180;
-    const a =
-        Math.sin(dLat / 2) ** 2 +
-        Math.cos((lat1 * Math.PI) / 180) * Math.cos((lat2 * Math.PI) / 180) * Math.sin(dLng / 2) ** 2;
-    return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-}
 
 /**
  * Parse OSM wind direction tags into ParaglidingEarth's 0-2 cardinal map.
@@ -228,33 +194,27 @@ async function fetchFromOverpass({ lat, lng, distance, limit }) {
 }
 
 /**
- * Instant Local Verified Catalog (compiled from curated + OSM wind-verified + ParaglidingEarth CC BY-SA)
+ * Instant Local Verified Catalog (ParaglidingSpots KMZ + curated overrides + OSM wind-verified + PGE)
  */
 export function getStaticFallbackSites({ lat, lng, distance = 50, limit = 10 }) {
-    return STATIC_CATALOG_SITES
-        .map(site => ({
-            ...site,
-            distanceFromSearch: Math.round(haversineKm(lat, lng, site.lat, site.lng)),
-            source: site.source || 'curated',
-            windDirectionsKnown: site.windDirectionsKnown ?? hasVerifiedWindDirections(site.windDirections),
-        }))
-        .filter(site => site.distanceFromSearch <= Math.max(distance, 80))
-        .sort((a, b) => a.distanceFromSearch - b.distanceFromSearch)
-        .slice(0, limit);
+    return findCatalogSitesNearby({
+        lat: Number(lat),
+        lng: Number(lng),
+        distanceKm: Number(distance) || 50,
+        limit: Number(limit) || 10,
+    });
 }
 
 /**
- * Merge curated static sites with dynamic OSM sites, preferring curated metadata
- * when two sites are within ~1.5km or share a name.
+ * Merge live upstream sites with local catalog sites, preserving distinct sub-launches (> 60m apart).
  */
-function mergeSites(primarySites, curatedSites, limit) {
-    const merged = [...curatedSites];
+function mergeSites(primarySites, localSites, limit) {
+    const merged = [...localSites];
     for (const s of primarySites) {
-        const isDuplicate = merged.some(
-            m =>
-                m.name.toLowerCase() === s.name.toLowerCase() ||
-                haversineKm(m.lat, m.lng, s.lat, s.lng) < 1.2
-        );
+        const isDuplicate = merged.some((m) => {
+            const d = haversineKm(m.lat, m.lng, s.lat, s.lng);
+            return d < 0.08 || (m.name.toLowerCase() === s.name.toLowerCase() && d < 1.5);
+        });
         if (!isDuplicate) {
             merged.push(s);
         }
@@ -265,6 +225,14 @@ function mergeSites(primarySites, curatedSites, limit) {
 let pgeCircuitOpenUntil = 0;
 let overpassCircuitOpenUntil = 0;
 
+/**
+ * Local-First 3-Tier Site Discovery:
+ *  - Tier 1 (~1-2ms, ZERO network calls): Local verified `sitesCatalog.json` (ParaglidingSpots KMZ + curated + OSM).
+ *    Whenever >= 1 verified local launch exists within the requested radius, return immediately!
+ *  - Tier 2 (Backup for uncovered regions, e.g. Europe/Asia before KMZ import): ParaglidingEarth API
+ *    (1.8s timeout, 10-min circuit breaker on 503/403).
+ *  - Tier 3 (Backup): OpenStreetMap Overpass API (`windDirectionsKnown: false` if untagged).
+ */
 export async function getSites({ lat, lng, distance = 50, limit = 10 }) {
     const numLat = parseFloat(lat);
     const numLng = parseFloat(lng);
@@ -278,53 +246,47 @@ export async function getSites({ lat, lng, distance = 50, limit = 10 }) {
         return cached.slice(0, numLimit);
     }
 
-    const curatedNearby = getStaticFallbackSites({ lat: numLat, lng: numLng, distance: numDist, limit: numLimit });
-
-    // Fast path: if local verified catalog already covers this region well (>= 3 sites)
-    // and ParaglidingEarth is currently in cooldown, return in < 2ms with zero upstream stall!
-    if (curatedNearby.length >= 3 && Date.now() <= pgeCircuitOpenUntil) {
-        cache.setSites(numLat, numLng, numDist, curatedNearby);
-        return curatedNearby;
+    // Tier 1: Local Verified Catalog (~1-2ms, 0ms network stall, decoupled from ParaglidingEarth outages)
+    const localNearby = findCatalogSitesNearby({
+        lat: numLat,
+        lng: numLng,
+        distanceKm: numDist,
+        limit: numLimit,
+    });
+    if (localNearby.length > 0) {
+        cache.setSites(numLat, numLng, numDist, localNearby);
+        return localNearby;
     }
 
-    // Tier 1: ParaglidingEarth (single HTTPS URL, 1.8s timeout, 10-min circuit breaker on 503/403)
+    // Tier 2 (Backup when local catalog has 0 launches in this region): ParaglidingEarth
     if (Date.now() > pgeCircuitOpenUntil) {
         try {
             const pgeSites = await fetchFromParaglidingEarth({ lat: numLat, lng: numLng, distance: numDist, limit: numLimit });
             if (pgeSites.length > 0) {
-                const combined = mergeSites(pgeSites, curatedNearby, numLimit);
+                const combined = mergeSites(pgeSites, localNearby, numLimit);
                 cache.setSites(numLat, numLng, numDist, combined);
                 return combined;
             }
         } catch (pgeErr) {
             pgeCircuitOpenUntil = Date.now() + 10 * 60 * 1000;
-            console.warn(`[getSites] ParaglidingEarth unavailable (${pgeErr.message}). Falling back to local verified catalog + Overpass.`);
-            // If local verified catalog already has strong coverage, return immediately instead of waiting on Overpass!
-            if (curatedNearby.length >= 3) {
-                cache.setSites(numLat, numLng, numDist, curatedNearby);
-                return curatedNearby;
-            }
+            console.warn(`[getSites] ParaglidingEarth unavailable (${pgeErr.message}). Falling back to Overpass for uncovered region.`);
         }
     }
 
-    // Tier 2: OpenStreetMap Overpass API + Local Catalog Merge (for uncovered regions)
+    // Tier 3 (Backup for uncovered regions): OpenStreetMap Overpass API
     if (Date.now() > overpassCircuitOpenUntil) {
         try {
             const osmSites = await fetchFromOverpass({ lat: numLat, lng: numLng, distance: numDist, limit: numLimit });
-            const combined = mergeSites(osmSites, curatedNearby, numLimit);
+            const combined = mergeSites(osmSites, localNearby, numLimit);
             if (combined.length > 0) {
                 cache.setSites(numLat, numLng, numDist, combined);
                 return combined;
             }
         } catch (osmErr) {
             overpassCircuitOpenUntil = Date.now() + 2 * 60 * 1000;
-            console.warn(`[getSites] Overpass API fallback failed (${osmErr.message}). Using local verified catalog.`);
+            console.warn(`[getSites] Overpass API fallback failed (${osmErr.message}).`);
         }
     }
 
-    // Tier 3: Local Verified Catalog
-    if (curatedNearby.length > 0) {
-        cache.setSites(numLat, numLng, numDist, curatedNearby);
-    }
-    return curatedNearby;
+    return localNearby;
 }

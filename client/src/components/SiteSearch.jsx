@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { Search, MapPin, X, Wind, Loader } from 'lucide-react';
+import { formatSupportedWindDirections } from '../../../shared/pilotProfile.js';
 
 export default function SiteSearch({ onSiteSelect, center, placeholder = 'Search PG Site...' }) {
     const [query, setQuery] = useState('');
@@ -54,7 +55,7 @@ export default function SiteSearch({ onSiteSelect, center, placeholder = 'Search
         const val = e.target.value;
         setQuery(val);
         clearTimeout(debounceRef.current);
-        debounceRef.current = setTimeout(() => doSearch(val), 350);
+        debounceRef.current = setTimeout(() => doSearch(val), 200);
     };
 
     const handleSelect = (site) => {
@@ -119,43 +120,64 @@ export default function SiteSearch({ onSiteSelect, center, placeholder = 'Search
                     position: 'absolute', top: 'calc(100% + 6px)', left: 0, right: 0, zIndex: 9999,
                     background: 'var(--color-surface-overlay)', backdropFilter: 'blur(20px)',
                     border: '1px solid var(--color-border-base)', borderRadius: 12,
-                    overflow: 'hidden',
+                    maxHeight: 380, overflowY: 'auto',
                     boxShadow: 'var(--color-elevation-lg)',
                     animation: 'fade-up 0.2s ease',
                 }}>
-                    {results.map((site, i) => (
-                        <button key={i} onClick={() => handleSelect(site)}
-                            style={{
-                                display: 'flex', alignItems: 'center', gap: 10,
-                                width: '100%', padding: '11px 14px', textAlign: 'left',
-                                background: 'transparent', border: 'none', cursor: 'pointer',
-                                borderBottom: i < results.length - 1 ? '1px solid var(--color-border-subtle)' : 'none',
-                                transition: 'background 0.15s ease', color: 'var(--color-text-primary)',
-                            }}
-                            onMouseEnter={e => e.currentTarget.style.background = 'var(--color-sky-dim)'}
-                            onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
-                        >
-                            <div style={{
-                                width: 30, height: 30, borderRadius: 8, flexShrink: 0,
-                                background: 'var(--color-sky-dim)', border: '1px solid var(--color-border-glow)',
-                                display: 'flex', alignItems: 'center', justifyContent: 'center',
-                            }}>
-                                <Wind size={13} color="var(--color-sky)" />
-                            </div>
-                            <div style={{ flex: 1, minWidth: 0 }}>
-                                <div style={{ fontSize: '0.87rem', fontWeight: 600, color: 'var(--color-text-heading)', marginBottom: 2, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                                    {site.name}
+                    {results.map((site, i) => {
+                        const windLabel = site.windArc
+                            || (site.windDirectionsKnown !== false && site.windDirections
+                                ? formatSupportedWindDirections(site.windDirections).replace(/\s*\(marginal\)/g, '')
+                                : '');
+                        return (
+                            <button key={site.id || `${site.name}-${i}`} onClick={() => handleSelect(site)}
+                                style={{
+                                    display: 'flex', alignItems: 'center', gap: 10,
+                                    width: '100%', padding: '11px 14px', textAlign: 'left',
+                                    background: 'transparent', border: 'none', cursor: 'pointer',
+                                    borderBottom: i < results.length - 1 ? '1px solid var(--color-border-subtle)' : 'none',
+                                    transition: 'background 0.15s ease', color: 'var(--color-text-primary)',
+                                }}
+                                onMouseEnter={e => e.currentTarget.style.background = 'var(--color-sky-dim)'}
+                                onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
+                            >
+                                <div style={{
+                                    width: 30, height: 30, borderRadius: 8, flexShrink: 0,
+                                    background: 'var(--color-sky-dim)', border: '1px solid var(--color-border-glow)',
+                                    display: 'flex', alignItems: 'center', justifyContent: 'center',
+                                }}>
+                                    <Wind size={13} color="var(--color-sky)" />
                                 </div>
-                                <div style={{ fontSize: '0.72rem', color: 'var(--color-text-dim)', display: 'flex', gap: 6 }}>
-                                    {site.siteTypes?.paragliding && <span>Paragliding</span>}
-                                    {site.siteTypes?.ridgeSoaring && <span>· Ridge Soaring</span>}
-                                    {site.siteTypes?.thermaling && <span>· Thermals</span>}
-                                    {site.altitude > 0 && <span>· {site.altitude}ft alt</span>}
+                                <div style={{ flex: 1, minWidth: 0 }}>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 2 }}>
+                                        <span style={{ fontSize: '0.86rem', fontWeight: 600, color: 'var(--color-text-heading)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 }}>
+                                            {site.name}
+                                        </span>
+                                        {windLabel && windLabel !== 'Not specified' && (
+                                            <span style={{
+                                                flexShrink: 0, fontSize: '0.64rem', fontWeight: 700,
+                                                fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', letterSpacing: '0.02em',
+                                                padding: '1px 6px', borderRadius: 999,
+                                                background: 'var(--color-rating-go-bg)',
+                                                border: '1px solid var(--color-rating-go-border)',
+                                                color: 'var(--color-go)',
+                                            }}>
+                                                {windLabel}
+                                            </span>
+                                        )}
+                                    </div>
+                                    <div style={{ fontSize: '0.71rem', color: 'var(--color-text-dim)', display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                                        {site.altitude > 0 && <span>{site.altitude.toLocaleString()}ft</span>}
+                                        {site.verticalDropFt > 0 && <span>· Δ {site.verticalDropFt.toLocaleString()}ft</span>}
+                                        {site.siteTypes?.ridgeSoaring && <span>· Ridge</span>}
+                                        {site.siteTypes?.thermaling && <span>· Thermals</span>}
+                                        {site.region && <span>· {site.region}</span>}
+                                    </div>
                                 </div>
-                            </div>
-                            <MapPin size={12} color="var(--color-text-faint)" style={{ flexShrink: 0 }} />
-                        </button>
-                    ))}
+                                <MapPin size={12} color="var(--color-text-faint)" style={{ flexShrink: 0 }} />
+                            </button>
+                        );
+                    })}
                 </div>
             )}
 

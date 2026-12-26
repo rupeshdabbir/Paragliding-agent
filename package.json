@@ -1,6 +1,6 @@
 {
     "name": "paragliding-agent",
-    "version": "10.8.0",
+    "version": "10.9.0",
     "private": true,
     "type": "module",
     "scripts": {
@@ -12,6 +12,7 @@
         "check": "node scripts/guardrails.mjs",
         "typecheck": "tsc --noEmit",
         "sync:sites": "node scripts/sync-sites-db.mjs",
+        "import:kmz": "node scripts/import-kmz.mjs",
         "test": "cd server && npm test",
         "test:e2e": "playwright test",
         "verify": "npm run check && npm run typecheck && npm test && npm run build"

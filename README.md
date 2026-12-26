@@ -94,7 +94,7 @@ flowchart TD
     Engine -->|WebGPU Worker| WebLLM["@mlc-ai/web-llm (Qwen 3 4B / Qwen 3 8B)"]
 ```
 
-### 3-Tier Site Discovery (`server/tools/getSites.js`)
-1. **Tier 1 — ParaglidingEarth GeoJSON API:** Queries nearby launches with wind direction ratings (`0–2`).
-2. **Tier 2 — OpenStreetMap Overpass API:** Queries `sport=free_flying` launches when ParaglidingEarth is unreachable or in maintenance, merged with curated regional sites.
-3. **Tier 3 — Curated Fallback Database (`server/data/fallbackSites.json`):** Ensures major US and international flying sites are always available offline or during upstream outages.
+### Local-First 3-Tier Site Discovery (`server/services/siteCatalog.js` & `server/tools/getSites.js`)
+1. **Tier 1 — Local Verified Launch Catalog (`server/data/sitesCatalog.json`, ~1–2 ms, zero network stalls):** 2,360+ wind-verified launches with granular sub-launches (e.g., Ed Levin `300` / `600` / `1750`, Mussel Rock `Walker's` / `Lemmings` / `Tomcat`), 16-point compass wind arcs, elevations, and nearest Landing Zone vertical drop. Extendable anytime with additional regional/world `.kmz` exports via `npm run import:kmz -- <path/to/file.kmz>` (data attribution: ParaglidingSpots.com, OpenStreetMap ODbL, ParaglidingEarth CC BY-SA 3.0).
+2. **Tier 2 — ParaglidingEarth GeoJSON API (Backup):** Automatically queried for uncovered regions whenever online (with fast timeout & circuit breaker).
+3. **Tier 3 — OpenStreetMap Overpass API (Backup):** Queries `sport=free_flying` launches for regions outside the local catalog without fabricating wind directions (`windDirectionsKnown: false` capped at `MARGINAL`).

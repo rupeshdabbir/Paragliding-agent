@@ -28,6 +28,7 @@
     "server/utils/validation.js",
     "server/utils/windUtils.js",
     "server/services/modelDiscovery.js",
+    "server/services/siteCatalog.js",
     "e2e/**/*.ts"
   ],
   "exclude": [

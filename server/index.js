@@ -20,6 +20,7 @@ import briefRouter from './routes/brief.js';
 import validateRouter from './routes/validate.js';
 import modelsRouter from './routes/models.js';
 import { requestTelemetryMiddleware, logTelemetry } from './utils/telemetry.js';
+import { getCatalogStats } from './services/siteCatalog.js';
 
 const app = express();
 const PORT = process.env.PORT || 3001;
@@ -66,10 +67,14 @@ app.use('/api/models', modelsRouter);
 
 // Health check
 app.get('/api/health', (req, res) => {
+    const catalog = getCatalogStats();
     res.json({
         status: 'ok',
         timestamp: new Date().toISOString(),
         gemini: !!process.env.GEMINI_API_KEY,
+        catalogCount: catalog.count,
+        catalogWindVerified: catalog.windVerifiedCount,
+        catalogSources: catalog.sources,
     });
 });
 

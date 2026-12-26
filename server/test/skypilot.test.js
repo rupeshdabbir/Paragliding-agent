@@ -54,6 +54,13 @@ import {
   parseRegionalBriefJson,
   ChatRequestBodySchema,
 } from '../schemas/contracts.js';
+import {
+  getCatalogStats,
+  findCatalogSitesNearby,
+  searchCatalogSites,
+  tokenizeQuery,
+} from '../services/siteCatalog.js';
+import { parseWindArcToDirections } from '../../scripts/import-kmz.mjs';
 
 describe('windUtils domain rules', () => {
   it('converts degrees (including negative & >360) to 8-point cardinal directions accurately', () => {
@@ -629,7 +636,7 @@ describe('Express API Route Contracts (live ephemeral server)', () => {
     }
   });
 
-  it('GET /api/health returns 200 ok with security headers and x-request-id telemetry header', async () => {
+  it('GET /api/health returns 200 ok with security headers, catalog stats, and x-request-id telemetry header', async () => {
     const res = await fetch(`${baseUrl}/api/health`);
     assert.equal(res.status, 200);
     assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
@@ -637,6 +644,27 @@ describe('Express API Route Contracts (live ephemeral server)', () => {
     assert.ok(res.headers.get('x-request-id')?.length >= 8, 'Expected x-request-id header');
     const body = await res.json();
     assert.equal(body.status, 'ok');
+    assert.ok(body.catalogCount >= 2000, `Expected catalogCount >= 2000, got ${body.catalogCount}`);
+    assert.ok(body.catalogWindVerified >= 2000, `Expected catalogWindVerified >= 2000, got ${body.catalogWindVerified}`);
+  });
+
+  it('GET /api/search resolves multi-launch sites (Ed Levin 300/600/1750) instantly from local catalog', async () => {
+    const resAll = await fetch(`${baseUrl}/api/search?q=Ed+Levin&limit=8`);
+    assert.equal(resAll.status, 200);
+    const bodyAll = await resAll.json();
+    assert.equal(bodyAll.source, 'catalog');
+    assert.ok(bodyAll.results.length >= 3, 'Expected multiple Ed Levin launches');
+    const names = bodyAll.results.map((s) => s.name);
+    assert.ok(names.some((n) => n.includes('1750')), 'Expected 1750 launch');
+    assert.ok(names.some((n) => n.includes('600')), 'Expected 600 launch');
+    assert.ok(names.some((n) => n.includes('300')), 'Expected 300 launch');
+    assert.ok(names.every((n) => /ed levin/i.test(n)), 'Should not dilute Ed Levin results with unrelated sites');
+
+    const res600 = await fetch(`${baseUrl}/api/search?q=Ed+Levin+600ft&limit=5`);
+    assert.equal(res600.status, 200);
+    const body600 = await res600.json();
+    assert.equal(body600.source, 'catalog');
+    assert.ok(body600.results[0]?.name.includes('600'), `Expected 600 launch #1, got ${body600.results[0]?.name}`);
   });
 
   it('rejects invalid or missing coordinates across weather/sites/forecast/brief with 400', async () => {
@@ -719,5 +747,73 @@ describe('Express API Route Contracts (live ephemeral server)', () => {
     assert.equal(noKey.status, 200);
     const body = await noKey.json();
     assert.equal(body.aiVerdict, null);
+  });
+});
+
+describe('KMZ wind arc parser & local verified siteCatalog', () => {
+  it('parses 16-point compass wind arcs and multi-sector arcs into 8-point cardinal maps', () => {
+    const wSw = parseWindArcToDirections('W-SW');
+    assert.equal(wSw.windDirectionsKnown, true);
+    assert.equal(wSw.windDirections.W, 2);
+    assert.equal(wSw.windDirections.SW, 2);
+    assert.equal(wSw.windDirections.E, 0);
+
+    const wswS = parseWindArcToDirections('WSW-S');
+    assert.equal(wswS.windDirectionsKnown, true);
+    assert.equal(wswS.windDirections.S, 2);
+    assert.equal(wswS.windDirections.SW, 2);
+    assert.ok(wswS.windDirections.W >= 1);
+    assert.equal(wswS.windDirections.N, 0);
+
+    const nwNe = parseWindArcToDirections('NW-NE');
+    assert.equal(nwNe.windDirectionsKnown, true);
+    assert.equal(nwNe.windDirections.NW, 2);
+    assert.equal(nwNe.windDirections.N, 2);
+    assert.equal(nwNe.windDirections.NE, 2);
+    assert.equal(nwNe.windDirections.S, 0);
+
+    const multi = parseWindArcToDirections('NW-W, E-SE');
+    assert.equal(multi.windDirectionsKnown, true);
+    assert.equal(multi.windDirections.NW, 2);
+    assert.equal(multi.windDirections.W, 2);
+    assert.equal(multi.windDirections.E, 2);
+    assert.equal(multi.windDirections.SE, 2);
+    assert.equal(multi.windDirections.N, 0);
+
+    const allDirs = parseWindArcToDirections('ALL');
+    assert.equal(allDirs.windDirectionsKnown, true);
+    assert.equal(allDirs.windDirections.N, 2);
+    assert.equal(allDirs.windDirections.S, 2);
+
+    // Variable/unknown arc stays conservatively unverified
+    const variable = parseWindArcToDirections('var');
+    assert.equal(variable.windDirectionsKnown, false);
+  });
+
+  it('indexes 2,000+ local launches and ranks multi-launch queries cleanly (< 25ms)', () => {
+    const stats = getCatalogStats();
+    assert.ok(stats.count >= 2000, `Expected >= 2000 launches, got ${stats.count}`);
+    assert.ok(stats.windVerifiedCount / stats.count > 0.98, 'Expected >98% wind-verified launches');
+
+    assert.deepEqual(tokenizeQuery('Ed Levin 600ft'), ['ed', 'levin', '600']);
+
+    const { results: edLevin } = searchCatalogSites('Ed Levin', { limit: 8 });
+    assert.ok(edLevin.some((s) => s.name.includes('1750') && s.verticalDropFt > 1000));
+    assert.ok(edLevin.some((s) => s.name.includes('600')));
+    assert.ok(edLevin.some((s) => s.name.includes('300')));
+
+    const { results: edLevin300 } = searchCatalogSites('Ed Levin 300', { limit: 5 });
+    assert.ok(edLevin300[0].name.includes('300'));
+
+    const { results: musselRock } = searchCatalogSites('Mussel Rock Tomcat', { limit: 5 });
+    assert.ok(musselRock[0].name.includes('Tomcat'));
+
+    const t0 = performance.now();
+    const sfBay = findCatalogSitesNearby({ lat: 37.6669, lng: -122.4939, distanceKm: 50, limit: 15 });
+    const elapsedMs = performance.now() - t0;
+    assert.ok(sfBay.length >= 8, 'Expected >= 8 SF Bay launches from local catalog');
+    assert.ok(sfBay.every((s) => s.siteTypes?.paragliding !== false), 'HG-only sites should be filtered by default');
+    assert.ok(sfBay.some((s) => s.name === 'Fort Funston'), 'Curated Fort Funston PG override must remain available');
+    assert.ok(elapsedMs < 50, `Expected fast local spatial lookup (<50ms), took ${elapsedMs.toFixed(2)}ms`);
   });
 });

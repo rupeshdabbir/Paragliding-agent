@@ -210,11 +210,14 @@ function deduplicateSites(lists) {
     const merged = [];
     for (const list of lists) {
         for (const site of list) {
-            const exists = merged.some(
-                (m) =>
-                    m.name.toLowerCase() === site.name.toLowerCase() &&
-                    haversineKm(m.lat, m.lng, site.lat, site.lng) < 2.0
-            ) || merged.some((m) => haversineKm(m.lat, m.lng, site.lat, site.lng) < 0.35);
+            if (!site?.name || !Number.isFinite(site.lat) || !Number.isFinite(site.lng)) continue;
+            const exists = merged.some((m) => {
+                const distKm = haversineKm(m.lat, m.lng, site.lat, site.lng);
+                // Preserve distinct sub-launches (e.g., Ed Levin 300/600/1750, Mussel Rock sub-launches)
+                if (distKm < 0.06) return true;
+                if (m.name.toLowerCase() === site.name.toLowerCase() && distKm < 1.5) return true;
+                return false;
+            });
 
             if (!exists) {
                 merged.push(site);
@@ -234,6 +237,8 @@ async function main() {
     const existing = fs.existsSync(OUTPUT_PATH)
         ? JSON.parse(fs.readFileSync(OUTPUT_PATH, 'utf-8')).sites || []
         : [];
+    const existingPgs = existing.filter((s) => s.source === 'paraglidingspots');
+    const existingOther = existing.filter((s) => s.source && s.source !== 'paraglidingspots' && s.source !== 'curated');
 
     const countriesArg = process.argv.find((a) => a.startsWith('--countries='));
     const countries = countriesArg
@@ -243,17 +248,40 @@ async function main() {
     const pgeSites = await fetchParaglidingEarthCountries(countries);
     const osmSites = await fetchOsmTaggedTakeoffs();
 
-    // Priority order: Curated -> ParaglidingEarth (CC BY-SA 3.0) -> OSM wind-verified (ODbL) -> previous snapshot
-    const merged = deduplicateSites([curated, pgeSites, osmSites, existing]);
+    // Keep curated sites that aren't already represented by granular KMZ sub-launches (always keeping Fort Funston PG override)
+    const filteredCurated = curated.filter((c) => {
+        if (/fort funston/i.test(c.name)) return true;
+        const cLower = c.name.toLowerCase();
+        return !existingPgs.some((k) => {
+            if (!k.siteTypes?.paragliding) return false;
+            const d = haversineKm(k.lat, k.lng, c.lat, c.lng);
+            if (d < 1.2) return true;
+            if (d < 2.6 && k.siteGroup) {
+                const groupWords = k.siteGroup.toLowerCase().split(/\s+/).filter((w) => w.length >= 4);
+                return groupWords.some((w) => cLower.includes(w));
+            }
+            return false;
+        });
+    });
+
+    // Priority: Existing ParaglidingSpots KMZ launches -> Curated overrides -> ParaglidingEarth (CC BY-SA 3.0) -> OSM wind-verified (ODbL)
+    const merged = deduplicateSites([existingPgs, filteredCurated, pgeSites, osmSites, existingOther]);
+
+    const sourceCounts = {};
+    for (const s of merged) {
+        const src = s.source || 'curated';
+        sourceCounts[src] = (sourceCounts[src] || 0) + 1;
+    }
 
     const output = {
         generatedAt: new Date().toISOString(),
-        attribution: 'Launch data compiled from curated pilot records, OpenStreetMap contributors (ODbL), and ParaglidingEarth (CC BY-SA 3.0) when available.',
+        attribution: 'Launch catalog compiled from ParaglidingSpots.com (community non-profit), OpenStreetMap contributors (ODbL), ParaglidingEarth (CC BY-SA 3.0), and curated pilot records.',
         count: merged.length,
+        sources: sourceCounts,
         sites: merged,
     };
 
-    fs.writeFileSync(OUTPUT_PATH, JSON.stringify(output, null, 2) + '\n', 'utf-8');
+    fs.writeFileSync(OUTPUT_PATH, JSON.stringify(output), 'utf-8');
     console.log(`✅ Wrote ${merged.length} verified launch sites to ${path.relative(ROOT, OUTPUT_PATH)}`);
 }
 
