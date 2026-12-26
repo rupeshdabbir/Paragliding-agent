@@ -128,7 +128,7 @@ router.get('/', async (req, res) => {
     if (coords.error) return res.status(400).json({ error: coords.error });
 
     const distance = parseBoundedNumber(req.query.distance, 50, { min: 1, max: 500 });
-    const limit = parseBoundedNumber(req.query.limit, 10, { min: 1, max: 50, integer: true });
+    const limit = parseBoundedNumber(req.query.limit, 25, { min: 1, max: 80, integer: true });
 
     try {
         const t0 = Date.now();

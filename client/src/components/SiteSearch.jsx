@@ -5,6 +5,7 @@ import { formatSupportedWindDirections } from '../../../shared/pilotProfile.js';
 export default function SiteSearch({ onSiteSelect, center, placeholder = 'Search PG Site...' }) {
     const [query, setQuery] = useState('');
     const [results, setResults] = useState([]);
+    const [activeIndex, setActiveIndex] = useState(-1);
     const [loading, setLoading] = useState(false);
     const [open, setOpen] = useState(false);
     const inputRef = useRef(null);
@@ -33,6 +34,7 @@ export default function SiteSearch({ onSiteSelect, center, placeholder = 'Search
             if (!res.ok) throw new Error(`Search failed (${res.status})`);
             const data = await res.json();
             setResults(data.results || []);
+            setActiveIndex(-1);
             setOpen(true);
         } catch (err) {
             if (err.name === 'AbortError') return;
@@ -60,8 +62,26 @@ export default function SiteSearch({ onSiteSelect, center, placeholder = 'Search
 
     const handleSelect = (site) => {
         setQuery(site.name);
+        setActiveIndex(-1);
         setOpen(false);
         onSiteSelect(site);
+    };
+
+    const handleKeyDown = (e) => {
+        if (!open || results.length === 0) return;
+        if (e.key === 'ArrowDown') {
+            e.preventDefault();
+            setActiveIndex((prev) => (prev + 1) % results.length);
+        } else if (e.key === 'ArrowUp') {
+            e.preventDefault();
+            setActiveIndex((prev) => (prev <= 0 ? results.length - 1 : prev - 1));
+        } else if (e.key === 'Enter') {
+            e.preventDefault();
+            const target = results[activeIndex >= 0 ? activeIndex : 0];
+            if (target) handleSelect(target);
+        } else if (e.key === 'Escape') {
+            setOpen(false);
+        }
     };
 
     const handleClear = () => {
@@ -100,6 +120,7 @@ export default function SiteSearch({ onSiteSelect, center, placeholder = 'Search
                     ref={inputRef}
                     value={query}
                     onChange={handleChange}
+                    onKeyDown={handleKeyDown}
                     onFocus={() => results.length > 0 && setOpen(true)}
                     placeholder={placeholder}
                     style={{
@@ -134,12 +155,13 @@ export default function SiteSearch({ onSiteSelect, center, placeholder = 'Search
                                 style={{
                                     display: 'flex', alignItems: 'center', gap: 10,
                                     width: '100%', padding: '11px 14px', textAlign: 'left',
-                                    background: 'transparent', border: 'none', cursor: 'pointer',
+                                    background: activeIndex === i ? 'var(--color-sky-dim)' : 'transparent',
+                                    border: 'none', cursor: 'pointer',
                                     borderBottom: i < results.length - 1 ? '1px solid var(--color-border-subtle)' : 'none',
                                     transition: 'background 0.15s ease', color: 'var(--color-text-primary)',
                                 }}
-                                onMouseEnter={e => e.currentTarget.style.background = 'var(--color-sky-dim)'}
-                                onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
+                                onMouseEnter={() => setActiveIndex(i)}
+                                onMouseLeave={() => setActiveIndex(-1)}
                             >
                                 <div style={{
                                     width: 30, height: 30, borderRadius: 8, flexShrink: 0,

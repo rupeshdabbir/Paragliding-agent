@@ -8,6 +8,7 @@ import AiVerdictCard from './forecast/AiVerdictCard.jsx';
 import WeekHeatmap from './forecast/WeekHeatmap.jsx';
 import DaySummaryCard from './forecast/DaySummaryCard.jsx';
 import SoaringMetricsCard from './forecast/SoaringMetricsCard.jsx';
+import SiteGuideCard from './forecast/SiteGuideCard.jsx';
 import WindAltBar, { AslTooltip, ExpandableDescription } from './forecast/WindAltBar.jsx';
 import { RATING_COLOR, RATING_BG, RATING_BORDER, formatDayLabel, formatTime } from './forecast/forecastConstants.jsx';
 import { getAIHeaders } from '../utils/aiHeaders.jsx';
@@ -57,6 +58,7 @@ export default function SiteForecast({ site, onVerdictReady, onForecastReady, is
     const [weatherModel, setWeatherModel] = useState('best_match');
     const [profileRefreshing, setProfileRefreshing] = useState(false);
     const [webAiRunning, setWebAiRunning] = useState(false);
+    const [webAiError, setWebAiError] = useState(null);
     const [webAiState, setWebAiState] = useState({ status: 'idle', progress: 0, progressText: '' });
 
     useEffect(() => subscribeWebAiState(setWebAiState), []);
@@ -91,6 +93,7 @@ export default function SiteForecast({ site, onVerdictReady, onForecastReady, is
 
         setLoading(true);
         setVerdictLoading(false);
+        setWebAiError(null);
         setError(null);
         try {
             trackEvent('forecast_requested', { model: weatherModel });
@@ -102,6 +105,7 @@ export default function SiteForecast({ site, onVerdictReady, onForecastReady, is
                 models: weatherModel,
                 skipAi: '1', // Instant weather + soaring metrics (~250ms); AI verdict loads async below
             });
+            if (site.id) params.set('siteId', site.id);
             if (site.name) params.set('siteName', site.name);
             if (site.altitude) params.set('siteAlt', String(site.altitude));
             if (site.description) params.set('siteDesc', site.description.slice(0, 600));
@@ -122,8 +126,10 @@ export default function SiteForecast({ site, onVerdictReady, onForecastReady, is
             setForecast(data);
             setLoading(false);
 
-            // Share compact live site telemetry with MapView -> ChatDrawer so Chat answers immediately
+            // Share compact live site telemetry + deterministic today rating with MapView -> ChatDrawer
             onForecastReadyRef.current?.({
+                site: data.site || site,
+                todayRating: data.days?.[0]?.dayRating || null,
                 current: data.current || null,
                 soaring: data.days?.[0]?.soaring || null,
                 hourly: (data.days?.[0]?.hours || []).filter((h) => h.hour >= 6 && h.hour <= 20),
@@ -137,6 +143,7 @@ export default function SiteForecast({ site, onVerdictReady, onForecastReady, is
             // Phase 2 (non-blocking): Hydrate AI verdict asynchronously while user reads charts
             if (isWebAI && data.days?.length > 0) {
                 setWebAiRunning(true);
+                setWebAiError(null);
                 let parsedProfile = null;
                 try { parsedProfile = pilotProfile ? JSON.parse(pilotProfile) : null; } catch { /* ignore */ }
                 generateLocalWeeklyVerdicts(data.site || site, data.days, parsedProfile)
@@ -145,9 +152,16 @@ export default function SiteForecast({ site, onVerdictReady, onForecastReady, is
                         if (localRes?.aiVerdicts) {
                             setForecast((prev) => (prev ? { ...prev, aiVerdict: localRes.aiVerdict, aiVerdicts: localRes.aiVerdicts } : prev));
                             onVerdictReadyRef.current?.(localRes.aiVerdict, localRes.aiVerdicts);
+                        } else {
+                            setWebAiError('Local AI finished without returning a verdict. Try retrying or switching to Cloud AI.');
                         }
                     })
-                    .catch((err) => console.warn('[SiteForecast] WebAI local verdict fallback:', err.message))
+                    .catch((err) => {
+                        console.warn('[SiteForecast] WebAI local verdict error:', err.message);
+                        if (!controller.signal.aborted) {
+                            setWebAiError(err.message || 'Local AI inference failed on this browser GPU.');
+                        }
+                    })
                     .finally(() => { if (!controller.signal.aborted) setWebAiRunning(false); });
             } else if (hasKey && !isWebAI && data.days?.length > 0) {
                 let parsedProfile = null;
@@ -354,6 +368,46 @@ export default function SiteForecast({ site, onVerdictReady, onForecastReady, is
                                     {webAiState.progressText || 'Synthesizing 7-day forecast locally on your GPU...'}
                                 </div>
                             </div>
+                        ) : webAiError ? (
+                            <div style={{
+                                padding: '14px 16px', borderRadius: 16,
+                                background: 'var(--color-rating-marginal-bg)',
+                                border: '1px solid var(--color-rating-marginal-border)',
+                                display: 'flex', flexDirection: 'column', gap: 9,
+                            }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: '0.78rem', fontWeight: 700, color: 'var(--color-marginal)' }}>
+                                    <AlertTriangle size={14} /> Local AI verdict could not complete
+                                </div>
+                                <div style={{ fontSize: '0.74rem', color: 'var(--color-text-secondary)', lineHeight: 1.5 }}>
+                                    {webAiError}
+                                </div>
+                                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                                    <button
+                                        onClick={fetchForecast}
+                                        style={{
+                                            padding: '6px 12px', borderRadius: 100,
+                                            background: 'var(--color-surface-3)', color: 'var(--color-text-primary)',
+                                            border: '1px solid var(--color-border-strong)',
+                                            fontSize: '0.74rem', fontWeight: 600, cursor: 'pointer',
+                                            display: 'inline-flex', alignItems: 'center', gap: 5,
+                                        }}
+                                    >
+                                        <RefreshCw size={11} /> Retry Local AI
+                                    </button>
+                                    <button
+                                        onClick={openSettings}
+                                        style={{
+                                            padding: '6px 12px', borderRadius: 100,
+                                            background: 'var(--color-sky-dim)', color: 'var(--color-sky)',
+                                            border: '1px solid var(--color-border-glow)',
+                                            fontSize: '0.74rem', fontWeight: 600, cursor: 'pointer',
+                                            display: 'inline-flex', alignItems: 'center', gap: 5,
+                                        }}
+                                    >
+                                        <Key size={11} /> Switch to Cloud AI
+                                    </button>
+                                </div>
+                            </div>
                         ) : !hasKey ? (
                             <div style={{
                                 background: 'var(--color-glass-subtle-bg)', border: '1px solid var(--color-border-glow)',
@@ -545,6 +599,9 @@ export default function SiteForecast({ site, onVerdictReady, onForecastReady, is
 
                             {/* Soaring & Wind Shear Cockpit Card */}
                             <SoaringMetricsCard soaring={displayDay.soaring} />
+
+                            {/* Local Site Dossier, Radio, Access, & Structured Safety Hazards */}
+                            <SiteGuideCard site={forecast?.site || site} siteGuide={forecast?.siteGuide || null} />
 
                             {/* Scannable Hourly Meteogram Strip */}
                             <div>

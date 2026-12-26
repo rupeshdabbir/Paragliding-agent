@@ -17,6 +17,7 @@ export function createMarkerIcon(rating, aiRated = false) {
         GO: '#22c55e',
         MARGINAL: '#f59e0b',
         NO_GO: '#ef4444',
+        LOADING: '#00c8ff',
     };
     const color = colors[rating] || '#ef4444';
 
@@ -60,11 +61,19 @@ export function UserMarker({ position }) {
     return <Marker position={position} icon={icon} />;
 }
 
-export function FlyTo({ center, zoom }) {
+export function FlyTo({ center, zoom, offsetX = 0 }) {
     const map = useMap();
     useEffect(() => {
-        if (center) map.flyTo(center, zoom, { duration: 1.2 });
-    }, [center, zoom, map]);
+        if (!center) return;
+        if (offsetX && map.getSize().x > 0) {
+            const targetZoom = zoom ?? map.getZoom();
+            const pt = map.project(center, targetZoom);
+            const shifted = map.unproject([pt.x - offsetX, pt.y], targetZoom);
+            map.flyTo(shifted, targetZoom, { duration: 0.9 });
+        } else {
+            map.flyTo(center, zoom, { duration: 0.9 });
+        }
+    }, [center, zoom, map]); // eslint-disable-line react-hooks/exhaustive-deps
     return null;
 }
 

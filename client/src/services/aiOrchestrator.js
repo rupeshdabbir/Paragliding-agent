@@ -90,25 +90,28 @@ export async function generateLocalWeeklyVerdicts(site, days, pilotProfile = nul
     })
     .join('\n');
 
-  const supportedDirs = formatSupportedWindDirections(site?.windDirections);
+  const dirsKnown = site?.windDirectionsKnown !== false && Object.values(site?.windDirections || {}).some((v) => Number(v) >= 1);
+  const supportedDirs = dirsKnown
+    ? formatSupportedWindDirections(site?.windDirections)
+    : 'UNVERIFIED (never rate GO; cap at MARGINAL)';
 
   const systemPrompt =
-    'You are SkyPilot AI, an expert paragliding meteorologist. Return ONLY valid JSON with no markdown fences.';
+    'You are SkyPilot AI, an expert paragliding safety meteorologist. Output ONLY a compact valid JSON object with no markdown fences and no extra commentary.';
 
   const userPrompt = `Analyze 7-day paragliding conditions for ${site?.name || 'Launch Site'} (alt:${site?.altitude || 0}ft, supportedLaunchWinds:${supportedDirs}, pilot:${pilotLabel}).
 Pilot Guidance: ${thresholdGuidance}
 Forecast summary:
 ${compactDays}
 
-Return a JSON object with a "days" dictionary mapping each YYYY-MM-DD date to:
+Return a JSON object with key "days" mapping each YYYY-MM-DD date to:
 {
   "rating": "GO" | "MARGINAL" | "NO_GO",
-  "headline": "Short 4-8 word headline",
-  "reasoning": "1-2 concise sentences explaining wind speed, gusts, and direction alignment",
-  "bestWindow": "e.g. 11am - 3pm or null",
+  "headline": "4-8 word summary",
+  "reasoning": "Days 1-2: 1-2 concise sentences (wind mph, gusts, direction match). Days 3-7: 1 short sentence (<12 words).",
+  "bestWindow": "e.g. 11am-3pm or null",
   "siteMode": "thermaling" | "ridgeSoaring" | "sledRide" | "mixed" | "noFly",
   "siteModeLabel": "Thermaling Day" | "Ridge Soaring Day" | "Sled Ride" | "Mixed Conditions" | "Non-Flyable",
-  "safetyNotes": ["1 short caution note if applicable"],
+  "safetyNotes": ["0-1 short caution note for Days 1-2; [] for Days 3-7"],
   "confidence": "High" | "Medium" | "Low"
 }`;
 
@@ -126,16 +129,32 @@ Return a JSON object with a "days" dictionary mapping each YYYY-MM-DD date to:
     userPrompt,
     schema,
     temperature: 0.2,
-    maxTokens: 950,
+    maxTokens: 1800,
   });
 
-  const rawDays = data?.days || {};
+  // Normalize all 3 JSON shapes local models commonly emit:
+  // 1) { days: { "YYYY-MM-DD": {...} } }
+  // 2) { days: [ { date: "YYYY-MM-DD", ... } ] }
+  // 3) { "YYYY-MM-DD": {...} }
+  let rawDaysMap = {};
+  if (Array.isArray(data?.days)) {
+    for (const item of data.days) {
+      if (item?.date) rawDaysMap[item.date] = item;
+    }
+  } else if (data?.days && typeof data.days === 'object') {
+    rawDaysMap = data.days;
+  } else if (data && typeof data === 'object') {
+    rawDaysMap = data;
+  }
+
   const aiVerdicts = {};
 
   for (const d of days) {
-    const v = rawDays[d.date] || {};
-    const rating = normalizeRating(v.rating, d.dayRating || 'MARGINAL');
+    const v = rawDaysMap[d.date] || {};
+    let rating = normalizeRating(v.rating, d.dayRating || 'MARGINAL');
+    if (!dirsKnown && rating === 'GO') rating = 'MARGINAL';
     aiVerdicts[d.date] = {
+      date: d.date,
       rating,
       headline:
         v.headline ||

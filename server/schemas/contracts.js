@@ -62,6 +62,56 @@ export const ChatRequestBodySchema = z.object({
     location: z.any().nullable().optional().default(null),
 });
 
+const SkillRatingEnum = z
+    .string()
+    .nullable()
+    .optional()
+    .transform((v) => {
+        if (!v) return null;
+        const up = String(v).trim().toUpperCase();
+        if (/^P[1-5]$/.test(up)) return up;
+        const match = up.match(/\bP([1-5])\b/);
+        return match ? `P${match[1]}` : null;
+    });
+
+const SeasonEnum = z.enum(['spring', 'summer', 'fall', 'winter']);
+
+export const SiteGuideEnrichmentSchema = z.object({
+    minRating: SkillRatingEnum.catch(null).default(null),
+    idealWindMph: z.object({
+        min: z.coerce.number().min(0).max(40),
+        max: z.coerce.number().min(1).max(50),
+    }).nullable().catch(null).default(null),
+    launchSurface: z.string().trim().max(80).nullable().catch(null).default(null),
+    bestSeasons: z.array(
+        z.string().transform((s) => s.trim().toLowerCase().replace('autumn', 'fall'))
+    ).transform((arr) => [...new Set(arr.filter((s) => SeasonEnum.safeParse(s).success))]).catch([]).default([]),
+    xcPotential: z.enum(['none', 'local', 'regional', 'classic']).nullable().catch(null).default(null),
+    hazards: z.array(z.string().trim().min(3).max(220)).max(6).catch([]).default([]),
+    airspace: z.array(z.string().trim().min(3).max(220)).max(5).catch([]).default([]),
+    windNuances: z.string().trim().max(320).nullable().catch(null).default(null),
+    launchSummary: z.string().trim().max(320).nullable().catch(null).default(null),
+    lzSummary: z.string().trim().max(260).nullable().catch(null).default(null),
+});
+
+/**
+ * Safely parse and validate a Phase 2 AI-enriched Site Guide JSON payload using Zod.
+ */
+export function parseSiteGuideEnrichmentJson(rawJson) {
+    let parsed;
+    try {
+        parsed = JSON.parse(rawJson);
+    } catch (err) {
+        return { success: false, error: `JSON parse failed: ${err.message}` };
+    }
+    const result = SiteGuideEnrichmentSchema.safeParse(parsed);
+    if (!result.success) {
+        const msg = result.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ');
+        return { success: false, error: `Schema validation failed: ${msg}` };
+    }
+    return { success: true, data: result.data };
+}
+
 /**
  * Safely parse and validate a 7-day AI verdicts JSON string using Zod.
  * Returns `{ success: true, data }` or `{ success: false, error }`.

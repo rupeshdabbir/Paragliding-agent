@@ -94,7 +94,7 @@ flowchart TD
     Engine -->|WebGPU Worker| WebLLM["@mlc-ai/web-llm (Qwen 3 4B / Qwen 3 8B)"]
 ```
 
-### Local-First 3-Tier Site Discovery (`server/services/siteCatalog.js` & `server/tools/getSites.js`)
-1. **Tier 1 — Local Verified Launch Catalog (`server/data/sitesCatalog.json`, ~1–2 ms, zero network stalls):** 2,360+ wind-verified launches with granular sub-launches (e.g., Ed Levin `300` / `600` / `1750`, Mussel Rock `Walker's` / `Lemmings` / `Tomcat`), 16-point compass wind arcs, elevations, and nearest Landing Zone vertical drop. Extendable anytime with additional regional/world `.kmz` exports via `npm run import:kmz -- <path/to/file.kmz>` (data attribution: ParaglidingSpots.com, OpenStreetMap ODbL, ParaglidingEarth CC BY-SA 3.0).
+### Local-First 3-Tier Site Discovery & Site Dossiers (`server/services/siteCatalog.js` & `server/tools/getSites.js`)
+1. **Tier 1 — Local Verified Launch Catalog & Site Guides (`server/data/sitesCatalog.json` + lazy-loaded `server/data/siteGuides.json`, ~1–2 ms):** 2,360+ wind-verified launches with granular sub-launches (e.g., Ed Levin `300` / `600` / `1750`, Mussel Rock `Walker's` / `Lemmings` / `Tomcat`), 16-point compass wind arcs + explicit `favorableDirections`, elevations, nearest LZ vertical drop, radio frequencies, access types, XC site records, and full cleaned local pilot guides. Extendable anytime via `npm run import:kmz -- <file.kmz>` and AI-enrichable for structured `hazards[]`, `airspace[]`, `minRating`, and `windNuances` via `npm run enrich:sites -- --min-flights=10 --limit=200`.
 2. **Tier 2 — ParaglidingEarth GeoJSON API (Backup):** Automatically queried for uncovered regions whenever online (with fast timeout & circuit breaker).
 3. **Tier 3 — OpenStreetMap Overpass API (Backup):** Queries `sport=free_flying` launches for regions outside the local catalog without fabricating wind directions (`windDirectionsKnown: false` capped at `MARGINAL`).

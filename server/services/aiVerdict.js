@@ -20,6 +20,11 @@ import {
     parseRegionalBriefJson,
 } from '../schemas/contracts.js';
 import {
+    findCatalogSiteByIdOrCoords,
+    getSiteGuide,
+    formatSiteGuideForPrompt,
+} from './siteCatalog.js';
+import {
     buildPilotProfilePromptBlock,
     formatSupportedWindDirections,
     profileCacheKey,
@@ -197,7 +202,8 @@ export async function getAiWeeklyVerdicts(
     pilotProfile = null,
     provider = 'gemini',
     preferredModel = null,
-    precomputedDays = null
+    precomputedDays = null,
+    siteGuide = null
 ) {
     const today =
         weather?.current?.time?.slice(0, 10) ||
@@ -262,18 +268,20 @@ export async function getAiWeeklyVerdicts(
     const windDirsSupported = windDirsKnown
         ? formatSupportedWindDirections(site.windDirections)
         : 'UNVERIFIED (launch aspect unknown — cap rating at MARGINAL and warn pilot to verify locally)';
+    const resolvedGuide = siteGuide || getSiteGuide(site?.id || findCatalogSiteByIdOrCoords(site?.id, Number(site?.lat), Number(site?.lng))?.id);
+    const localGuideBlock = formatSiteGuideForPrompt(site, resolvedGuide, 700);
     const pilotProfileBlock = buildPilotProfilePromptBlock(pilotProfile);
 
     const prompt = `You are an expert paragliding safety analyst. Produce concise, safety-first flyability verdicts for all ${dates.length} days.${pilotProfileBlock}
 
 SITE: ${site.name || 'Unknown'} | Alt: ${site.altitude > 0 ? `${site.altitude}ft ASL` : 'Unknown'} | Types: ${JSON.stringify(site.siteTypes || {})} | Supported launch winds: ${windDirsSupported}
-Notes: ${(site.description || 'None').slice(0, 220)}
+Notes: ${(site.description || 'None').slice(0, 220)}${localGuideBlock ? `\n${localGuideBlock}` : ''}
 
 FORECAST (daylight 6am-8pm):
 ${weekSummary}
 
 RULES:
-- Days 1-2 (first two dates): concise 1-2 sentence reasoning (mention wind speed, gusts/spread, direction alignment, shear/cloudbase if notable) + 0-2 short safetyNotes.
+- Days 1-2 (first two dates): concise 1-2 sentence reasoning (mention wind speed, gusts/spread, direction alignment, shear/cloudbase, and any relevant local hazards/airspace/min-rating mismatch) + 0-2 short safetyNotes.
 - Days 3-7: keep reasoning to ONE ultra-short sentence (<14 words) and empty safetyNotes [] to stay fast.
 - If supported launch winds are UNVERIFIED, NEVER output rating "GO" (use "MARGINAL" or "NO_GO") and note unverified launch aspect.
 

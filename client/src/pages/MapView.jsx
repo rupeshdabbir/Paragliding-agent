@@ -53,6 +53,7 @@ export default function MapView() {
     const [siteAiVerdict, setSiteAiVerdict] = useState(null);
     const [siteLiveForecast, setSiteLiveForecast] = useState(null);
     const [searchedSite, setSearchedSite] = useState(null);
+    const [searchCenter, setSearchCenter] = useState(null);
     const [showSearchHere, setShowSearchHere] = useState(false);
     const [viewportCenter, setViewportCenter] = useState(null);
 
@@ -77,6 +78,30 @@ export default function MapView() {
                 ? { ...s, rating: todayRating, _aiRated: true }
                 : s
         ));
+        setSearchedSite((prev) =>
+            (prev && prev.lat === selectedSite?.lat && prev.lng === selectedSite?.lng)
+                ? { ...prev, rating: todayRating, _aiRated: true }
+                : prev
+        );
+    }, [selectedSite]);
+
+    const handleForecastReady = useCallback((payload) => {
+        setSiteLiveForecast(payload);
+        if (!payload?.todayRating) return;
+        const targetLat = payload.site?.lat ?? selectedSite?.lat;
+        const targetLng = payload.site?.lng ?? selectedSite?.lng;
+        if (targetLat == null || targetLng == null) return;
+        // Sync deterministic todayRating onto searchedSite pin so it never flashes a wrong color
+        setSearchedSite((prev) =>
+            (prev && Math.abs(prev.lat - targetLat) < 0.001 && Math.abs(prev.lng - targetLng) < 0.001 && !prev._aiRated)
+                ? {
+                    ...prev,
+                    rating: payload.todayRating,
+                    currentWindMph: Math.round(payload.current?.windSpeed10m ?? prev.currentWindMph ?? 0),
+                    currentGustMph: Math.round(payload.current?.windGusts ?? prev.currentGustMph ?? 0),
+                }
+                : prev
+        );
     }, [selectedSite]);
 
     const panToSiteInView = useCallback((site, leftPanelW = 0, rightPanelW = 0) => {
@@ -143,13 +168,20 @@ export default function MapView() {
 
     const handleSiteSearchSelect = useCallback((site) => {
         if (site?.lat && site?.lng) {
-            setMapCenter([site.lat, site.lng]);
-            setMapZoom(13);
-            setSelectedSite(site);
-            setSearchedSite(site);
+            // Merge live rating/weather if this site is already loaded on the map
+            const existing = sites.find(
+                (s) => (site.id && s.id === site.id) || (Math.abs(s.lat - site.lat) < 0.0008 && Math.abs(s.lng - site.lng) < 0.0008)
+            );
+            const resolved = existing ? { ...site, ...existing } : site;
+            setMapCenter([resolved.lat, resolved.lng]);
+            setMapZoom(12);
+            setSiteAiVerdict(null);
+            setSiteLiveForecast(null);
+            setSelectedSite(resolved);
+            setSearchedSite(resolved);
             setChatOpen(false);
         }
-    }, []);
+    }, [sites]);
 
     const searchQueryParam = searchParams.get('search');
     useEffect(() => {
@@ -176,11 +208,12 @@ export default function MapView() {
         setSites([]);
         setSelectedSite(null);
         setSearchedSite(null);
+        setSearchCenter({ lat: loc.lat, lng: loc.lng });
         setShowSearchHere(false);
         try {
             trackEvent('sites_fetched', { distance: dist });
             const distKm = (dist * 1.60934).toFixed(1);
-            const res = await fetch(`/api/sites?lat=${loc.lat}&lng=${loc.lng}&distance=${distKm}&limit=20`);
+            const res = await fetch(`/api/sites?lat=${loc.lat}&lng=${loc.lng}&distance=${distKm}&limit=60`);
             if (!res.ok) throw new Error('Failed to fetch sites');
             const data = await res.json();
             setSites(data.sites || []);
@@ -217,7 +250,8 @@ export default function MapView() {
 
     const handleDistanceChange = (v) => {
         setDistance(v);
-        if (location) fetchSites(location, v);
+        const anchor = searchCenter || location;
+        if (anchor) fetchSites(anchor, v);
     };
 
     const filteredSites = filter === 'all' ? sites : sites.filter((s) => s.rating === filter);
@@ -269,7 +303,7 @@ export default function MapView() {
                 {/* Map Canvas */}
                 <div style={{ flex: 1, position: 'relative', transition: 'all 0.3s ease' }}>
                     <MapContainer center={mapCenter} zoom={mapZoom} style={{ width: '100%', height: '100%' }} zoomControl={!isMobile}>
-                        <FlyTo center={mapCenter} zoom={mapZoom} />
+                        <FlyTo center={mapCenter} zoom={mapZoom} offsetX={!isMobile && selectedSite ? Math.round(forecastWidthPx / 2) : 0} />
                         <MapClickHandler onClick={() => { setSelectedSite(null); setChatOpen(false); }} />
                         <MapMoveHandler onMoveEnd={handleMapMoveEnd} />
                         <MapController mapRef={leafletMapRef} />
@@ -283,15 +317,16 @@ export default function MapView() {
                                 : '&copy; <a href="https://stadiamaps.com/" target="_blank">Stadia Maps</a> &copy; <a href="https://openmaptiles.org/" target="_blank">OpenMapTiles</a> &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'}
                             maxZoom={19}
                         />
-                        {userPosition && (
-                            <>
-                                <UserMarker position={userPosition} />
-                                <Circle
-                                    center={userPosition}
-                                    radius={distance * 1609.34}
-                                    pathOptions={{ color: 'rgba(0,200,255,0.28)', fillColor: 'rgba(0,200,255,0.03)', fillOpacity: 1, weight: 1.5, dashArray: '6 6' }}
-                                />
-                            </>
+                        {userPosition && <UserMarker position={userPosition} />}
+                        {(searchCenter || location) && (
+                            <Circle
+                                center={[
+                                    (searchCenter || location).lat,
+                                    (searchCenter || location).lng,
+                                ]}
+                                radius={distance * 1609.34}
+                                pathOptions={{ color: 'rgba(0,200,255,0.28)', fillColor: 'rgba(0,200,255,0.03)', fillOpacity: 1, weight: 1.5, dashArray: '6 6' }}
+                            />
                         )}
                         {filteredSites.map((site, i) => site.lat && site.lng && (
                             <Marker
@@ -312,11 +347,11 @@ export default function MapView() {
                             </Marker>
                         ))}
                         {searchedSite && searchedSite.lat && searchedSite.lng &&
-                            !filteredSites.some((s) => s.lat === searchedSite.lat && s.lng === searchedSite.lng) && (
+                            !filteredSites.some((s) => (searchedSite.id && s.id === searchedSite.id) || (Math.abs(s.lat - searchedSite.lat) < 0.0008 && Math.abs(s.lng - searchedSite.lng) < 0.0008)) && (
                                 <Marker
                                     key="searched-site"
                                     position={[searchedSite.lat, searchedSite.lng]}
-                                    icon={createMarkerIcon(searchedSite.rating || 'NO_GO')}
+                                    icon={createMarkerIcon(searchedSite.rating || 'LOADING', searchedSite._aiRated)}
                                     eventHandlers={{ click: () => openSiteForecast(searchedSite) }}
                                 >
                                     <Popup>
@@ -529,7 +564,7 @@ export default function MapView() {
                                 site={selectedSite}
                                 onClose={() => setSelectedSite(null)}
                                 onVerdictReady={handleVerdictReady}
-                                onForecastReady={setSiteLiveForecast}
+                                onForecastReady={handleForecastReady}
                                 isFavorite={isFavorite(selectedSite)}
                                 onToggleFavorite={toggleFavorite}
                             />
@@ -559,7 +594,7 @@ export default function MapView() {
                             siteAiVerdict={siteAiVerdict}
                             siteLiveForecast={siteLiveForecast}
                             onVerdictReady={handleVerdictReady}
-                            onForecastReady={setSiteLiveForecast}
+                            onForecastReady={handleForecastReady}
                             isFavorite={isFavorite(selectedSite)}
                             onToggleFavorite={toggleFavorite}
                             openChatPanel={openChatPanel}

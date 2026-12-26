@@ -4,6 +4,7 @@ import { dirname, join } from 'path';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const CATALOG_PATH = join(__dirname, '..', 'data', 'sitesCatalog.json');
+const GUIDES_PATH = join(__dirname, '..', 'data', 'siteGuides.json');
 const FALLBACK_PATH = join(__dirname, '..', 'data', 'fallbackSites.json');
 
 const CARDINALS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
@@ -65,6 +66,8 @@ export function tokenizeQuery(text = '') {
 
 /** @type {IndexedCatalogEntry[]} */
 let INDEXED_CATALOG = [];
+/** @type {Map<string, any>} */
+let SITE_BY_ID = new Map();
 let CATALOG_META = {
     generatedAt: null,
     attribution: '',
@@ -72,9 +75,31 @@ let CATALOG_META = {
     windVerifiedCount: 0,
 };
 
+/** @type {Record<string, any> | null} */
+let GUIDES_MAP = null;
+let GUIDES_META = { count: 0, enrichedCount: 0 };
+
+function ensureGuidesLoaded() {
+    if (GUIDES_MAP !== null) return GUIDES_MAP;
+    try {
+        const parsed = JSON.parse(readFileSync(GUIDES_PATH, 'utf-8'));
+        GUIDES_MAP = parsed?.guides && typeof parsed.guides === 'object' ? parsed.guides : {};
+        const ids = Object.keys(GUIDES_MAP);
+        GUIDES_META = {
+            count: ids.length,
+            enrichedCount: ids.filter((id) => Boolean(GUIDES_MAP[id]?.enrichedAt)).length,
+        };
+    } catch {
+        GUIDES_MAP = {};
+        GUIDES_META = { count: 0, enrichedCount: 0 };
+    }
+    return GUIDES_MAP;
+}
+
 function buildIndex(rawSites = [], meta = {}) {
     /** @type {IndexedCatalogEntry[]} */
     const entries = [];
+    const byId = new Map();
     let windVerifiedCount = 0;
 
     for (const raw of rawSites) {
@@ -87,6 +112,7 @@ function buildIndex(rawSites = [], meta = {}) {
             source: raw.source || 'curated',
             windDirectionsKnown,
         };
+        if (site.id) byId.set(site.id, site);
 
         const nameLower = String(site.name).toLowerCase();
         const groupLower = String(site.siteGroup || '').toLowerCase();
@@ -106,6 +132,7 @@ function buildIndex(rawSites = [], meta = {}) {
     }
 
     INDEXED_CATALOG = entries;
+    SITE_BY_ID = byId;
     CATALOG_META = {
         generatedAt: meta.generatedAt || null,
         attribution: meta.attribution || '',
@@ -140,16 +167,99 @@ function loadCatalogFromDisk() {
 loadCatalogFromDisk();
 
 /**
- * Expose catalog metadata for `/api/health` and observability.
+ * Expose catalog & site guide metadata for `/api/health` and observability.
  */
 export function getCatalogStats() {
+    ensureGuidesLoaded();
     return {
         count: INDEXED_CATALOG.length,
         windVerifiedCount: CATALOG_META.windVerifiedCount,
+        guideCount: GUIDES_META.count,
+        enrichedGuideCount: GUIDES_META.enrichedCount,
         sources: CATALOG_META.sources,
         generatedAt: CATALOG_META.generatedAt,
         attribution: CATALOG_META.attribution,
     };
+}
+
+/**
+ * Look up a launch record in the local catalog by exact `id`, or by closest coordinates within `maxDistKm`.
+ * @param {string | null | undefined} id
+ * @param {number | null | undefined} lat
+ * @param {number | null | undefined} lng
+ * @param {number} [maxDistKm=0.35]
+ */
+export function findCatalogSiteByIdOrCoords(id, lat, lng, maxDistKm = 0.35) {
+    if (id && SITE_BY_ID.has(id)) return SITE_BY_ID.get(id);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+
+    let best = null;
+    let bestDist = maxDistKm;
+    for (const entry of INDEXED_CATALOG) {
+        const s = entry.site;
+        if (Math.abs(s.lat - lat) > 0.02 || Math.abs(s.lng - lng) > 0.02) continue;
+        const d = haversineKm(lat, lng, s.lat, s.lng);
+        if (d < bestDist) {
+            bestDist = d;
+            best = s;
+        }
+    }
+    return best;
+}
+
+/**
+ * Lazy-load a launch's rich site guide (cleaned pilot notes + Phase 2 AI safety fields) by site ID.
+ * @param {string | null | undefined} siteId
+ */
+export function getSiteGuide(siteId) {
+    if (!siteId) return null;
+    const guides = ensureGuidesLoaded();
+    return guides[siteId] || null;
+}
+
+/**
+ * Format compact, high-signal local site metadata & safety guide facts for LLM prompts
+ * (`aiVerdict.js` and `gemini.js`), strictly capped so prompt tokens stay lean and fast.
+ * @param {any} site
+ * @param {any} guide
+ * @param {number} [maxChars=850]
+ * @returns {string}
+ */
+export function formatSiteGuideForPrompt(site, guide, maxChars = 850) {
+    if (!site && !guide) return '';
+    const lines = [];
+
+    const quickTags = [
+        site?.verticalDropFt > 0 ? `Vertical drop: ${site.verticalDropFt}ft` : null,
+        site?.accessType ? `Access: ${site.accessType}` : null,
+        site?.topLanding === true ? 'Top-landing possible' : site?.topLanding === false ? 'No top-landing' : null,
+        site?.radioFreqs?.length ? `Radio: ${site.radioFreqs.join(', ')}` : null,
+        site?.siteRecordKm != null ? `Site record: ${site.siteRecordKm} km` : null,
+        guide?.minRating ? `Min rating: ${guide.minRating}` : null,
+        guide?.idealWindMph ? `Ideal wind: ${guide.idealWindMph.min}-${guide.idealWindMph.max} mph` : null,
+        guide?.bestSeasons?.length ? `Best seasons: ${guide.bestSeasons.join(', ')}` : null,
+    ].filter(Boolean);
+
+    if (quickTags.length > 0) {
+        lines.push(`Site Facts: ${quickTags.join(' | ')}`);
+    }
+    if (guide?.hazards?.length) {
+        lines.push(`Local Hazards: ${guide.hazards.join('; ')}`);
+    }
+    if (guide?.airspace?.length) {
+        lines.push(`Airspace: ${guide.airspace.join('; ')}`);
+    }
+    if (guide?.windNuances) {
+        lines.push(`Wind Nuances: ${guide.windNuances}`);
+    }
+    if (!guide?.hazards?.length && !guide?.windNuances && guide?.rawNotes) {
+        // Fallback to cleaned KMZ guide excerpt when Phase 2 AI enrichment hasn't run on this site yet
+        const compactNotes = String(guide.rawNotes).replace(/\s+/g, ' ').trim().slice(0, 520);
+        if (compactNotes) lines.push(`Local Pilot Notes: ${compactNotes}`);
+    }
+
+    const joined = lines.join('\n').trim();
+    return joined.length > maxChars ? `${joined.slice(0, maxChars - 1)}…` : joined;
 }
 
 /**
@@ -190,7 +300,47 @@ export function findCatalogSitesNearby({
     }
 
     matches.sort((a, b) => a._exactDistKm - b._exactDistKm);
-    return matches.slice(0, maxLimit).map(({ _exactDistKm, ...site }) => site);
+
+    // If all launches within the radius fit inside `limit`, return every single one!
+    if (matches.length <= maxLimit) {
+        return matches.map(({ _exactDistKm, ...site }) => site);
+    }
+
+    // Two-pass site-group diversity when radius has more launches than `limit`:
+    // Pass 1 picks the primary launch (highest flightCount, then closest) from EVERY distinct
+    // siteGroup inside the radius first so 6 sub-launches at one hill (e.g. Mussel Rock)
+    // NEVER crowd out distinct flying hills inside the radius (e.g. Ed Levin, Mission Peak).
+    // Pass 2 fills remaining slots with secondary sub-launches sorted by distance.
+    const byGroup = new Map();
+    for (const m of matches) {
+        const gKey = (m.siteGroup || m.name).toLowerCase().trim();
+        if (!byGroup.has(gKey)) byGroup.set(gKey, []);
+        byGroup.get(gKey).push(m);
+    }
+
+    const primaries = [];
+    const secondaries = [];
+    for (const groupSites of byGroup.values()) {
+        // Primary = most popular launch in this hill/group, tie-broken by closest distance
+        const sortedGroup = [...groupSites].sort(
+            (a, b) => (b.flightCount || 0) - (a.flightCount || 0) || a._exactDistKm - b._exactDistKm
+        );
+        primaries.push(sortedGroup[0]);
+        for (let i = 1; i < sortedGroup.length; i++) {
+            secondaries.push(sortedGroup[i]);
+        }
+    }
+
+    primaries.sort((a, b) => a._exactDistKm - b._exactDistKm);
+    secondaries.sort((a, b) => a._exactDistKm - b._exactDistKm);
+
+    const selected = primaries.slice(0, maxLimit);
+    if (selected.length < maxLimit) {
+        selected.push(...secondaries.slice(0, maxLimit - selected.length));
+    }
+
+    selected.sort((a, b) => a._exactDistKm - b._exactDistKm);
+    return selected.map(({ _exactDistKm, ...site }) => site);
 }
 
 /**

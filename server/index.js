@@ -74,6 +74,8 @@ app.get('/api/health', (req, res) => {
         gemini: !!process.env.GEMINI_API_KEY,
         catalogCount: catalog.count,
         catalogWindVerified: catalog.windVerifiedCount,
+        guideCount: catalog.guideCount,
+        enrichedGuideCount: catalog.enrichedGuideCount,
         catalogSources: catalog.sources,
     });
 });

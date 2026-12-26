@@ -42,12 +42,13 @@ export function subscribeWebAiState(listener) {
 
 /**
  * Strip any `<think>...</think>` reasoning blocks emitted by reasoning-capable local models.
+ * If a model was cut off mid-thought, returns any trailing text outside think tags cleanly.
  */
 function stripThinkBlocks(text) {
   return String(text || '')
     .replace(/<think>[\s\S]*?<\/think>/gi, '')
     .replace(/<think>[\s\S]*$/gi, '')
-    .trimStart();
+    .trim();
 }
 
 /**
@@ -159,9 +160,26 @@ export async function ensureModelLoaded(requestedModelId) {
 }
 
 /**
+ * Salvage completed YYYY-MM-DD day verdict objects if a local model hit max_tokens mid-JSON.
+ */
+function salvagePartialDaysJson(cleaned) {
+  const days = {};
+  const dayRegex = /"(\d{4}-\d{2}-\d{2})"\s*:\s*(\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\})/g;
+  let match;
+  while ((match = dayRegex.exec(cleaned)) !== null) {
+    try {
+      days[match[1]] = JSON.parse(match[2]);
+    } catch {
+      // skip incomplete object
+    }
+  }
+  return Object.keys(days).length > 0 ? { days } : null;
+}
+
+/**
  * Helper to strip think blocks + markdown code fences and extract valid JSON.
  */
-function parseJsonSafely(rawText) {
+export function parseJsonSafely(rawText) {
   const withoutThink = stripThinkBlocks(rawText);
   if (!withoutThink || typeof withoutThink !== 'string') {
     throw new Error('Empty response from local AI model');
@@ -177,48 +195,82 @@ function parseJsonSafely(rawText) {
     const firstBrace = cleaned.indexOf('{');
     const lastBrace = cleaned.lastIndexOf('}');
     if (firstBrace !== -1 && lastBrace > firstBrace) {
-      return JSON.parse(cleaned.slice(firstBrace, lastBrace + 1));
+      try {
+        return JSON.parse(cleaned.slice(firstBrace, lastBrace + 1));
+      } catch {
+        // Fall through to partial-day salvage
+      }
     }
-    throw new Error('Local AI model returned malformed JSON');
+    const salvaged = salvagePartialDaysJson(cleaned);
+    if (salvaged) return salvaged;
+    throw new Error('Local AI model returned malformed or truncated JSON');
   }
 }
 
 /**
- * Generates structured JSON output locally via WebLLM (`response_format: { type: 'json_object' }`).
+ * Generates structured JSON output locally via WebLLM.
+ * For Qwen3 models, disables thinking both via `extra_body` and Qwen3's native `/no_think` switch,
+ * and falls back cleanly without `response_format` if WebLLM's grammar sampler fails or returns empty.
  */
 export async function generateStructuredJson({
   modelId: requestedModelId,
   systemPrompt,
   userPrompt,
   temperature = 0.2,
-  maxTokens = 950,
+  maxTokens = 1800,
 }) {
   const loaded = await ensureModelLoaded(requestedModelId);
+  const isQwen3 = loaded.modelId.startsWith('Qwen3');
+
   updateState({
     status: 'generating',
     activeModelId: loaded.modelId,
     progressText: `Running on-device inference (${loaded.modelId})...`,
   });
 
-  try {
-    const messages = [];
-    if (systemPrompt) messages.push({ role: 'system', content: systemPrompt });
-    messages.push({ role: 'user', content: userPrompt });
+  const buildMessages = () => {
+    const msgs = [];
+    if (systemPrompt) {
+      msgs.push({ role: 'system', content: systemPrompt });
+    }
+    // Qwen3 supports `/no_think` directly in the user turn across all WebLLM builds
+    const effectiveUserPrompt = isQwen3 && !userPrompt.includes('/no_think')
+      ? `${userPrompt}\n/no_think`
+      : userPrompt;
+    msgs.push({ role: 'user', content: effectiveUserPrompt });
+    return msgs;
+  };
 
+  const runCompletion = async (useJsonMode) => {
     const reqPayload = {
-      messages,
+      messages: buildMessages(),
       temperature,
       max_tokens: maxTokens,
-      response_format: { type: 'json_object' },
-      ...(loaded.modelId.startsWith('Qwen3') ? { extra_body: { enable_thinking: false } } : {}),
+      ...(useJsonMode ? { response_format: { type: 'json_object' } } : {}),
+      ...(isQwen3 ? { extra_body: { enable_thinking: false } } : {}),
     };
-
     const response = await loaded.engine.chat.completions.create(reqPayload);
-    const raw = response.choices?.[0]?.message?.content || '{}';
-    return {
-      data: parseJsonSafely(raw),
-      usedModel: loaded.modelId,
-    };
+    const raw = response.choices?.[0]?.message?.content || '';
+    return parseJsonSafely(raw);
+  };
+
+  try {
+    // Attempt 1: Grammar-constrained JSON mode (fast when supported)
+    // For Qwen3 on WebLLM, xgrammar `json_object` can occasionally conflict with `<think>` tokens;
+    // if Attempt 1 fails or returns empty/malformed JSON, automatically retry once unconstrained.
+    try {
+      const data = await runCompletion(true);
+      return { data, usedModel: loaded.modelId };
+    } catch (firstErr) {
+      console.warn(`[webAiEngine] JSON mode failed on ${loaded.modelId} (${firstErr.message}); retrying without grammar constraint…`);
+      updateState({
+        status: 'generating',
+        activeModelId: loaded.modelId,
+        progressText: `Retrying on-device inference (${loaded.modelId})...`,
+      });
+      const data = await runCompletion(false);
+      return { data, usedModel: loaded.modelId };
+    }
   } finally {
     updateState({
       status: 'ready',
@@ -240,6 +292,8 @@ export async function generateChatStream({
   onChunk,
 }) {
   const loaded = await ensureModelLoaded(requestedModelId);
+  const isQwen3 = loaded.modelId.startsWith('Qwen3');
+
   updateState({
     status: 'generating',
     activeModelId: loaded.modelId,
@@ -247,12 +301,20 @@ export async function generateChatStream({
   });
 
   try {
+    const effectiveMessages = isQwen3
+      ? messages.map((m, idx) =>
+          idx === messages.length - 1 && m.role === 'user' && !String(m.content || '').includes('/no_think')
+            ? { ...m, content: `${m.content}\n/no_think` }
+            : m
+        )
+      : messages;
+
     const reqPayload = {
-      messages,
+      messages: effectiveMessages,
       temperature,
       max_tokens: maxTokens,
       stream: true,
-      ...(loaded.modelId.startsWith('Qwen3') ? { extra_body: { enable_thinking: false } } : {}),
+      ...(isQwen3 ? { extra_body: { enable_thinking: false } } : {}),
     };
 
     const chunks = await loaded.engine.chat.completions.create(reqPayload);

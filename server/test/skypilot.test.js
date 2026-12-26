@@ -52,15 +52,22 @@ import {
 import {
   parseWeeklyVerdictsJson,
   parseRegionalBriefJson,
+  parseSiteGuideEnrichmentJson,
   ChatRequestBodySchema,
 } from '../schemas/contracts.js';
 import {
   getCatalogStats,
   findCatalogSitesNearby,
+  findCatalogSiteByIdOrCoords,
+  getSiteGuide,
+  formatSiteGuideForPrompt,
   searchCatalogSites,
   tokenizeQuery,
 } from '../services/siteCatalog.js';
-import { parseWindArcToDirections } from '../../scripts/import-kmz.mjs';
+import {
+  parseWindArcToDirections,
+  extractRichDescriptionMetadata,
+} from '../../scripts/import-kmz.mjs';
 
 describe('windUtils domain rules', () => {
   it('converts degrees (including negative & >360) to 8-point cardinal directions accurately', () => {
@@ -646,6 +653,7 @@ describe('Express API Route Contracts (live ephemeral server)', () => {
     assert.equal(body.status, 'ok');
     assert.ok(body.catalogCount >= 2000, `Expected catalogCount >= 2000, got ${body.catalogCount}`);
     assert.ok(body.catalogWindVerified >= 2000, `Expected catalogWindVerified >= 2000, got ${body.catalogWindVerified}`);
+    assert.ok(body.guideCount >= 2000, `Expected guideCount >= 2000, got ${body.guideCount}`);
   });
 
   it('GET /api/search resolves multi-launch sites (Ed Levin 300/600/1750) instantly from local catalog', async () => {
@@ -815,5 +823,74 @@ describe('KMZ wind arc parser & local verified siteCatalog', () => {
     assert.ok(sfBay.every((s) => s.siteTypes?.paragliding !== false), 'HG-only sites should be filtered by default');
     assert.ok(sfBay.some((s) => s.name === 'Fort Funston'), 'Curated Fort Funston PG override must remain available');
     assert.ok(elapsedMs < 50, `Expected fast local spatial lookup (<50ms), took ${elapsedMs.toFixed(2)}ms`);
+
+    // Regression: 40mi (65km) around Oakland/Alameda MUST include Ed Levin & Mission Peak (not truncated by Mussel Rock sub-launches!)
+    const bay40mi = findCatalogSitesNearby({ lat: 37.765, lng: -122.24, distanceKm: 65, limit: 60 });
+    assert.ok(bay40mi.some((s) => /ed levin/i.test(s.name)), 'Expected Ed Levin inside 40mi Bay Area radius');
+    assert.ok(bay40mi.some((s) => /mission/i.test(s.name)), 'Expected Mission Peak inside 40mi Bay Area radius');
+
+    // Two-pass siteGroup diversity: even under a tight limit=20 inside 65km, distinct hills shouldn't be crowded out by 6 Mussel Rock sub-launches
+    const bayDiverse = findCatalogSitesNearby({ lat: 37.765, lng: -122.24, distanceKm: 65, limit: 20 });
+    const musselCount = bayDiverse.filter((s) => s.siteGroup === 'Mussel Rock').length;
+    assert.equal(musselCount, 1, `Expected 1 primary Mussel Rock launch under tight limit=20, got ${musselCount}`);
+    assert.ok(bayDiverse.some((s) => /mission/i.test(s.name)), 'Site-group diversity should surface Mission Peak even at limit=20');
+  });
+
+  it('extracts deterministic KMZ site metadata (favorableDirections, radio, access, record, clubUrl) and loads siteGuides lazily', () => {
+    const wswS = parseWindArcToDirections('WSW-S');
+    assert.deepEqual(wswS.favorableDirections, ['S', 'SW']);
+    assert.deepEqual(wswS.marginalDirections, ['W']);
+
+    const meta = extractRichDescriptionMetadata(
+      'H 343<br>rating 4/6<br>HD 185 m frequently used, road access, toplanding possible. Emergency frequency: 147.495 MHz. club: https://wingsofrogallo.org/ed-levin/<br><table><tr><td>Site record : <a>18.5&nbsp;km</a></td></tr></table><a href="http://www.paraglidingearth.com/index.php?site=6946">PGE</a><hr><p>last update 1/2023</p>'
+    );
+    assert.equal(meta.usage, 'frequent');
+    assert.equal(meta.accessType, 'road');
+    assert.equal(meta.topLanding, true);
+    assert.deepEqual(meta.radioFreqs, ['147.495 MHz']);
+    assert.equal(meta.siteRecordKm, 18.5);
+    assert.equal(meta.pgeSiteId, 6946);
+    assert.equal(meta.clubUrl, 'https://wingsofrogallo.org/ed-levin/');
+    assert.equal(meta.lastUpdated, '1/2023');
+
+    const edLevin600 = searchCatalogSites('Ed Levin 600', { limit: 1 }).results[0];
+    assert.ok(edLevin600?.id);
+    assert.ok(Array.isArray(edLevin600.favorableDirections) && edLevin600.favorableDirections.includes('SW'));
+    const byCoords = findCatalogSiteByIdOrCoords(null, edLevin600.lat, edLevin600.lng);
+    assert.equal(byCoords?.id, edLevin600.id);
+    const guide = getSiteGuide(edLevin600.id);
+    assert.ok(guide?.rawNotes?.length > 50);
+
+    const promptBlock = formatSiteGuideForPrompt(edLevin600, {
+      ...guide,
+      minRating: 'P3',
+      hazards: ['North bowl venturi rotor in W-SW'],
+      airspace: ['Class E ceiling 3000ft'],
+    });
+    assert.ok(promptBlock.includes('Min rating: P3'));
+    assert.ok(promptBlock.includes('North bowl venturi rotor'));
+    assert.ok(promptBlock.includes('Class E ceiling 3000ft'));
+  });
+
+  it('validates Phase 2 SiteGuideEnrichmentSchema strictly with Zod', () => {
+    const ok = parseSiteGuideEnrichmentJson(JSON.stringify({
+      minRating: 'p3',
+      idealWindMph: { min: 8, max: 16 },
+      launchSurface: 'dirt slope',
+      bestSeasons: ['Spring', 'Autumn', 'invalidSeason'],
+      xcPotential: 'regional',
+      hazards: ['Blow-back hazard behind spine'],
+      airspace: ['Class E surface'],
+      windNuances: 'Thermal cycles shift flow SW in afternoon.',
+      launchSummary: 'Walk-up dirt launch.',
+      lzSummary: 'Large open valley field.',
+    }));
+    assert.equal(ok.success, true);
+    assert.equal(ok.data.minRating, 'P3');
+    assert.deepEqual(ok.data.bestSeasons, ['spring', 'fall']);
+    assert.equal(ok.data.idealWindMph.max, 16);
+
+    const badJson = parseSiteGuideEnrichmentJson('{broken');
+    assert.equal(badJson.success, false);
   });
 });

@@ -3,6 +3,7 @@ import { getWeatherDeclaration, getWeather } from '../tools/getWeather.js';
 import { analyzeFlyingConditionsDeclaration, analyzeFlyingConditions } from '../tools/analyzeFlyingConditions.js';
 import { getGenAI } from '../utils/geminiClient.js';
 import { runWithSmartFallback, executeToolCall } from '../utils/aiClient.js';
+import { findCatalogSiteByIdOrCoords, getSiteGuide, formatSiteGuideForPrompt } from './siteCatalog.js';
 import { buildPilotProfilePromptBlock, formatSupportedWindDirections } from '../../shared/pilotProfile.js';
 
 const TURN_TIMEOUT_MS = 45_000; // Per-turn hard guard so streams can never hang indefinitely
@@ -62,13 +63,18 @@ export function buildContextStr(userLocation, pilotProfile = null) {
 
     if (userLocation.name || userLocation.altitude) {
         const supportedDirs = formatSupportedWindDirections(userLocation.windDirections);
+        const catalogSite = findCatalogSiteByIdOrCoords(userLocation.id, Number(userLocation.lat), Number(userLocation.lng));
+        const mergedSite = catalogSite ? { ...catalogSite, ...userLocation } : userLocation;
+        const localGuide = getSiteGuide(mergedSite.id);
+        const guideBlock = formatSiteGuideForPrompt(mergedSite, localGuide, 1000);
+
         let ctx = `\n\nThe user is currently analyzing the following paragliding site:
 Name: ${userLocation.name || 'Unknown'}
 Coordinates: lat=${userLocation.lat}, lng=${userLocation.lng}
 Altitude (Launch): ${userLocation.altitude ? userLocation.altitude + 'ft ASL' : 'Unknown'}
 Supported Launch Wind Directions: ${supportedDirs}
 Takeoff Notes: ${userLocation.description || 'None provided'}
-Site Type Flags: ${JSON.stringify(userLocation.siteTypes || {})}`;
+Site Type Flags: ${JSON.stringify(userLocation.siteTypes || {})}${guideBlock ? `\n${guideBlock}` : ''}`;
 
         if (userLocation.liveForecast) {
             const lf = userLocation.liveForecast;

@@ -11,6 +11,7 @@ import {
     scoreFlyingConditions,
 } from '../utils/windUtils.js';
 import { getAiWeeklyVerdicts } from '../services/aiVerdict.js';
+import { findCatalogSiteByIdOrCoords, getSiteGuide } from '../services/siteCatalog.js';
 import { parseCoordinates, parseAIRequestHeaders, parsePilotProfileHeader } from '../utils/validation.js';
 
 const router = express.Router();
@@ -80,7 +81,7 @@ router.get('/', async (req, res) => {
         ]);
         const weatherMs = Date.now() - t0;
 
-        const site = sites[0] || clientSite || {
+        const baseSite = sites[0] || clientSite || {
             name: `Site (${fLat.toFixed(2)}, ${fLng.toFixed(2)})`,
             lat: fLat,
             lng: fLng,
@@ -90,6 +91,10 @@ router.get('/', async (req, res) => {
             windDirectionsKnown: false,
             siteTypes: { paragliding: true, ridgeSoaring: true, thermaling: true },
         };
+        // Enrich with canonical local catalog metadata + lazy-loaded site guide dossier when matched
+        const catalogMatch = findCatalogSiteByIdOrCoords(req.query.siteId || baseSite.id, baseSite.lat, baseSite.lng);
+        const site = catalogMatch ? { ...catalogMatch, ...baseSite, id: catalogMatch.id, windDirections: baseSite.windDirectionsKnown ? baseSite.windDirections : catalogMatch.windDirections } : baseSite;
+        const siteGuide = getSiteGuide(site.id);
         const windDirections = site?.windDirections || {};
         const windDirectionsKnown = site?.windDirectionsKnown !== false && Object.values(windDirections).some((v) => Number(v) >= 1);
 
@@ -290,7 +295,7 @@ router.get('/', async (req, res) => {
         // Fast path (`?skipAi=1`): return weather, charts, and soaring metrics in ~250ms while
         // the client fetches the AI verdict asynchronously via `POST /api/forecast/verdict`.
         const aiVerdicts = (!shouldSkipAi && site && apiKey && provider !== 'webai')
-            ? await getAiWeeklyVerdicts(site, rawWeather, apiKey, pilotProfile, provider, preferredModel)
+            ? await getAiWeeklyVerdicts(site, rawWeather, apiKey, pilotProfile, provider, preferredModel, null, siteGuide)
             : null;
         const llmMs = aiVerdicts ? (Date.now() - tLlm) : 0;
 
@@ -304,15 +309,35 @@ router.get('/', async (req, res) => {
         res.setHeader('Server-Timing', `weather;dur=${weatherMs}${llmMs ? `, llm;dur=${llmMs}` : ''}`);
         res.json({
             site: site ? {
+                id: site.id,
                 name: site.name,
+                siteGroup: site.siteGroup,
+                launchName: site.launchName,
                 description: site.description,
+                windArc: site.windArc,
+                favorableDirections: site.favorableDirections,
+                marginalDirections: site.marginalDirections,
                 windDirections: site.windDirections,
                 windDirectionsKnown,
                 lat: site.lat,
                 lng: site.lng,
                 altitude: site.altitude,
+                verticalDropFt: site.verticalDropFt,
+                nearestLz: site.nearestLz,
+                region: site.region,
+                country: site.country,
+                siteRating: site.siteRating,
+                flightCount: site.flightCount,
+                siteRecordKm: site.siteRecordKm,
+                usage: site.usage,
+                accessType: site.accessType,
+                topLanding: site.topLanding,
+                radioFreqs: site.radioFreqs,
+                clubUrl: site.clubUrl,
+                lastUpdated: site.lastUpdated,
                 siteTypes: site.siteTypes,
             } : null,
+            siteGuide: siteGuide || null,
             current: rawWeather.current,
             today,
             days,
@@ -347,14 +372,18 @@ router.post('/verdict', async (req, res) => {
 
     try {
         const t0 = Date.now();
+        const catalogMatch = findCatalogSiteByIdOrCoords(site.id, Number(site.lat), Number(site.lng));
+        const enrichedSite = catalogMatch ? { ...catalogMatch, ...site, id: catalogMatch.id } : site;
+        const siteGuide = getSiteGuide(enrichedSite.id);
         const aiVerdicts = await getAiWeeklyVerdicts(
-            site,
+            enrichedSite,
             null,
             apiKey,
             pilotProfile,
             provider,
             preferredModel,
-            days
+            days,
+            siteGuide
         );
         const targetToday = today || days[0]?.date || new Date().toISOString().slice(0, 10);
         const aiVerdict = aiVerdicts?.[targetToday] || Object.values(aiVerdicts || {})[0] || null;

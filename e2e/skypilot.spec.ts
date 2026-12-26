@@ -348,4 +348,82 @@ test.describe('SkyPilot Core UI & Regression Suite', () => {
         expect(consoleErrors).toEqual([]);
         expect(pageErrors).toEqual([]);
     });
+
+    test('Search -> Select (keyboard Enter) opens multi-launch SiteForecast & Local Site Dossier cleanly', async ({ page }) => {
+        await page.setViewportSize({ width: 1440, height: 900 });
+        const { consoleErrors, pageErrors } = await setupAppPage(page);
+
+        const edLevin600 = {
+            id: 'pgs_37.4614_-121.8599',
+            name: 'Ed Levin · 600, CA',
+            siteGroup: 'Ed Levin',
+            launchName: '600',
+            lat: 37.46137,
+            lng: -121.85987,
+            altitude: 1115,
+            verticalDropFt: 607,
+            region: 'CA',
+            windArc: 'W-S',
+            windDirectionsKnown: true,
+            favorableDirections: ['S', 'SW', 'W'],
+            windDirections: { N: 0, NE: 0, E: 0, SE: 0, S: 2, SW: 2, W: 2, NW: 0 },
+            siteRecordKm: 10.2,
+            topLanding: true,
+            radioFreqs: ['147.495 MHz'],
+            siteTypes: { paragliding: true, thermaling: true, ridgeSoaring: false },
+        };
+
+        await page.route('**/api/search*', (route) =>
+            route.fulfill({
+                status: 200,
+                contentType: 'application/json',
+                body: JSON.stringify({
+                    query: 'Ed Levin 600',
+                    source: 'catalog',
+                    results: [edLevin600],
+                }),
+            })
+        );
+
+        await page.route(/\/api\/forecast(\?|$)/, (route) => {
+            const url = new URL(route.request().url());
+            if (url.searchParams.get('siteName')?.includes('Ed Levin')) {
+                return route.fulfill({
+                    status: 200,
+                    contentType: 'application/json',
+                    body: JSON.stringify({
+                        ...MOCK_FORECAST_PAYLOAD,
+                        site: edLevin600,
+                        siteGuide: {
+                            rawNotes: 'Ed Levin is open to pilots of all levels. Watch afternoon thermal gusts near the 600 spine.',
+                            minRating: 'P2',
+                            hazards: ['Strong afternoon valley wind compression near 600 spine'],
+                        },
+                        aiVerdict: null,
+                        aiVerdicts: null,
+                    }),
+                });
+            }
+            return route.continue();
+        });
+
+        await page.goto('/');
+        const searchInput = page.getByPlaceholder('Search PG Site...');
+        await searchInput.fill('Ed Levin 600');
+        await expect(page.getByText('Ed Levin · 600, CA')).toBeVisible();
+        await expect(page.getByText('W-S')).toBeVisible();
+
+        // Select via keyboard Enter
+        await searchInput.press('Enter');
+
+        // Forecast drawer opens for Ed Levin · 600 with Site Dossier & Hazards
+        await expect(page.getByRole('heading', { name: 'Ed Levin · 600, CA' })).toBeVisible();
+        await expect(page.getByText('Local Site Dossier & Safety Beta')).toBeVisible();
+        await expect(page.getByText('147.495 MHz')).toBeVisible();
+        await expect(page.getByText('Top-landable')).toBeVisible();
+        await expect(page.getByText('Strong afternoon valley wind compression near 600 spine')).toBeVisible();
+
+        expect(consoleErrors).toEqual([]);
+        expect(pageErrors).toEqual([]);
+    });
 });

@@ -1,20 +1,25 @@
 #!/usr/bin/env node
 /**
- * SkyPilot Extendable KMZ Launch Catalog Importer (`npm run import:kmz -- <file.kmz>`)
+ * SkyPilot Extendable KMZ Launch Catalog & Site Guide Importer (`npm run import:kmz -- <file.kmz>`)
  *
  * Parses ParaglidingSpots.com `.kmz` (or `.kml`) regional/world archives into SkyPilot's
- * normalized local database (`server/data/sitesCatalog.json`), preserving:
- * - Granular sub-launches (e.g., Ed Levin 300 / 600 / 1750, Mussel Rock Walker's / Lemmings / Tomcat)
- * - Exact 16-point compass wind arcs (`windArc`) mapped cleanly onto 8-point `windDirections` (0/1/2)
- * - Launch elevation (ft ASL), site type flags (TO/TOC/TOW/TH/-HG), region, rating, clean notes
- * - Automatic nearest Landing Zone (`nearestLz`) matching & vertical drop (`verticalDropFt`)
- *
- * Non-destructive & extendable: running again with another regional KMZ (e.g. Europe, Asia, World)
- * merges cleanly with existing sites in `server/data/sitesCatalog.json` and curated overrides.
+ * two-tier local database:
+ *  1. `server/data/sitesCatalog.json` — compact spatial + search index (~1.5-2 MB):
+ *     - Granular sub-launches (e.g., Ed Levin 300 / 600 / 1750, Mussel Rock Walker's / Lemmings / Tomcat)
+ *     - Exact 16-point compass wind arcs (`windArc`) + 8-point `windDirections` (0/1/2)
+ *       + explicit `favorableDirections` & `marginalDirections` arrays
+ *     - Elevation (ft ASL), vertical drop (`verticalDropFt`) from nearest LZ, site type flags,
+ *       site rating, flight count, XC site record (`siteRecordKm`), usage, access type,
+ *       top-landing flag, VHF/USHPA radio frequencies (`radioFreqs`), club URL, PGE/PGS IDs
+ *  2. `server/data/siteGuides.json` — lazy-loaded rich site guide dossier keyed by `site.id`:
+ *     - Full cleaned pilot notes (launch beta, LZ notes, blow-back/rotor/airspace warnings, XC routes)
+ *     - SHA-256 `sourceHash` so Phase 2 (`npm run enrich:sites`) only calls Gemini on new/changed guides
+ *     - Non-destructively preserves existing AI-enriched safety fields when `sourceHash` matches
  */
 
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
@@ -22,6 +27,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
 const FALLBACK_PATH = path.join(ROOT, 'server/data/fallbackSites.json');
 const CATALOG_PATH = path.join(ROOT, 'server/data/sitesCatalog.json');
+const GUIDES_PATH = path.join(ROOT, 'server/data/siteGuides.json');
 
 const COMPASS_16 = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'];
 const COMPASS_8 = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
@@ -39,16 +45,24 @@ function haversineKm(lat1, lng1, lat2, lng2) {
 /**
  * Convert a 16-point ParaglidingSpots wind orientation string such as:
  *   "W-SW", "WSW-SSW", "NW-NE", "NW-W, E-SE", "NNW-NNE", "SW", "ALL"
- * into SkyPilot's canonical 8-point `{ N, NE, E, SE, S, SW, W, NW }` (0 / 1 / 2) map.
+ * into SkyPilot's canonical 8-point `{ N, NE, E, SE, S, SW, W, NW }` (0 / 1 / 2) map
+ * plus explicit `favorableDirections` (`score === 2`) and `marginalDirections` (`score === 1`).
  */
 export function parseWindArcToDirections(rawArc = '') {
     const dirs = { N: 0, NE: 0, E: 0, SE: 0, S: 0, SW: 0, W: 0, NW: 0 };
     const clean = String(rawArc || '').toUpperCase().trim();
-    if (!clean) return { windDirections: {}, windDirectionsKnown: false };
+    if (!clean) {
+        return { windDirections: {}, windDirectionsKnown: false, favorableDirections: [], marginalDirections: [] };
+    }
 
     if (clean === 'ALL' || clean === '360' || clean.includes('ALL DIR')) {
         for (const c of COMPASS_8) dirs[c] = 2;
-        return { windDirections: dirs, windDirectionsKnown: true };
+        return {
+            windDirections: dirs,
+            windDirectionsKnown: true,
+            favorableDirections: [...COMPASS_8],
+            marginalDirections: [],
+        };
     }
 
     const mark16Index = (idx16, score = 2) => {
@@ -57,7 +71,6 @@ export function parseWindArcToDirections(rawArc = '') {
             const c8 = COMPASS_8[norm / 2];
             dirs[c8] = Math.max(dirs[c8], score);
         } else {
-            // Intermediate 16-point heading (e.g. WSW between SW and W)
             const left = COMPASS_8[((norm - 1) / 2) % 8];
             const right = COMPASS_8[((norm + 1) / 2) % 8];
             dirs[left] = Math.max(dirs[left], score);
@@ -80,7 +93,6 @@ export function parseWindArcToDirections(rawArc = '') {
             const startIdx = COMPASS_16.indexOf(parts[0]);
             const endIdx = COMPASS_16.indexOf(parts[parts.length - 1]);
             if (startIdx !== -1 && endIdx !== -1) {
-                // Sweep shortest arc between the two compass points (<= 180 deg = 8 steps)
                 const cwSteps = (endIdx - startIdx + 16) % 16;
                 const ccwSteps = (startIdx - endIdx + 16) % 16;
                 const stepDir = cwSteps <= ccwSteps ? 1 : -1;
@@ -89,12 +101,11 @@ export function parseWindArcToDirections(rawArc = '') {
                 for (let step = 0; step <= totalSteps; step++) {
                     const idx16 = (startIdx + step * stepDir + 16) % 16;
                     const isEndpoint = step === 0 || step === totalSteps;
-                    // Intermediate 16-point endpoints on a wide arc mark outer neighbor as marginal (1)
-                    // while inner/exact cardinals are ideal (2).
                     if (isEndpoint && idx16 % 2 === 1 && totalSteps >= 2) {
-                        const prevStep = (idx16 - stepDir + 16) % 16;
-                        const inner8 = COMPASS_8[(prevStep / 2) % 8];
-                        const outerStep = (idx16 + stepDir + 16) % 16;
+                        const towardInside = step === 0 ? stepDir : -stepDir;
+                        const innerStep = (idx16 + towardInside + 16) % 16;
+                        const inner8 = COMPASS_8[(innerStep / 2) % 8];
+                        const outerStep = (idx16 - towardInside + 16) % 16;
                         const outer8 = COMPASS_8[(outerStep / 2) % 8];
                         dirs[inner8] = Math.max(dirs[inner8], 2);
                         dirs[outer8] = Math.max(dirs[outer8], 1);
@@ -107,9 +118,14 @@ export function parseWindArcToDirections(rawArc = '') {
         }
     }
 
+    const favorableDirections = parsedAny ? COMPASS_8.filter((c) => dirs[c] === 2) : [];
+    const marginalDirections = parsedAny ? COMPASS_8.filter((c) => dirs[c] === 1) : [];
+
     return {
         windDirections: parsedAny ? dirs : {},
         windDirectionsKnown: parsedAny,
+        favorableDirections,
+        marginalDirections,
     };
 }
 
@@ -123,19 +139,13 @@ function decodeHtmlEntities(str = '') {
         .replace(/&gt;/gi, '>')
         .replace(/&uuml;/g, 'ü')
         .replace(/&ouml;/g, 'ö')
-        .replace(/&auml;/g, 'ä');
+        .replace(/&auml;/g, 'ä')
+        .replace(/&deg;/gi, '°');
 }
 
-/**
- * Turn raw KMZ titles like:
- *   "TO (WSW-SW) Ed Levin_'1750', CA"  -> name: "Ed Levin · 1750, CA", siteGroup: "Ed Levin", launchName: "1750"
- *   "TO (W-S) Ed Levin_2_'600', CA"    -> name: "Ed Levin · 600, CA",  siteGroup: "Ed Levin", launchName: "600"
- *   "TOC (W-SW) Mussel Rock_Dumps_Walker's (Walker)" -> name: "Mussel Rock · Walker's (Dumps)"
- */
 function normalizeLaunchName(rawRemainder = '', prefix = 'TO') {
     let cleaned = decodeHtmlEntities(rawRemainder).trim();
 
-    // Extract trailing state/province code like ", CA" or ", UT"
     let regionSuffix = '';
     const stateMatch = cleaned.match(/,\s*([A-Z]{2,3})$/);
     if (stateMatch) {
@@ -143,22 +153,19 @@ function normalizeLaunchName(rawRemainder = '', prefix = 'TO') {
         cleaned = cleaned.slice(0, stateMatch.index).trim();
     }
 
-    // Split underscore-delimited hierarchy (`Site_SubLaunch` or `Site_2_'600'`)
     const rawParts = cleaned
         .split('_')
         .map((p) => p.replace(/^['"]+|['"]+$/g, '').trim())
         .filter(Boolean);
 
-    let siteGroup = rawParts[0] || cleaned;
+    const siteGroup = rawParts[0] || cleaned;
     let launchName = '';
 
     if (rawParts.length >= 2) {
-        // Drop purely numeric ordering artifacts like "_2_" or "_3_" when a descriptive launch name follows
         const tailParts = rawParts.slice(1).filter((p, idx, arr) => !(arr.length > 1 && /^\d{1,2}$/.test(p) && idx === 0));
         launchName = tailParts.join(' · ');
     }
 
-    // Add Training Hill marker cleanly when prefix is TH and not already stated
     if (prefix === 'TH' && !/training/i.test(cleaned)) {
         launchName = launchName ? `${launchName} (Training Hill)` : 'Training Hill';
     }
@@ -174,10 +181,19 @@ function normalizeLaunchName(rawRemainder = '', prefix = 'TO') {
     };
 }
 
-function extractDescriptionFields(descHtml = '') {
+/**
+ * Clean full human-readable pilot notes from a ParaglidingSpots KMZ HTML description.
+ * Strips `<script>`, `<style>`, photo galleries, XContest/Leonardo widgets, and footer attribution,
+ * while preserving launch beta, hazards, airspace rules, radio frequencies, and XC route notes.
+ */
+export function extractRichDescriptionMetadata(descHtml = '') {
     const altMatch = descHtml.match(/\bH\s+(\d{1,5})\b/);
     const altMeters = altMatch ? parseInt(altMatch[1], 10) : 0;
     const altitude = altMeters > 0 ? Math.round(altMeters * 3.28084) : 0;
+
+    const hdMatch = descHtml.match(/\bHD\s+(\d{1,5})\s*m?\b/i);
+    const hdMeters = hdMatch ? parseInt(hdMatch[1], 10) : 0;
+    const hdFeet = hdMeters > 0 ? Math.round(hdMeters * 3.28084) : 0;
 
     const ratingMatch = descHtml.match(/rating\s+(\d+)\/(\d+)/i);
     const siteRating = ratingMatch ? `${ratingMatch[1]}/${ratingMatch[2]}` : null;
@@ -191,18 +207,103 @@ function extractDescriptionFields(descHtml = '') {
     const flightsMatch = descHtml.match(/See flights near this point\s*\[\s*(\d+)\s*\]/i);
     const flightCount = flightsMatch ? parseInt(flightsMatch[1], 10) : 0;
 
-    // Extract clean pilot notes before the XContest link / HTML table bloat
+    const recordMatch = descHtml.match(/Site record\s*:\s*(?:<a[^>]*>)?\s*([\d.]+)\s*(?:&nbsp;|\s)*km/i);
+    const siteRecordKm = recordMatch ? Number(parseFloat(recordMatch[1]).toFixed(1)) : null;
+
+    const pgeMatch = descHtml.match(/paraglidingearth\.com\/(?:index\.php\?site=|en-html\/site\.php\?id=)(\d+)/i);
+    const pgeSiteId = pgeMatch ? parseInt(pgeMatch[1], 10) : null;
+
+    const pgsMatch = descHtml.match(/paraglidingspots\.com\/fb\.aspx\?id=(\d+)/i);
+    const pgsSiteId = pgsMatch ? parseInt(pgsMatch[1], 10) : null;
+
+    const updatedMatch = descHtml.match(/last update\s+(\d{1,2}\/\d{4})/i);
+    const lastUpdated = updatedMatch ? updatedMatch[1] : null;
+
+    const clubLinkMatch = descHtml.match(/Link to more information\s*:\s*<a\s+href=['"](https?:\/\/[^'"]+)['"]/i)
+        || descHtml.match(/\bclub\s*:\s*(?:<a\s+href=['"])?(https?:\/\/[^\s'"<>]+)/i);
+    const clubUrl = clubLinkMatch ? clubLinkMatch[1].replace(/[.,;)]+$/, '').trim() : null;
+
+    // Extract clean short summary (first block before links/tables)
     const beforeLinks = descHtml.split(/<a\s+href=|<table\b/i)[0] || '';
-    const noteLines = beforeLinks
+    const shortLines = beforeLinks
         .replace(/<br\s*\/?>/gi, '\n')
         .replace(/<[^>]+>/g, '')
         .split('\n')
         .map((l) => decodeHtmlEntities(l).trim())
         .filter((l) => l && !/^H\s+\d+$/i.test(l) && !/^rating\s+\d+\/\d+$/i.test(l) && !/^Update\s+\d/i.test(l));
+    const description = shortLines.join(' ').replace(/\s+/g, ' ').trim().slice(0, 280);
 
-    const description = noteLines.join(' ').replace(/\s+/g, ' ').trim().slice(0, 280);
+    // Extract full cleaned pilot guide across the ENTIRE description (excluding scripts/styles/photo/meta widgets/footer)
+    const stripped = descHtml
+        .replace(/<script\b[\s\S]*?<\/script>/gi, '')
+        .replace(/<style\b[\s\S]*?<\/style>/gi, '')
+        // Strip photo gallery tables (`pgsimg.com`) and Region/Leonardo metadata tables
+        .replace(/<table\b[^>]*>[\s\S]*?(?:pgsimg\.com|Region:|See flights near this point|windrose)[\s\S]*?<\/table>/gi, '\n')
+        // Strip XContest boilerplate links & PGE "More information" footer
+        .replace(/<a\b[^>]*>Direct link to www\.xcontest\.org flights<\/a>/gi, '')
+        .replace(/<center>[\s\S]*?More information on ParaglidingEarth[\s\S]*?<\/center>/gi, '')
+        // Strip footer coordinates & copyright
+        .replace(/<hr\s*\/?>[\s\S]*$/i, '')
+        .replace(/<br\s*\/?>/gi, '\n')
+        .replace(/<\/(?:p|div|li|tr|h[1-6])>/gi, '\n')
+        .replace(/<[^>]+>/g, ' ');
 
-    return { altitude, siteRating, region: regionRaw, countryName, flightCount, description };
+    const cleanedGuideLines = stripped
+        .split('\n')
+        .map((l) => decodeHtmlEntities(l).replace(/\s+/g, ' ').trim())
+        .filter((l) => (
+            l &&
+            !/^H\s+\d+$/i.test(l) &&
+            !/^rating\s+\d+\/\d+$/i.test(l) &&
+            !/^Update\s+\d/i.test(l) &&
+            !/^no further info found$/i.test(l)
+        ));
+
+    const rawNotes = cleanedGuideLines.join('\n').trim().slice(0, 4000);
+    const fullLower = `${description}\n${rawNotes}`.toLowerCase();
+
+    // Deterministic pilot metadata extraction (100% grounded in KMZ text)
+    let usage = null;
+    if (/\bfrequently used\b/.test(fullLower)) usage = 'frequent';
+    else if (/\bregularly used\b|\bcommonly used\b/.test(fullLower)) usage = 'regular';
+    else if (/\brarely used\b|\bseldom used\b|\boccasionally used\b/.test(fullLower)) usage = 'rare';
+
+    let accessType = null;
+    if (/\b4wd\b|\b4x4\b|\bhigh clearance\b/.test(fullLower)) accessType = '4wd';
+    else if (/\bcable\s*car\b|\bgondola\b|\bchair\s*lift\b|\bski\s*lift\b/.test(fullLower)) accessType = 'lift';
+    else if (/\broad access\b|\bdrive[- ]?up\b|\bshuttle\b|\bpaved road\b/.test(fullLower)) accessType = 'road';
+    else if (/\bhike[- ]?(?:and|&)[- ]?fly\b|\bhike[- ]?up\b|\bwalk[- ]?up\b|\bfoot access\b|\btrail\b/.test(fullLower)) accessType = 'hike';
+
+    let topLanding = null;
+    if (/\bno\s+top\s*-?\s*land|\btop\s*-?\s*landing\s+(?:not|impossible|prohibited|forbidden)/.test(fullLower)) {
+        topLanding = false;
+    } else if (/\btop\s*-?\s*land(?:ing)?\b/.test(fullLower)) {
+        topLanding = true;
+    }
+
+    // Extract VHF / 2m / USHPA radio frequencies (e.g. "147.495 MHz", "146.52 MHz", "151.925 MHz")
+    const freqMatches = [...`${description}\n${rawNotes}`.matchAll(/\b(1[3-7]\d\.\d{2,3})\s*(?:MHz|mhz)?\b/g)];
+    const radioFreqs = [...new Set(freqMatches.map((m) => `${m[1]} MHz`))].slice(0, 4);
+
+    return {
+        altitude,
+        hdFeet,
+        siteRating,
+        region: regionRaw,
+        countryName,
+        flightCount,
+        siteRecordKm,
+        pgeSiteId,
+        pgsSiteId,
+        lastUpdated,
+        clubUrl,
+        usage,
+        accessType,
+        topLanding,
+        radioFreqs,
+        description,
+        rawNotes,
+    };
 }
 
 function readKmlFromInput(inputPath) {
@@ -216,10 +317,15 @@ function readKmlFromInput(inputPath) {
     });
 }
 
+function computeSourceHash(text = '') {
+    return crypto.createHash('sha256').update(text).digest('hex').slice(0, 12);
+}
+
 function parseKmlSites(kmlText) {
     const placemarks = kmlText.match(/<(?:kml:)?Placemark\b[\s\S]*?<\/(?:kml:)?Placemark>/g) || [];
     const launches = [];
     const landingZones = [];
+    const guidesById = new Map();
 
     for (const pm of placemarks) {
         const nameMatch = pm.match(/<(?:kml:)?name>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/(?:kml:)?name>/);
@@ -234,9 +340,8 @@ function parseKmlSites(kmlText) {
         const lng = parseFloat(lngStr);
         if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
 
-        // Landing Zones (`LZ ...`)
         if (/^LZ(?:-HG)?\b/i.test(rawName)) {
-            const { altitude } = extractDescriptionFields(descHtml);
+            const { altitude } = extractRichDescriptionMetadata(descHtml);
             landingZones.push({
                 name: rawName.replace(/^LZ(?:-HG)?\s*/i, '').trim() || 'LZ',
                 lat: Number(lat.toFixed(5)),
@@ -246,58 +351,87 @@ function parseKmlSites(kmlText) {
             continue;
         }
 
-        // Launch sites: TO, TOC, TOW, TH (with optional -HG suffix) + explicit `(WIND_ARC)`
         const headerMatch = rawName.match(/^(TO[CW]?|TH)(-HG)?\s*\(([^)]+)\)\s*(.+)$/);
         if (!headerMatch) continue;
 
         const [, basePrefix, hgSuffix, windArcRaw, remainder] = headerMatch;
         const isHgOnly = Boolean(hgSuffix);
         const windArc = windArcRaw.trim();
-        const { windDirections, windDirectionsKnown } = parseWindArcToDirections(windArc);
+        const {
+            windDirections,
+            windDirectionsKnown,
+            favorableDirections,
+            marginalDirections,
+        } = parseWindArcToDirections(windArc);
         const { name, siteGroup, launchName, stateCode } = normalizeLaunchName(remainder, basePrefix);
-        const { altitude, siteRating, region, countryName, flightCount, description } = extractDescriptionFields(descHtml);
+        const meta = extractRichDescriptionMetadata(descHtml);
 
-        const descLower = `${description} ${rawName}`.toLowerCase();
+        const descLower = `${meta.description} ${rawName}`.toLowerCase();
         const isCoastal = basePrefix === 'TOC' || descLower.includes('soaring') || descLower.includes('coastal') || descLower.includes('dune');
-        const isThermal = basePrefix === 'TO' && (descLower.includes('thermal') || descLower.includes('xc') || altitude >= 900);
+        const isThermal = basePrefix === 'TO' && (descLower.includes('thermal') || descLower.includes('xc') || meta.altitude >= 900);
         const isWinch = basePrefix === 'TOW';
+        const isTrainingHill = basePrefix === 'TH' || /training\s*hill/i.test(descLower);
 
-        const countryCode = /usa|united states/i.test(countryName)
+        const countryCode = /usa|united states/i.test(meta.countryName)
             ? 'US'
-            : /canada/i.test(countryName)
+            : /canada/i.test(meta.countryName)
                 ? 'CA'
-                : /mexico/i.test(countryName)
+                : /mexico/i.test(meta.countryName)
                     ? 'MX'
-                    : (countryName.slice(0, 2).toUpperCase() || '');
+                    : (meta.countryName.slice(0, 2).toUpperCase() || '');
+
+        const id = `pgs_${lat.toFixed(4)}_${lng.toFixed(4)}`;
+        const hasGuide = meta.rawNotes.length >= 40;
+
+        if (hasGuide) {
+            guidesById.set(id, {
+                rawNotes: meta.rawNotes,
+                sourceHash: computeSourceHash(meta.rawNotes),
+            });
+        }
 
         launches.push({
-            id: `pgs_${lat.toFixed(4)}_${lng.toFixed(4)}`,
+            id,
             name,
             siteGroup,
             ...(launchName ? { launchName } : {}),
             lat: Number(lat.toFixed(5)),
             lng: Number(lng.toFixed(5)),
-            altitude,
+            altitude: meta.altitude,
+            ...(meta.hdFeet > 0 ? { verticalDropFt: meta.hdFeet } : {}),
             country: countryCode,
-            ...(region ? { region } : stateCode ? { region: stateCode } : {}),
-            description: description || `${basePrefix === 'TOC' ? 'Coastal soaring' : basePrefix === 'TH' ? 'Training hill' : 'Mountain'} launch site (ParaglidingSpots).`,
+            ...(meta.region ? { region: meta.region } : stateCode ? { region: stateCode } : {}),
+            description: meta.description || `${basePrefix === 'TOC' ? 'Coastal soaring' : basePrefix === 'TH' ? 'Training hill' : 'Mountain'} launch site (ParaglidingSpots).`,
             source: 'paraglidingspots',
             windArc,
             windDirectionsKnown,
+            favorableDirections,
+            ...(marginalDirections.length > 0 ? { marginalDirections } : {}),
             windDirections,
-            ...(siteRating ? { siteRating } : {}),
-            ...(flightCount > 0 ? { flightCount } : {}),
+            ...(meta.siteRating ? { siteRating: meta.siteRating } : {}),
+            ...(meta.flightCount > 0 ? { flightCount: meta.flightCount } : {}),
+            ...(meta.siteRecordKm != null ? { siteRecordKm: meta.siteRecordKm } : {}),
+            ...(meta.usage ? { usage: meta.usage } : {}),
+            ...(meta.accessType ? { accessType: meta.accessType } : {}),
+            ...(meta.topLanding !== null ? { topLanding: meta.topLanding } : {}),
+            ...(meta.radioFreqs.length > 0 ? { radioFreqs: meta.radioFreqs } : {}),
+            ...(meta.clubUrl ? { clubUrl: meta.clubUrl } : {}),
+            ...(meta.pgeSiteId ? { pgeSiteId: meta.pgeSiteId } : {}),
+            ...(meta.pgsSiteId ? { pgsSiteId: meta.pgsSiteId } : {}),
+            ...(meta.lastUpdated ? { lastUpdated: meta.lastUpdated } : {}),
+            ...(hasGuide ? { hasGuide: true } : {}),
             siteTypes: {
                 paragliding: !isHgOnly,
                 hanggliding: isHgOnly || descLower.includes('hangglid') || descLower.includes('hang glid'),
                 thermaling: isThermal,
-                ridgeSoaring: isCoastal || basePrefix === 'TH',
+                ridgeSoaring: isCoastal || isTrainingHill,
                 winch: isWinch,
+                ...(isTrainingHill ? { trainingHill: true } : {}),
             },
         });
     }
 
-    // Attach nearest LZ within 6 km to each launch (gives vertical drop & LZ coords for free!)
+    // Attach nearest LZ within 6 km to each launch
     for (const site of launches) {
         let bestLz = null;
         let bestDist = 6.0;
@@ -317,13 +451,13 @@ function parseKmlSites(kmlText) {
                 altitude: bestLz.altitude,
                 distanceKm: Number(bestDist.toFixed(2)),
             };
-            if (site.altitude > 0 && bestLz.altitude > 0 && site.altitude > bestLz.altitude) {
+            if (!site.verticalDropFt && site.altitude > 0 && bestLz.altitude > 0 && site.altitude > bestLz.altitude) {
                 site.verticalDropFt = site.altitude - bestLz.altitude;
             }
         }
     }
 
-    return { launches, landingZonesCount: landingZones.length };
+    return { launches, landingZonesCount: landingZones.length, guidesById };
 }
 
 function mergeCatalog(primaryLists) {
@@ -331,10 +465,14 @@ function mergeCatalog(primaryLists) {
     for (const list of primaryLists) {
         for (const site of list) {
             if (!site?.name || !Number.isFinite(site.lat) || !Number.isFinite(site.lng)) continue;
+            // Ensure favorableDirections & marginalDirections are populated even for curated/OSM sites
+            if (!Array.isArray(site.favorableDirections) && site.windDirections) {
+                site.favorableDirections = COMPASS_8.filter((c) => Number(site.windDirections[c]) === 2);
+                const marg = COMPASS_8.filter((c) => Number(site.windDirections[c]) === 1);
+                if (marg.length > 0) site.marginalDirections = marg;
+            }
             const dup = merged.some((m) => {
                 const distKm = haversineKm(m.lat, m.lng, site.lat, site.lng);
-                // Preserve distinct sub-launches (e.g. Ed Levin 300/600/1750, Mussel Rock Walker's/Lemmings)
-                // Only collapse when virtually identical spot (< 60m) OR identical name within 1.5 km
                 if (distKm < 0.06) return true;
                 if (m.name.toLowerCase() === site.name.toLowerCase() && distKm < 1.5) return true;
                 return false;
@@ -359,9 +497,9 @@ function main() {
 
     console.log(`[import-kmz] Reading ${path.basename(resolvedInput)}…`);
     const kmlText = readKmlFromInput(resolvedInput);
-    const { launches, landingZonesCount } = parseKmlSites(kmlText);
+    const { launches, landingZonesCount, guidesById } = parseKmlSites(kmlText);
     const verifiedCount = launches.filter((s) => s.windDirectionsKnown).length;
-    console.log(`[import-kmz] Parsed ${launches.length} launches (${verifiedCount} wind-verified) & ${landingZonesCount} landing zones.`);
+    console.log(`[import-kmz] Parsed ${launches.length} launches (${verifiedCount} wind-verified), ${landingZonesCount} LZs, & ${guidesById.size} site guides.`);
 
     const existing = fs.existsSync(CATALOG_PATH)
         ? (JSON.parse(fs.readFileSync(CATALOG_PATH, 'utf-8')).sites || [])
@@ -375,10 +513,7 @@ function main() {
         }))
         : [];
 
-    // Prefer granular KMZ launches over coarse generic duplicates for multi-launch hills (like Ed Levin / Mussel Rock),
-    // while keeping curated sites that aren't already represented by a nearby KMZ launch (e.g., Fort Funston PG flag, international spots).
     const filteredCurated = curated.filter((c) => {
-        // Keep Fort Funston curated override so PG pilots see it even though KMZ marks it TOC-HG
         if (/fort funston/i.test(c.name)) return true;
         const cLower = c.name.toLowerCase();
         const coveredByGranularKmz = launches.some((k) => {
@@ -394,16 +529,22 @@ function main() {
         return !coveredByGranularKmz;
     });
 
-    // Priority: Curated overrides (e.g., Fort Funston + non-overlapping international spots) -> Newly imported KMZ -> Existing non-curated catalog (OSM/Europe/PGE)
     const merged = mergeCatalog([filteredCurated, launches, existing]);
 
     const sourceCounts = {};
+    const fieldStats = { radio: 0, access: 0, record: 0, topLanding: 0, pgeId: 0, clubUrl: 0 };
     for (const s of merged) {
         const src = s.source || 'curated';
         sourceCounts[src] = (sourceCounts[src] || 0) + 1;
+        if (s.radioFreqs?.length) fieldStats.radio++;
+        if (s.accessType) fieldStats.access++;
+        if (s.siteRecordKm != null) fieldStats.record++;
+        if (s.topLanding !== undefined) fieldStats.topLanding++;
+        if (s.pgeSiteId) fieldStats.pgeId++;
+        if (s.clubUrl) fieldStats.clubUrl++;
     }
 
-    const output = {
+    const catalogOutput = {
         generatedAt: new Date().toISOString(),
         attribution: 'Launch catalog compiled from ParaglidingSpots.com (community non-profit), OpenStreetMap contributors (ODbL), ParaglidingEarth (CC BY-SA 3.0), and curated pilot records.',
         count: merged.length,
@@ -411,11 +552,39 @@ function main() {
         sites: merged,
     };
 
-    // Write compact JSON (no 2-space indent bloat -> keeps file size lean & startup instant!)
-    fs.writeFileSync(CATALOG_PATH, JSON.stringify(output), 'utf-8');
-    const sizeKb = Math.round(fs.statSync(CATALOG_PATH).size / 1024);
-    console.log(`✅ Wrote ${merged.length} launches (${sizeKb} KB) to ${path.relative(ROOT, CATALOG_PATH)}`);
+    fs.writeFileSync(CATALOG_PATH, JSON.stringify(catalogOutput), 'utf-8');
+    const catalogKb = Math.round(fs.statSync(CATALOG_PATH).size / 1024);
+
+    // Non-destructively merge `server/data/siteGuides.json`, preserving Phase 2 AI enrichments when sourceHash matches
+    const existingGuides = fs.existsSync(GUIDES_PATH)
+        ? (JSON.parse(fs.readFileSync(GUIDES_PATH, 'utf-8')).guides || {})
+        : {};
+
+    const mergedGuides = { ...existingGuides };
+    for (const [id, fresh] of guidesById.entries()) {
+        const prev = existingGuides[id];
+        if (prev && prev.sourceHash === fresh.sourceHash) {
+            mergedGuides[id] = { ...prev, rawNotes: fresh.rawNotes };
+        } else {
+            mergedGuides[id] = fresh;
+        }
+    }
+
+    const guideIds = Object.keys(mergedGuides);
+    const enrichedCount = guideIds.filter((id) => Boolean(mergedGuides[id]?.enrichedAt)).length;
+    const guidesOutput = {
+        generatedAt: new Date().toISOString(),
+        count: guideIds.length,
+        enrichedCount,
+        guides: mergedGuides,
+    };
+    fs.writeFileSync(GUIDES_PATH, JSON.stringify(guidesOutput), 'utf-8');
+    const guidesKb = Math.round(fs.statSync(GUIDES_PATH).size / 1024);
+
+    console.log(`✅ Wrote ${merged.length} launches (${catalogKb} KB) to ${path.relative(ROOT, CATALOG_PATH)}`);
+    console.log(`✅ Wrote ${guideIds.length} site guides (${guidesKb} KB, ${enrichedCount} AI-enriched) to ${path.relative(ROOT, GUIDES_PATH)}`);
     console.log('   Sources:', sourceCounts);
+    console.log('   Rich metadata:', fieldStats);
 }
 
 const isDirectRun = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
