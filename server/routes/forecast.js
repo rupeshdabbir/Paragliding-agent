@@ -44,10 +44,11 @@ router.get('/', async (req, res) => {
     const weatherLng = weatherCoords.error ? fLng : weatherCoords.lng;
 
     try {
+        const t0 = Date.now();
         // Parse optional client-supplied site metadata so forecast works even if site lookup degrades
         let clientSite = null;
         if (siteName) {
-            let parsedDirs = { N: 1, NE: 1, E: 1, SE: 1, S: 2, SW: 2, W: 2, NW: 2 };
+            let parsedDirs = {};
             let parsedTypes = { paragliding: true, ridgeSoaring: true };
             if (windDirs) {
                 try { parsedDirs = JSON.parse(windDirs); } catch { /* ignore */ }
@@ -55,6 +56,7 @@ router.get('/', async (req, res) => {
             if (siteTypes) {
                 try { parsedTypes = JSON.parse(siteTypes); } catch { /* ignore */ }
             }
+            const knownDirs = Object.values(parsedDirs || {}).some((v) => Number(v) >= 1);
             clientSite = {
                 name: siteName,
                 lat: fLat,
@@ -62,6 +64,7 @@ router.get('/', async (req, res) => {
                 altitude: siteAlt ? parseInt(siteAlt, 10) : 0,
                 description: siteDesc || '',
                 windDirections: parsedDirs,
+                windDirectionsKnown: knownDirs,
                 siteTypes: parsedTypes,
             };
         }
@@ -75,6 +78,7 @@ router.get('/', async (req, res) => {
                 }),
             getExtendedWeather(weatherLat, weatherLng, models),
         ]);
+        const weatherMs = Date.now() - t0;
 
         const site = sites[0] || clientSite || {
             name: `Site (${fLat.toFixed(2)}, ${fLng.toFixed(2)})`,
@@ -82,10 +86,12 @@ router.get('/', async (req, res) => {
             lng: fLng,
             altitude: 250,
             description: '',
-            windDirections: { N: 1, NE: 1, E: 1, SE: 1, S: 2, SW: 2, W: 2, NW: 2 },
+            windDirections: {},
+            windDirectionsKnown: false,
             siteTypes: { paragliding: true, ridgeSoaring: true, thermaling: true },
         };
         const windDirections = site?.windDirections || {};
+        const windDirectionsKnown = site?.windDirectionsKnown !== false && Object.values(windDirections).some((v) => Number(v) >= 1);
 
         const hourlyAnalysis = rawWeather.hourly.times.map((time, i) => {
             const windDir = rawWeather.hourly.windDirection10m[i] ?? 0;
@@ -124,6 +130,7 @@ router.get('/', async (req, res) => {
                 precipitation,
                 windShear,
                 thermal,
+                windDirectionsKnown,
             });
 
             return {
@@ -279,11 +286,13 @@ router.get('/', async (req, res) => {
         const pilotProfile = parsePilotProfileHeader(req);
         const shouldSkipAi = skipAi === '1' || skipAi === 'true';
 
+        const tLlm = Date.now();
         // Fast path (`?skipAi=1`): return weather, charts, and soaring metrics in ~250ms while
         // the client fetches the AI verdict asynchronously via `POST /api/forecast/verdict`.
         const aiVerdicts = (!shouldSkipAi && site && apiKey && provider !== 'webai')
             ? await getAiWeeklyVerdicts(site, rawWeather, apiKey, pilotProfile, provider, preferredModel)
             : null;
+        const llmMs = aiVerdicts ? (Date.now() - tLlm) : 0;
 
         // Derive today's date from Open-Meteo's site-local timestamp (not server UTC)
         const today =
@@ -292,11 +301,13 @@ router.get('/', async (req, res) => {
             new Date().toISOString().slice(0, 10);
         const aiVerdict = aiVerdicts?.[today] || null;
 
+        res.setHeader('Server-Timing', `weather;dur=${weatherMs}${llmMs ? `, llm;dur=${llmMs}` : ''}`);
         res.json({
             site: site ? {
                 name: site.name,
                 description: site.description,
                 windDirections: site.windDirections,
+                windDirectionsKnown,
                 lat: site.lat,
                 lng: site.lng,
                 altitude: site.altitude,
@@ -335,6 +346,7 @@ router.post('/verdict', async (req, res) => {
     const pilotProfile = parsePilotProfileHeader(req);
 
     try {
+        const t0 = Date.now();
         const aiVerdicts = await getAiWeeklyVerdicts(
             site,
             null,
@@ -347,6 +359,7 @@ router.post('/verdict', async (req, res) => {
         const targetToday = today || days[0]?.date || new Date().toISOString().slice(0, 10);
         const aiVerdict = aiVerdicts?.[targetToday] || Object.values(aiVerdicts || {})[0] || null;
 
+        res.setHeader('Server-Timing', `llm;dur=${Date.now() - t0}`);
         res.json({ aiVerdict, aiVerdicts });
     } catch (err) {
         console.error('[forecast/verdict]', err.message);

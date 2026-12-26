@@ -31,6 +31,8 @@ function evaluateSiteWithWeather(site, weather) {
     const currentWindDeg = weather.current?.windDirection10m ?? 0;
     const currentWindDir = degreesToCardinal(currentWindDeg);
 
+    const windDirectionsKnown = site.windDirectionsKnown !== false && Object.values(site.windDirections || {}).some((v) => Number(v) >= 1);
+
     if (daylightIndices.length === 0) {
         const windCheck = isWindSpeedFlyable(weather.current?.windSpeed10m, weather.current?.windGusts, site.siteTypes);
         const windScore = getSiteWindScore(site.windDirections, currentWindDeg);
@@ -40,9 +42,11 @@ function evaluateSiteWithWeather(site, weather) {
             cloudCover: weather.current?.cloudCover ?? 0,
             visibility: weather.current?.visibility ?? 10000,
             precipitation: weather.current?.precipitation ?? 0,
+            windDirectionsKnown,
         });
         return {
             ...site,
+            windDirectionsKnown,
             rating: conditions.rating,
             windScore,
             currentWindMph,
@@ -91,6 +95,7 @@ function evaluateSiteWithWeather(site, weather) {
             precipitation,
             windShear,
             thermal,
+            windDirectionsKnown,
         });
 
         if (conditions.rating === 'GO') goCount++;
@@ -100,12 +105,13 @@ function evaluateSiteWithWeather(site, weather) {
     }
 
     let rating;
-    if (goCount === 0) rating = 'NO_GO';
+    if (goCount === 0) rating = windDirectionsKnown ? 'NO_GO' : 'MARGINAL';
     else if (goCount >= total * 0.5) rating = 'GO';
     else rating = 'MARGINAL';
 
     return {
         ...site,
+        windDirectionsKnown,
         rating,
         windScore: representativeWindScore,
         currentWindMph,
@@ -125,15 +131,19 @@ router.get('/', async (req, res) => {
     const limit = parseBoundedNumber(req.query.limit, 10, { min: 1, max: 50, integer: true });
 
     try {
+        const t0 = Date.now();
         const sites = await getSites({ lat: coords.lat, lng: coords.lng, distance, limit });
+        const sitesMs = Date.now() - t0;
 
         if (sites.length === 0) {
             const centerWeather = await getWeather({ lat: coords.lat, lng: coords.lng });
+            res.setHeader('Server-Timing', `sites;dur=${sitesMs}`);
             return res.json({ sites: [], weather: centerWeather.current });
         }
 
         // Batch per-site Open-Meteo weather in ONE HTTP request so coastal and inland
         // sites each get their own true local wind, shear, and rating.
+        const tw0 = Date.now();
         let perSiteWeather = [];
         try {
             perSiteWeather = await getBatchWeather(
@@ -145,12 +155,14 @@ router.get('/', async (req, res) => {
             const fallbackWeather = await getWeather({ lat: coords.lat, lng: coords.lng });
             perSiteWeather = sites.map(() => fallbackWeather);
         }
+        const weatherMs = Date.now() - tw0;
 
         const enriched = sites.map((site, idx) => {
             const siteWeather = perSiteWeather[idx] || perSiteWeather[0];
             return evaluateSiteWithWeather(site, siteWeather);
         });
 
+        res.setHeader('Server-Timing', `sites;dur=${sitesMs}, weather;dur=${weatherMs}`);
         res.json({
             sites: enriched,
             weather: perSiteWeather[0]?.current || null,

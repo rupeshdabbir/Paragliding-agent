@@ -252,12 +252,15 @@ export function scoreFlyingConditions({
   precipitation,
   windShear = null,
   thermal = null,
+  windDirectionsKnown = true,
 }) {
   const issues = [];
   const positives = [];
 
-  // Wind direction check
-  if (windScore === 0) {
+  // Wind direction check (NEVER rate GO when launch wind aspect is unverified!)
+  if (!windDirectionsKnown) {
+    issues.push('Launch wind directions unverified — confirm launch aspect locally before flying');
+  } else if (windScore === 0) {
     issues.push('Wind direction not suitable for this site');
   } else if (windScore === 1) {
     issues.push('Wind direction is marginal for this site');
@@ -324,12 +327,14 @@ export function scoreFlyingConditions({
     (i.includes('not suitable') && !windCheck.flyable)
   );
 
+  const effectiveWindScore = windDirectionsKnown ? windScore : 1;
+
   let rating;
-  if (criticalIssues.length > 0 || (!windCheck.flyable && windScore === 0)) {
+  if (criticalIssues.length > 0 || (!windCheck.flyable && effectiveWindScore === 0)) {
     rating = 'NO_GO';
-  } else if (issues.length >= 2 || windScore === 0 || !windCheck.flyable) {
+  } else if (issues.length >= 2 || effectiveWindScore === 0 || !windCheck.flyable) {
     rating = 'NO_GO';
-  } else if (issues.length === 1 || windScore === 1) {
+  } else if (issues.length === 1 || effectiveWindScore === 1 || !windDirectionsKnown) {
     rating = 'MARGINAL';
   } else {
     rating = 'GO';

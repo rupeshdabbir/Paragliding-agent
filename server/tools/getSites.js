@@ -5,11 +5,28 @@ import { dirname, join } from 'path';
 import { cache } from '../services/cache.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-let FALLBACK_SITES = [];
+let STATIC_CATALOG_SITES = [];
 try {
-    FALLBACK_SITES = JSON.parse(readFileSync(join(__dirname, '..', 'data', 'fallbackSites.json'), 'utf-8'));
-} catch (err) {
-    console.warn('[getSites] Could not load fallbackSites.json:', err.message);
+    const catalogPath = join(__dirname, '..', 'data', 'sitesCatalog.json');
+    const parsedCatalog = JSON.parse(readFileSync(catalogPath, 'utf-8'));
+    STATIC_CATALOG_SITES = Array.isArray(parsedCatalog?.sites) ? parsedCatalog.sites : [];
+} catch {
+    STATIC_CATALOG_SITES = [];
+}
+
+if (STATIC_CATALOG_SITES.length === 0) {
+    try {
+        STATIC_CATALOG_SITES = JSON.parse(readFileSync(join(__dirname, '..', 'data', 'fallbackSites.json'), 'utf-8'));
+    } catch (err) {
+        console.warn('[getSites] Could not load static site catalogs:', err.message);
+    }
+}
+
+const CARDINALS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+
+export function hasVerifiedWindDirections(dirs) {
+    if (!dirs || typeof dirs !== 'object') return false;
+    return CARDINALS.some((c) => Number(dirs[c]) >= 1);
 }
 
 export const getSitesDeclaration = {
@@ -47,6 +64,8 @@ export function haversineKm(lat1, lng1, lat2, lng2) {
 
 /**
  * Parse OSM wind direction tags into ParaglidingEarth's 0-2 cardinal map.
+ * SAFETY: Never fabricate wind directions for untagged launches (guessing S/SW/W/NW
+ * on an East-facing cliff could mark a lee-side rotor tailwind as GO!).
  */
 function parseOsmWindDirections(tags = {}) {
     const dirs = { N: 0, NE: 0, E: 0, SE: 0, S: 0, SW: 0, W: 0, NW: 0 };
@@ -74,77 +93,66 @@ function parseOsmWindDirections(tags = {}) {
         }
     }
 
-    // If OSM node doesn't list explicit wind directions, default common prevailing directions
-    // so the rule-based engine can still evaluate wind speed/gusts/weather rather than hard-blocking.
-    if (!foundExplicit) {
-        return { N: 1, NE: 1, E: 1, SE: 1, S: 2, SW: 2, W: 2, NW: 2 };
-    }
-    return dirs;
+    return {
+        windDirections: foundExplicit ? dirs : {},
+        windDirectionsKnown: foundExplicit,
+    };
 }
 
 /**
- * Tier 1: ParaglidingEarth GeoJSON API
+ * Tier 1 (Live): ParaglidingEarth GeoJSON API (single HTTPS request, fast 1.8s timeout)
  */
 async function fetchFromParaglidingEarth({ lat, lng, distance, limit }) {
-    const urls = [
-        'https://paragliding.earth/api/geojson/getAroundLatLngSites.php',
-        'http://www.paraglidingearth.com/api/geojson/getAroundLatLngSites.php',
-    ];
+    const url = 'https://paragliding.earth/api/geojson/getAroundLatLngSites.php';
     const params = { lat, lng, distance, limit, style: 'detailled' };
 
-    let lastError = null;
-    for (const url of urls) {
-        try {
-            const response = await axios.get(url, {
-                params,
-                headers: BROWSER_HEADERS,
-                timeout: 3500,
-            });
-            if (!response.data || !Array.isArray(response.data.features)) {
-                throw new Error('Invalid GeoJSON response from ParaglidingEarth');
-            }
-
-            return response.data.features.map(f => {
-                const p = f.properties || {};
-                const coords = f.geometry?.coordinates || [];
-                const siteLat = coords[1];
-                const siteLng = coords[0];
-                const distKm = p.distance != null
-                    ? parseInt(p.distance, 10)
-                    : Math.round(haversineKm(lat, lng, siteLat, siteLng));
-                return {
-                    name: p.name || 'Unnamed Site',
-                    lat: siteLat,
-                    lng: siteLng,
-                    altitude: Math.round(parseInt(p.takeoff_altitude || '0', 10) * 3.28084),
-                    description: p.takeoff_description || '',
-                    country: p.countryCode || '',
-                    distanceFromSearch: distKm,
-                    source: 'paraglidingearth',
-                    siteTypes: {
-                        paragliding: p.paragliding === '1' || p.paragliding === undefined,
-                        hanggliding: p.hanggliding === '1',
-                        thermaling: p.thermals === '1',
-                        ridgeSoaring: p.soaring === '1',
-                        winch: p.winch === '1',
-                    },
-                    windDirections: {
-                        N: parseInt(p.N || '0', 10),
-                        NE: parseInt(p.NE || '0', 10),
-                        E: parseInt(p.E || '0', 10),
-                        SE: parseInt(p.SE || '0', 10),
-                        S: parseInt(p.S || '0', 10),
-                        SW: parseInt(p.SW || '0', 10),
-                        W: parseInt(p.W || '0', 10),
-                        NW: parseInt(p.NW || '0', 10),
-                    },
-                };
-            });
-        } catch (err) {
-            lastError = err;
-        }
+    const response = await axios.get(url, {
+        params,
+        headers: BROWSER_HEADERS,
+        timeout: 1800,
+    });
+    if (!response.data || !Array.isArray(response.data.features)) {
+        throw new Error('Invalid GeoJSON response from ParaglidingEarth');
     }
-    throw lastError || new Error('ParaglidingEarth unreachable');
+
+    return response.data.features.map(f => {
+        const p = f.properties || {};
+        const coords = f.geometry?.coordinates || [];
+        const siteLat = coords[1];
+        const siteLng = coords[0];
+        const distKm = p.distance != null
+            ? parseInt(p.distance, 10)
+            : Math.round(haversineKm(lat, lng, siteLat, siteLng));
+        const windDirections = {
+            N: parseInt(p.N || '0', 10),
+            NE: parseInt(p.NE || '0', 10),
+            E: parseInt(p.E || '0', 10),
+            SE: parseInt(p.SE || '0', 10),
+            S: parseInt(p.S || '0', 10),
+            SW: parseInt(p.SW || '0', 10),
+            W: parseInt(p.W || '0', 10),
+            NW: parseInt(p.NW || '0', 10),
+        };
+        return {
+            name: p.name || 'Unnamed Site',
+            lat: siteLat,
+            lng: siteLng,
+            altitude: Math.round(parseInt(p.takeoff_altitude || '0', 10) * 3.28084),
+            description: p.takeoff_description || '',
+            country: p.countryCode || '',
+            distanceFromSearch: distKm,
+            source: 'paraglidingearth',
+            windDirectionsKnown: hasVerifiedWindDirections(windDirections),
+            siteTypes: {
+                paragliding: p.paragliding === '1' || p.paragliding === undefined,
+                hanggliding: p.hanggliding === '1',
+                thermaling: p.thermals === '1',
+                ridgeSoaring: p.soaring === '1',
+                winch: p.winch === '1',
+            },
+            windDirections,
+        };
+    });
 }
 
 /**
@@ -194,6 +202,7 @@ async function fetchFromOverpass({ lat, lng, distance, limit }) {
 
         const distKm = Math.round(haversineKm(lat, lng, siteLat, siteLng));
 
+        const parsedWind = parseOsmWindDirections(tags);
         sites.push({
             name,
             lat: siteLat,
@@ -203,6 +212,7 @@ async function fetchFromOverpass({ lat, lng, distance, limit }) {
             country: tags['addr:country'] || '',
             distanceFromSearch: distKm,
             source: 'openstreetmap',
+            windDirectionsKnown: parsedWind.windDirectionsKnown,
             siteTypes: {
                 paragliding: tags['free_flying:paragliding'] !== 'no',
                 hanggliding: tags['free_flying:hanggliding'] === 'yes',
@@ -210,7 +220,7 @@ async function fetchFromOverpass({ lat, lng, distance, limit }) {
                 ridgeSoaring: tags['free_flying:soaring'] === 'yes' || altitudeFt <= 1200,
                 winch: tags['free_flying:winch'] === 'yes',
             },
-            windDirections: parseOsmWindDirections(tags),
+            windDirections: parsedWind.windDirections,
         });
     }
 
@@ -218,14 +228,15 @@ async function fetchFromOverpass({ lat, lng, distance, limit }) {
 }
 
 /**
- * Tier 3: Curated Static Fallback Dataset (filtered by Haversine distance)
+ * Instant Local Verified Catalog (compiled from curated + OSM wind-verified + ParaglidingEarth CC BY-SA)
  */
 export function getStaticFallbackSites({ lat, lng, distance = 50, limit = 10 }) {
-    return FALLBACK_SITES
+    return STATIC_CATALOG_SITES
         .map(site => ({
             ...site,
             distanceFromSearch: Math.round(haversineKm(lat, lng, site.lat, site.lng)),
-            source: 'curated',
+            source: site.source || 'curated',
+            windDirectionsKnown: site.windDirectionsKnown ?? hasVerifiedWindDirections(site.windDirections),
         }))
         .filter(site => site.distanceFromSearch <= Math.max(distance, 80))
         .sort((a, b) => a.distanceFromSearch - b.distanceFromSearch)
@@ -269,21 +280,34 @@ export async function getSites({ lat, lng, distance = 50, limit = 10 }) {
 
     const curatedNearby = getStaticFallbackSites({ lat: numLat, lng: numLng, distance: numDist, limit: numLimit });
 
-    // Tier 1: ParaglidingEarth (with 5-minute circuit breaker when PGE is 503/403)
+    // Fast path: if local verified catalog already covers this region well (>= 3 sites)
+    // and ParaglidingEarth is currently in cooldown, return in < 2ms with zero upstream stall!
+    if (curatedNearby.length >= 3 && Date.now() <= pgeCircuitOpenUntil) {
+        cache.setSites(numLat, numLng, numDist, curatedNearby);
+        return curatedNearby;
+    }
+
+    // Tier 1: ParaglidingEarth (single HTTPS URL, 1.8s timeout, 10-min circuit breaker on 503/403)
     if (Date.now() > pgeCircuitOpenUntil) {
         try {
             const pgeSites = await fetchFromParaglidingEarth({ lat: numLat, lng: numLng, distance: numDist, limit: numLimit });
             if (pgeSites.length > 0) {
-                cache.setSites(numLat, numLng, numDist, pgeSites);
-                return pgeSites;
+                const combined = mergeSites(pgeSites, curatedNearby, numLimit);
+                cache.setSites(numLat, numLng, numDist, combined);
+                return combined;
             }
         } catch (pgeErr) {
-            pgeCircuitOpenUntil = Date.now() + 5 * 60 * 1000;
-            console.warn(`[getSites] ParaglidingEarth unavailable (${pgeErr.message}). Falling back to OpenStreetMap Overpass + Curated catalog.`);
+            pgeCircuitOpenUntil = Date.now() + 10 * 60 * 1000;
+            console.warn(`[getSites] ParaglidingEarth unavailable (${pgeErr.message}). Falling back to local verified catalog + Overpass.`);
+            // If local verified catalog already has strong coverage, return immediately instead of waiting on Overpass!
+            if (curatedNearby.length >= 3) {
+                cache.setSites(numLat, numLng, numDist, curatedNearby);
+                return curatedNearby;
+            }
         }
     }
 
-    // Tier 2: OpenStreetMap Overpass API + Curated Merge (with 2-minute circuit breaker on timeout/502)
+    // Tier 2: OpenStreetMap Overpass API + Local Catalog Merge (for uncovered regions)
     if (Date.now() > overpassCircuitOpenUntil) {
         try {
             const osmSites = await fetchFromOverpass({ lat: numLat, lng: numLng, distance: numDist, limit: numLimit });
@@ -294,11 +318,11 @@ export async function getSites({ lat, lng, distance = 50, limit = 10 }) {
             }
         } catch (osmErr) {
             overpassCircuitOpenUntil = Date.now() + 2 * 60 * 1000;
-            console.warn(`[getSites] Overpass API fallback failed (${osmErr.message}). Using curated static catalog.`);
+            console.warn(`[getSites] Overpass API fallback failed (${osmErr.message}). Using local verified catalog.`);
         }
     }
 
-    // Tier 3: Curated Static Dataset
+    // Tier 3: Local Verified Catalog
     if (curatedNearby.length > 0) {
         cache.setSites(numLat, numLng, numDist, curatedNearby);
     }

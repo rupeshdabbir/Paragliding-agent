@@ -154,11 +154,11 @@ function buildGeminiConfig(modelName, systemInstruction, signal) {
         abortSignal: signal,
     };
 
-    // Gemini 4 / thinking-capable models default to HIGH thinking, which can take 45s+
-    // or exhaust output tokens during interactive tool chat. Use LOW thinking for snappy chat.
+    // Gemini 4 / thinking-capable models default to HIGH thinking, which adds 4-15s TTFT.
+    // Use MINIMAL thinking for snappy sub-second interactive streaming chat.
     const lower = String(modelName || '').toLowerCase();
     if (lower.includes('helium') || lower.includes('neon') || lower.includes('carbon') || lower.includes('hydrogen')) {
-        config.thinkingConfig = { thinkingLevel: 'low' };
+        config.thinkingConfig = { thinkingLevel: 'minimal' };
     }
 
     return config;

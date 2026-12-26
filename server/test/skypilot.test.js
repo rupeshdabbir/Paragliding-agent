@@ -160,6 +160,18 @@ describe('windUtils domain rules', () => {
       thermal: overdev,
     });
     assert.equal(capeNoGo.rating, 'NO_GO');
+
+    // SAFETY: Unverified launch wind directions must NEVER produce GO (cap at MARGINAL + explicit warning)
+    const unverifiedDir = scoreFlyingConditions({
+      windScore: 0,
+      windCheck,
+      cloudCover: 15,
+      visibility: 16000,
+      precipitation: 0,
+      windDirectionsKnown: false,
+    });
+    assert.equal(unverifiedDir.rating, 'MARGINAL');
+    assert.ok(unverifiedDir.issues.some((i) => i.toLowerCase().includes('unverified')));
   });
 
   it('computes angular diff, vertical wind shear, LCL cloudbase, and thermal quality accurately', () => {

@@ -235,6 +235,7 @@ test.describe('SkyPilot Core UI & Regression Suite', () => {
         await expect(page.getByRole('heading', { name: 'Mussel Rock (Daly City)' })).toBeVisible();
         await expect(page.getByText('Smooth 14 mph W coastal laminar flow').first()).toBeVisible();
         await expect(page.getByText('gemini-4-helium').first()).toBeVisible();
+        await expect(page.getByText('Launch Wind Sector', { exact: true })).toBeVisible();
         await expect(page.getByText('Wind Shear', { exact: true })).toBeVisible();
         await expect(page.getByText('Cloudbase (LCL)', { exact: true })).toBeVisible();
         await expect(page.getByText('Thermal Top', { exact: true })).toBeVisible();

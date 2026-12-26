@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { AlertTriangle, CheckCircle, XCircle, MinusCircle, RefreshCw, Sparkles, Key, Star } from 'lucide-react';
 import WindChart from './WindChart.jsx';
+import WindRose from './WindRose.jsx';
 import HourlyTimeline from './HourlyTimeline.jsx';
 import { FlyabilityBadge } from './FlyabilityBadge.jsx';
 import AiVerdictCard from './forecast/AiVerdictCard.jsx';
@@ -14,9 +15,39 @@ import { useAppConfig } from '../context/AppConfigContext.jsx';
 import { generateLocalWeeklyVerdicts } from '../services/aiOrchestrator.js';
 import { subscribeWebAiState } from '../services/webAiEngine.js';
 import { trackEvent } from '../utils/analytics.js';
+import { formatSupportedWindDirections, profileCacheKey } from '../../../shared/pilotProfile.js';
+
+const CLOUD_VERDICT_CACHE_PREFIX = 'skypilot_cloud_verdict_v1:';
+const CLOUD_VERDICT_TTL_MS = 2 * 60 * 60 * 1000; // 2 hours
+
+function readCloudVerdictCache(cacheKey) {
+    try {
+        const raw = localStorage.getItem(CLOUD_VERDICT_CACHE_PREFIX + cacheKey);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        if (Date.now() - (parsed.ts || 0) > CLOUD_VERDICT_TTL_MS) {
+            localStorage.removeItem(CLOUD_VERDICT_CACHE_PREFIX + cacheKey);
+            return null;
+        }
+        return parsed;
+    } catch {
+        return null;
+    }
+}
+
+function writeCloudVerdictCache(cacheKey, payload) {
+    try {
+        localStorage.setItem(
+            CLOUD_VERDICT_CACHE_PREFIX + cacheKey,
+            JSON.stringify({ ts: Date.now(), ...payload })
+        );
+    } catch {
+        // Ignore storage quota errors
+    }
+}
 
 export default function SiteForecast({ site, onVerdictReady, onForecastReady, isFavorite = false, onToggleFavorite }) {
-    const { hasKey, isWebAI, model: activeModel, configVersion, openSettings } = useAppConfig();
+    const { hasKey, isWebAI, provider: activeProvider, model: activeModel, configVersion, openSettings } = useAppConfig();
     const [forecast, setForecast] = useState(null);
     const [loading, setLoading] = useState(true);
     const [verdictLoading, setVerdictLoading] = useState(false);
@@ -119,6 +150,19 @@ export default function SiteForecast({ site, onVerdictReady, onForecastReady, is
                     .catch((err) => console.warn('[SiteForecast] WebAI local verdict fallback:', err.message))
                     .finally(() => { if (!controller.signal.aborted) setWebAiRunning(false); });
             } else if (hasKey && !isWebAI && data.days?.length > 0) {
+                let parsedProfile = null;
+                try { parsedProfile = pilotProfile ? JSON.parse(pilotProfile) : null; } catch { /* ignore */ }
+                const targetToday = data.today || data.days?.[0]?.date || '';
+                const vCacheKey = `${Number(site.lat).toFixed(3)},${Number(site.lng).toFixed(3)}:${targetToday}:${weatherModel}:${activeProvider}:${activeModel}:${profileCacheKey(parsedProfile)}`;
+
+                const cachedCloud = readCloudVerdictCache(vCacheKey);
+                if (cachedCloud?.aiVerdict && !cachedCloud.aiVerdict._fallback) {
+                    const hydratedVerdict = { ...cachedCloud.aiVerdict, _isCached: true, _cachedAt: cachedCloud.ts };
+                    setForecast((prev) => (prev ? { ...prev, aiVerdict: hydratedVerdict, aiVerdicts: cachedCloud.aiVerdicts } : prev));
+                    onVerdictReadyRef.current?.(hydratedVerdict, cachedCloud.aiVerdicts);
+                    return;
+                }
+
                 setVerdictLoading(true);
                 fetch('/api/forecast/verdict', {
                     method: 'POST',
@@ -140,13 +184,19 @@ export default function SiteForecast({ site, onVerdictReady, onForecastReady, is
                             dominantWindDirs: d.dominantWindDirs,
                             soaring: d.soaring,
                         })),
-                        today: data.today || data.days?.[0]?.date,
+                        today: targetToday,
                     }),
                 })
                     .then((vRes) => (vRes.ok ? vRes.json() : null))
                     .then((vData) => {
                         if (controller.signal.aborted || !vData) return;
                         if (vData.aiVerdicts || vData.aiVerdict) {
+                            if (vData.aiVerdict && !vData.aiVerdict._fallback) {
+                                writeCloudVerdictCache(vCacheKey, {
+                                    aiVerdict: vData.aiVerdict,
+                                    aiVerdicts: vData.aiVerdicts,
+                                });
+                            }
                             setForecast((prev) => (prev ? { ...prev, aiVerdict: vData.aiVerdict, aiVerdicts: vData.aiVerdicts } : prev));
                             onVerdictReadyRef.current?.(vData.aiVerdict, vData.aiVerdicts);
                         }
@@ -444,6 +494,45 @@ export default function SiteForecast({ site, onVerdictReady, onForecastReady, is
                                     );
                                 }
                                 return null;
+                            })()}
+
+                            {/* Launch Wind Rose & Verified Aspect */}
+                            {(() => {
+                                const effectiveSite = forecast?.site || site || {};
+                                const dirs = effectiveSite.windDirections || {};
+                                const dirsKnown = effectiveSite.windDirectionsKnown !== false && Object.values(dirs).some((v) => Number(v) >= 1);
+                                const currentDeg = forecast?.current?.windDirection10m ?? displayDay?.hours?.[0]?.windDirection ?? null;
+                                return (
+                                    <div style={{
+                                        display: 'flex', alignItems: 'center', gap: 14,
+                                        padding: '10px 14px', borderRadius: 14,
+                                        background: 'var(--color-surface-2)',
+                                        border: `1px solid ${dirsKnown ? 'var(--color-border-subtle)' : 'var(--color-rating-marginal-border)'}`,
+                                    }}>
+                                        <div style={{ flexShrink: 0 }}>
+                                            <WindRose windDirections={dirs} currentWindDeg={currentDeg} size={74} />
+                                        </div>
+                                        <div style={{ flex: 1, minWidth: 0 }}>
+                                            <div style={{ fontSize: '0.67rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.07em', color: 'var(--color-text-dim)', marginBottom: 4 }}>
+                                                Launch Wind Sector
+                                            </div>
+                                            {dirsKnown ? (
+                                                <>
+                                                    <div style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--color-text-heading)', lineHeight: 1.35 }}>
+                                                        Faces {formatSupportedWindDirections(dirs)}
+                                                    </div>
+                                                    <div style={{ fontSize: '0.68rem', color: 'var(--color-text-muted)', marginTop: 3 }}>
+                                                        Green = ideal · Amber = marginal · Arrow = current wind
+                                                    </div>
+                                                </>
+                                            ) : (
+                                                <div style={{ fontSize: '0.76rem', color: 'var(--color-marginal)', fontWeight: 600, lineHeight: 1.4 }}>
+                                                    ⚠️ Launch wind directions unverified for this pin — rating capped at Marginal until confirmed locally.
+                                                </div>
+                                            )}
+                                        </div>
+                                    </div>
+                                );
                             })()}
 
                             {/* Soaring & Wind Shear Cockpit Card */}

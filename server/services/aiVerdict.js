@@ -76,9 +76,9 @@ async function callJsonLLM(prompt, provider = 'gemini', apiKey = null, opts = {}
                 responseMimeType: 'application/json',
             };
             // Gemini 4 / thinking-capable models default to HIGH thinking (5-12s latency).
-            // Use LOW thinking for structured forecast verdicts -> ~1.5-2.5s!
+            // Use MINIMAL thinking for fast structured JSON verdicts (~1-2s).
             if (lower.includes('helium') || lower.includes('neon') || lower.includes('carbon') || lower.includes('hydrogen')) {
-                config.thinkingConfig = { thinkingLevel: 'low' };
+                config.thinkingConfig = { thinkingLevel: 'minimal' };
             }
 
             const result = await ai.models.generateContent({
@@ -258,39 +258,37 @@ export async function getAiWeeklyVerdicts(
         dates = Object.keys(hoursByDate).sort();
         weekSummary = dates.map((d) => buildDaySummary(hoursByDate[d], d)).join('\n');
     }
-    const windDirsSupported = formatSupportedWindDirections(site.windDirections);
+    const windDirsKnown = site?.windDirectionsKnown !== false && Object.values(site?.windDirections || {}).some((v) => Number(v) >= 1);
+    const windDirsSupported = windDirsKnown
+        ? formatSupportedWindDirections(site.windDirections)
+        : 'UNVERIFIED (launch aspect unknown — cap rating at MARGINAL and warn pilot to verify locally)';
     const pilotProfileBlock = buildPilotProfilePromptBlock(pilotProfile);
 
-    const prompt = `You are an expert paragliding safety analyst. Analyze the following 7-day weather forecast for a specific site and produce a structured flyability verdict for EACH day.${pilotProfileBlock}
+    const prompt = `You are an expert paragliding safety analyst. Produce concise, safety-first flyability verdicts for all ${dates.length} days.${pilotProfileBlock}
 
-SITE INFORMATION:
-- Name: ${site.name || 'Unknown'}
-- Launch Altitude: ${site.altitude > 0 ? `${site.altitude}ft ASL` : 'Unknown'}
-- Site Types registered: ${JSON.stringify(site.siteTypes || {})}
-- Takeoff Notes: ${site.description || 'None'}
-- Supported wind directions: ${windDirsSupported}
+SITE: ${site.name || 'Unknown'} | Alt: ${site.altitude > 0 ? `${site.altitude}ft ASL` : 'Unknown'} | Types: ${JSON.stringify(site.siteTypes || {})} | Supported launch winds: ${windDirsSupported}
+Notes: ${(site.description || 'None').slice(0, 220)}
 
-7-DAY WEATHER SUMMARY (daylight hours, 6am-8pm):
+FORECAST (daylight 6am-8pm):
 ${weekSummary}
 
-ANALYSIS TASK:
-For each day listed above:
-1. Determine the SITE MODE for that day — even if registered as "thermaling", assess whether that day's actual conditions support thermaling (needs heat + instability + light winds), ridge soaring (needs steady 10-25 mph from a supported direction), or just a sled ride (any direction, light winds, short flight).
-2. Give a GO/MARGINAL/NO_GO rating.
-3. Identify the best flight window if any (e.g. "1pm-3pm").
+RULES:
+- Days 1-2 (first two dates): concise 1-2 sentence reasoning (mention wind speed, gusts/spread, direction alignment, shear/cloudbase if notable) + 0-2 short safetyNotes.
+- Days 3-7: keep reasoning to ONE ultra-short sentence (<14 words) and empty safetyNotes [] to stay fast.
+- If supported launch winds are UNVERIFIED, NEVER output rating "GO" (use "MARGINAL" or "NO_GO") and note unverified launch aspect.
 
-Respond with ONLY a valid JSON object (no markdown, no backticks) with this exact structure:
+Respond with ONLY valid JSON (no markdown):
 {
   "days": [
     {
       "date": "YYYY-MM-DD",
       "siteMode": "thermaling" | "ridgeSoaring" | "sledRide" | "mixed" | "noFly",
-      "siteModeLabel": "Human-readable label e.g. 'Sled Ride Day'",
+      "siteModeLabel": "e.g. Ridge Soaring Day",
       "rating": "GO" | "MARGINAL" | "NO_GO",
       "confidence": "high" | "medium" | "low",
-      "headline": "One punchy sentence",
-      "reasoning": "1-3 sentences",
-      "bestWindow": "e.g. '1pm-3pm' or null",
+      "headline": "Short 6-10 word summary",
+      "reasoning": "1-2 sentences (Days 1-2) or <14 words (Days 3-7)",
+      "bestWindow": "e.g. 1pm-3pm or null",
       "safetyNotes": []
     }
   ]

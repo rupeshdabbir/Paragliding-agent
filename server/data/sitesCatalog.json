@@ -1,0 +1,4840 @@
+{
+  "generatedAt": "2026-12-26T03:53:41.187Z",
+  "attribution": "Launch data compiled from curated pilot records, OpenStreetMap contributors (ODbL), and ParaglidingEarth (CC BY-SA 3.0) when available.",
+  "count": 179,
+  "sites": [
+    {
+      "name": "Mussel Rock (The Dumps)",
+      "lat": 37.6672,
+      "lng": -122.4943,
+      "altitude": 180,
+      "country": "US",
+      "description": "Premier Bay Area coastal ridge soaring site in Daly City. Walk north from the parking lot to Walkers, Lemmings, Tomcat, or Jungle launches. Watch for rotor behind cliffs and high tide.",
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": true,
+        "thermaling": false,
+        "ridgeSoaring": true,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 0,
+        "SW": 1,
+        "W": 2,
+        "NW": 2
+      },
+      "source": "curated",
+      "windDirectionsKnown": true
+    },
+    {
+      "name": "Fort Funston",
+      "lat": 37.7138,
+      "lng": -122.5029,
+      "altitude": 165,
+      "country": "US",
+      "description": "Iconic San Francisco coastal bluff site supporting hang gliding and paragliding. Smooth laminar Pacific marine layer winds.",
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": true,
+        "thermaling": false,
+        "ridgeSoaring": true,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 0,
+        "SW": 2,
+        "W": 2,
+        "NW": 1
+      },
+      "source": "curated",
+      "windDirectionsKnown": true
+    },
+    {
+      "name": "Mount Tamalpais",
+      "lat": 37.9085,
+      "lng": -122.6205,
+      "altitude": 1950,
+      "country": "US",
+      "description": "Scenic mountain launch north of the Golden Gate Bridge with views of the Pacific and SF Bay. Landing at Stinson Beach.",
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": true,
+        "thermaling": true,
+        "ridgeSoaring": true,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 1,
+        "SW": 2,
+        "W": 2,
+        "NW": 1
+      },
+      "source": "curated",
+      "windDirectionsKnown": true
+    },
+    {
+      "name": "Ed Levin County Park",
+      "lat": 37.4565,
+      "lng": -121.8558,
+      "altitude": 1750,
+      "country": "US",
+      "description": "Classic South Bay training hill and high launch (300ft, 600ft, and 1750ft Monument Peak) in Milpitas. Great for thermaling and ridge soaring.",
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": true,
+        "thermaling": true,
+        "ridgeSoaring": true,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 1,
+        "SW": 2,
+        "W": 2,
+        "NW": 2
+      },
+      "source": "curated",
+      "windDirectionsKnown": true
+    },
+    {
+      "name": "Mission Peak",
+      "lat": 37.5126,
+      "lng": -121.8805,
+      "altitude": 2150,
+      "country": "US",
+      "description": "East Bay mountain launch in Fremont offering strong afternoon thermals and glass-off restitution flights.",
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": true,
+        "thermaling": true,
+        "ridgeSoaring": true,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 1,
+        "SW": 2,
+        "W": 2,
+        "NW": 1
+      },
+      "source": "curated",
+      "windDirectionsKnown": true
+    },
+    {
+      "name": "Blue Rock (Vallejo)",
+      "lat": 38.1583,
+      "lng": -122.1856,
+      "altitude": 1060,
+      "country": "US",
+      "description": "Grassy hillside launch above Lake Herman Road in Vallejo. Reliable afternoon Bay breeze soaring and thermals.",
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": true,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 1,
+        "SW": 2,
+        "W": 2,
+        "NW": 0
+      },
+      "source": "curated",
+      "windDirectionsKnown": true
+    },
+    {
+      "name": "Channing Hill (Benicia)",
+      "lat": 38.0672,
+      "lng": -122.1894,
+      "altitude": 320,
+      "country": "US",
+      "description": "Small coastal/strait ridge soaring site overlooking the Carquinez Strait.",
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": false,
+        "ridgeSoaring": true,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 1,
+        "SW": 2,
+        "W": 2,
+        "NW": 0
+      },
+      "source": "curated",
+      "windDirectionsKnown": true
+    },
+    {
+      "name": "Mount Diablo",
+      "lat": 37.8816,
+      "lng": -121.9142,
+      "altitude": 3849,
+      "country": "US",
+      "description": "High-altitude East Bay peak with strong XC thermal potential across the Central Valley.",
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": true,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 1,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 2,
+        "SW": 2,
+        "W": 2,
+        "NW": 2
+      },
+      "source": "curated",
+      "windDirectionsKnown": true
+    },
+    {
+      "name": "Waddell Creek",
+      "lat": 37.0955,
+      "lng": -122.2764,
+      "altitude": 520,
+      "country": "US",
+      "description": "Coastal bluff launch north of Santa Cruz overlooking Waddell Beach.",
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": false,
+        "ridgeSoaring": true,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 0,
+        "SW": 1,
+        "W": 2,
+        "NW": 2
+      },
+      "source": "curated",
+      "windDirectionsKnown": true
+    },
+    {
+      "name": "Marina State Beach",
+      "lat": 36.6975,
+      "lng": -121.8094,
+      "altitude": 95,
+      "country": "US",
+      "description": "Sand dune soaring site on Monterey Bay. Smooth sea breeze and forgiving sandy slopes.",
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": true,
+        "thermaling": false,
+        "ridgeSoaring": true,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 0,
+        "SW": 1,
+        "W": 2,
+        "NW": 2
+      },
+      "source": "curated",
+      "windDirectionsKnown": true
+    },
+    {
+      "name": "Torrey Pines Gliderport",
+      "lat": 32.8901,
+      "lng": -117.2521,
+      "altitude": 300,
+      "country": "US",
+      "description": "Historic coastal cliff soaring site in La Jolla, San Diego overlooking Black's Beach.",
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": true,
+        "thermaling": false,
+        "ridgeSoaring": true,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 0,
+        "SW": 1,
+        "W": 2,
+        "NW": 2
+      },
+      "source": "curated",
+      "windDirectionsKnown": true
+    },
+    {
+      "name": "Marshall Peak (Crestline / Andy Jackson Airpark)",
+      "lat": 34.2225,
+      "lng": -117.3119,
+      "altitude": 4050,
+      "country": "US",
+      "description": "World-class Southern California mountain thermal and evening glass-off site in San Bernardino.",
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": true,
+        "thermaling": true,
+        "ridgeSoaring": true,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 2,
+        "SW": 2,
+        "W": 1,
+        "NW": 0
+      },
+      "source": "curated",
+      "windDirectionsKnown": true
+    },
+    {
+      "name": "Santa Barbara (Elings Park & Parma)",
+      "lat": 34.4029,
+      "lng": -119.7294,
+      "altitude": 450,
+      "country": "US",
+      "description": "Famous training hill and coastal mountain flying hub in Santa Barbara.",
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": true,
+        "thermaling": true,
+        "ridgeSoaring": true,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 1,
+        "S": 2,
+        "SW": 2,
+        "W": 1,
+        "NW": 0
+      },
+      "source": "curated",
+      "windDirectionsKnown": true
+    },
+    {
+      "name": "Point of the Mountain (Flight Park South & North)",
+      "lat": 40.4533,
+      "lng": -111.9038,
+      "altitude": 4950,
+      "country": "US",
+      "description": "Legendary Utah ridge-soaring site in Draper/Lehi with morning south side and evening north side laminar winds.",
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": true,
+        "thermaling": true,
+        "ridgeSoaring": true,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 2,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 2,
+        "SW": 1,
+        "W": 0,
+        "NW": 1
+      },
+      "source": "curated",
+      "windDirectionsKnown": true
+    },
+    {
+      "name": "Tiger Mountain",
+      "lat": 47.4995,
+      "lng": -121.9922,
+      "altitude": 2440,
+      "country": "US",
+      "description": "Premier Pacific Northwest mountain thermal and XC site in Issaquah near Seattle.",
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": true,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 1,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 1,
+        "SW": 2,
+        "W": 2,
+        "NW": 2
+      },
+      "source": "curated",
+      "windDirectionsKnown": true
+    },
+    {
+      "name": "Woodrat Mountain",
+      "lat": 42.2289,
+      "lng": -123.0017,
+      "altitude": 3850,
+      "country": "US",
+      "description": "Iconic Applegate Valley site in Southern Oregon hosting national competitions.",
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": true,
+        "thermaling": true,
+        "ridgeSoaring": true,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 1,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 1,
+        "SW": 2,
+        "W": 2,
+        "NW": 2
+      },
+      "source": "curated",
+      "windDirectionsKnown": true
+    },
+    {
+      "name": "Lookout Mountain (Golden)",
+      "lat": 39.7478,
+      "lng": -105.2392,
+      "altitude": 7250,
+      "country": "US",
+      "description": "Front Range mountain thermal site overlooking Golden and Denver, Colorado.",
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": true,
+        "thermaling": true,
+        "ridgeSoaring": true,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 2,
+        "E": 2,
+        "SE": 1,
+        "S": 0,
+        "SW": 0,
+        "W": 0,
+        "NW": 0
+      },
+      "source": "curated",
+      "windDirectionsKnown": true
+    },
+    {
+      "name": "Annecy - Col de la Forclaz",
+      "lat": 45.8142,
+      "lng": 6.2464,
+      "altitude": 4100,
+      "country": "FR",
+      "description": "World-famous Alpine launch overlooking Lake Annecy with reliable valley breeze and XC routes.",
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": true,
+        "thermaling": true,
+        "ridgeSoaring": true,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 1,
+        "SW": 2,
+        "W": 2,
+        "NW": 2
+      },
+      "source": "curated",
+      "windDirectionsKnown": true
+    },
+    {
+      "name": "Oludeniz - Babadag",
+      "lat": 36.5292,
+      "lng": 29.1856,
+      "altitude": 6430,
+      "country": "TR",
+      "description": "High coastal mountain launch in Turkey famous for SIV and acro flights over the Blue Lagoon.",
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": true,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 2,
+        "NE": 1,
+        "E": 0,
+        "SE": 1,
+        "S": 2,
+        "SW": 2,
+        "W": 2,
+        "NW": 2
+      },
+      "source": "curated",
+      "windDirectionsKnown": true
+    },
+    {
+      "name": "Interlaken - Beatenberg (Amisbühl)",
+      "lat": 46.7119,
+      "lng": 7.8017,
+      "altitude": 4430,
+      "country": "CH",
+      "description": "Swiss Alps launch overlooking Interlaken, Lake Thun, and the Eiger-Mönch-Jungfrau massif.",
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": true,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 2,
+        "S": 2,
+        "SW": 2,
+        "W": 1,
+        "NW": 0
+      },
+      "source": "curated",
+      "windDirectionsKnown": true
+    },
+    {
+      "name": "Ed Levin 600 ft launch #3",
+      "lat": 37.46131,
+      "lng": -121.85979,
+      "altitude": 1148,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": true,
+        "thermaling": true,
+        "ridgeSoaring": true,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 2,
+        "SW": 0,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Ed Levin 300 ft launch",
+      "lat": 37.46106,
+      "lng": -121.86431,
+      "altitude": 869,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": true,
+        "thermaling": false,
+        "ridgeSoaring": true,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 2,
+        "SW": 0,
+        "W": 2,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Ed Levin 1750 ft launch #1",
+      "lat": 37.47563,
+      "lng": -121.86138,
+      "altitude": 2264,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": true,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 0,
+        "SW": 2,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Garlock",
+      "lat": 35.418,
+      "lng": -117.85,
+      "altitude": 0,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": false,
+        "ridgeSoaring": true,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 2,
+        "S": 2,
+        "SW": 0,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Ed Levin 40 ft training hill",
+      "lat": 37.45526,
+      "lng": -121.86693,
+      "altitude": 607,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": true,
+        "thermaling": false,
+        "ridgeSoaring": true,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 0,
+        "SW": 0,
+        "W": 0,
+        "NW": 2
+      }
+    },
+    {
+      "name": "Goat Peak PG Launch",
+      "lat": 48.61904,
+      "lng": -120.41213,
+      "altitude": 0,
+      "country": "",
+      "description": "Clearing in forest; enough space for 1 glider. Often strong valley winds.",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": false,
+        "ridgeSoaring": true,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 2,
+        "SW": 0,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Monroe Training Hill: North Launch",
+      "lat": 38.57671,
+      "lng": -112.12455,
+      "altitude": 5899,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 2,
+        "E": 0,
+        "SE": 0,
+        "S": 0,
+        "SW": 0,
+        "W": 0,
+        "NW": 2
+      }
+    },
+    {
+      "name": "Monroe Training Hill: West Launch",
+      "lat": 38.57176,
+      "lng": -112.12911,
+      "altitude": 5899,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 2,
+        "E": 0,
+        "SE": 2,
+        "S": 0,
+        "SW": 0,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Startplatz Kella-Berg",
+      "lat": 51.24297,
+      "lng": 10.07973,
+      "altitude": 1640,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 2,
+        "SW": 0,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Vzletišče Kuk",
+      "lat": 46.19527,
+      "lng": 13.61995,
+      "altitude": 4035,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 2,
+        "SW": 2,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Startowisko paralotniowe Dzikowiec",
+      "lat": 50.7206,
+      "lng": 16.21096,
+      "altitude": 2664,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 2,
+        "E": 0,
+        "SE": 0,
+        "S": 0,
+        "SW": 0,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Vzletišče Stol",
+      "lat": 46.27305,
+      "lng": 13.47334,
+      "altitude": 4593,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": true,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 2,
+        "S": 0,
+        "SW": 2,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Kobala takeoff",
+      "lat": 46.18099,
+      "lng": 13.77928,
+      "altitude": 3543,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 2,
+        "SE": 2,
+        "S": 0,
+        "SW": 2,
+        "W": 2,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Vzletišče Srednji vrh - Matajur",
+      "lat": 46.20892,
+      "lng": 13.56556,
+      "altitude": 4331,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 2,
+        "E": 2,
+        "SE": 0,
+        "S": 0,
+        "SW": 0,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Vzletišče Dobrča",
+      "lat": 46.37154,
+      "lng": 14.26229,
+      "altitude": 4035,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 2,
+        "SE": 0,
+        "S": 0,
+        "SW": 2,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Kriška gora",
+      "lat": 46.35159,
+      "lng": 14.33252,
+      "altitude": 4823,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 2,
+        "S": 0,
+        "SW": 2,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Ambrož, zgornja poseka",
+      "lat": 46.28183,
+      "lng": 14.52482,
+      "altitude": 4331,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 2,
+        "SW": 0,
+        "W": 2,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Parkplatz Startplatz Burgen-Veldenz",
+      "lat": 49.87377,
+      "lng": 7.01917,
+      "altitude": 0,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": false,
+        "ridgeSoaring": true,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 0,
+        "SW": 0,
+        "W": 0,
+        "NW": 2
+      }
+    },
+    {
+      "name": "Ozben - vzletišče",
+      "lat": 46.24959,
+      "lng": 13.60409,
+      "altitude": 2461,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 0,
+        "SW": 2,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Vedetta",
+      "lat": 45.88132,
+      "lng": 11.84141,
+      "altitude": 4843,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": true,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 2,
+        "S": 2,
+        "SW": 2,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Zaplata takeoff",
+      "lat": 46.3281,
+      "lng": 14.44133,
+      "altitude": 4232,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 2,
+        "S": 0,
+        "SW": 2,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Startplatz Pfullingen Wanne",
+      "lat": 48.44613,
+      "lng": 9.22748,
+      "altitude": 0,
+      "country": "",
+      "description": "Gleitschirmfliegen und Drachenfliegen",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": false,
+        "ridgeSoaring": true,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 2,
+        "NE": 2,
+        "E": 0,
+        "SE": 0,
+        "S": 0,
+        "SW": 0,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Startplatz Ebenerfeld",
+      "lat": 46.85277,
+      "lng": 12.79463,
+      "altitude": 0,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": true,
+        "thermaling": false,
+        "ridgeSoaring": true,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 2,
+        "SW": 2,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Decollo Passo Sella",
+      "lat": 46.50849,
+      "lng": 11.77164,
+      "altitude": 0,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": false,
+        "ridgeSoaring": true,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 2,
+        "SW": 2,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Decollo Col Rodella S",
+      "lat": 46.49408,
+      "lng": 11.74888,
+      "altitude": 0,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": false,
+        "ridgeSoaring": true,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 2,
+        "SW": 2,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Decollo Col Rodella E",
+      "lat": 46.49721,
+      "lng": 11.75318,
+      "altitude": 0,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": true,
+        "thermaling": false,
+        "ridgeSoaring": true,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 2,
+        "NE": 2,
+        "E": 2,
+        "SE": 2,
+        "S": 0,
+        "SW": 0,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Startplatz Niesen SO-SW",
+      "lat": 46.64412,
+      "lng": 7.64817,
+      "altitude": 7431,
+      "country": "",
+      "description": "relativ steiles Gelände",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 2,
+        "SW": 2,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Vzletišče Gozd",
+      "lat": 46.33952,
+      "lng": 14.33131,
+      "altitude": 3035,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 2,
+        "S": 0,
+        "SW": 2,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Takeoff Hahnenkamm West",
+      "lat": 47.47636,
+      "lng": 10.64069,
+      "altitude": 0,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": false,
+        "ridgeSoaring": true,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 0,
+        "SW": 0,
+        "W": 2,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Startmöglichkeit Heuberg",
+      "lat": 47.51,
+      "lng": 11.95455,
+      "altitude": 0,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": false,
+        "ridgeSoaring": true,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 2,
+        "S": 0,
+        "SW": 0,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Startmöglichkeit Vorderunnutz",
+      "lat": 47.51389,
+      "lng": 11.7381,
+      "altitude": 0,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": false,
+        "ridgeSoaring": true,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 0,
+        "SW": 2,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Startplatz Wank Süd",
+      "lat": 47.50673,
+      "lng": 11.14779,
+      "altitude": 0,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": false,
+        "ridgeSoaring": true,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 2,
+        "SE": 0,
+        "S": 0,
+        "SW": 0,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Gleitschirmfliegen Undingen",
+      "lat": 48.38364,
+      "lng": 9.19679,
+      "altitude": 0,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": false,
+        "ridgeSoaring": true,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 2,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 0,
+        "SW": 0,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Hike & Fly Takeoff Ups Spitze",
+      "lat": 47.43107,
+      "lng": 10.87266,
+      "altitude": 0,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": false,
+        "ridgeSoaring": true,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 2,
+        "SW": 2,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Hike & Fly Takeoff Kohlbergspitze",
+      "lat": 47.43765,
+      "lng": 10.79981,
+      "altitude": 0,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": false,
+        "ridgeSoaring": true,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 2,
+        "S": 2,
+        "SW": 0,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Hike & Fly Takeoff Bleispitze",
+      "lat": 47.39814,
+      "lng": 10.81819,
+      "altitude": 0,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": false,
+        "ridgeSoaring": true,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 0,
+        "SW": 2,
+        "W": 0,
+        "NW": 2
+      }
+    },
+    {
+      "name": "Grajski hrib - vzletišče",
+      "lat": 46.26521,
+      "lng": 14.50141,
+      "altitude": 2297,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 2,
+        "SW": 0,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Vzletišče Ambrož pri Slatnerju",
+      "lat": 46.27468,
+      "lng": 14.52894,
+      "altitude": 3510,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 2,
+        "S": 0,
+        "SW": 2,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Vzletišče Kamniški vrh Planjava",
+      "lat": 46.28809,
+      "lng": 14.57206,
+      "altitude": 4068,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 2,
+        "SE": 0,
+        "S": 0,
+        "SW": 0,
+        "W": 2,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Vzletišče Velika Planina - Gradišče",
+      "lat": 46.29769,
+      "lng": 14.64327,
+      "altitude": 5348,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 2,
+        "S": 0,
+        "SW": 0,
+        "W": 2,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Vzletišče Dobrovlje",
+      "lat": 46.29731,
+      "lng": 15.00896,
+      "altitude": 2493,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 2,
+        "SE": 0,
+        "S": 0,
+        "SW": 0,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Vzletišče Golte - Planica",
+      "lat": 46.37027,
+      "lng": 14.92084,
+      "altitude": 3543,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 2,
+        "SE": 2,
+        "S": 0,
+        "SW": 0,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Vzletišče Ratitovec",
+      "lat": 46.23623,
+      "lng": 14.09404,
+      "altitude": 0,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": false,
+        "ridgeSoaring": true,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 2,
+        "E": 2,
+        "SE": 0,
+        "S": 2,
+        "SW": 2,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Vzletišče Kanin - Skripi",
+      "lat": 46.35217,
+      "lng": 13.48874,
+      "altitude": 5633,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 2,
+        "SE": 2,
+        "S": 0,
+        "SW": 0,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Hike & Fly Takeoff Hohe Munde",
+      "lat": 47.34614,
+      "lng": 11.08077,
+      "altitude": 0,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": false,
+        "ridgeSoaring": true,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 2,
+        "SW": 0,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Hike & Fly Takeoff Hönig",
+      "lat": 47.39359,
+      "lng": 10.74162,
+      "altitude": 0,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": false,
+        "ridgeSoaring": true,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 0,
+        "SW": 2,
+        "W": 2,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Hike & Fly Takeoff Kühgundkopf",
+      "lat": 47.50369,
+      "lng": 10.43141,
+      "altitude": 0,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": false,
+        "ridgeSoaring": true,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 2,
+        "SE": 2,
+        "S": 0,
+        "SW": 0,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Takeoff Imberger Horn",
+      "lat": 47.48895,
+      "lng": 10.36339,
+      "altitude": 0,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": false,
+        "ridgeSoaring": true,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 2,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 0,
+        "SW": 0,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Takeoff Iseler",
+      "lat": 47.50242,
+      "lng": 10.4122,
+      "altitude": 0,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": false,
+        "ridgeSoaring": true,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 0,
+        "SW": 0,
+        "W": 0,
+        "NW": 2
+      }
+    },
+    {
+      "name": "Takeoff Almkopf",
+      "lat": 47.41543,
+      "lng": 10.76591,
+      "altitude": 0,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": false,
+        "ridgeSoaring": true,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 2,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 0,
+        "SW": 0,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Takeoff Hochimst",
+      "lat": 47.25607,
+      "lng": 10.6773,
+      "altitude": 0,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": false,
+        "ridgeSoaring": true,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 2,
+        "SE": 0,
+        "S": 0,
+        "SW": 0,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Hike & Fly Takeoff Hintere Steinkarspitze",
+      "lat": 47.3817,
+      "lng": 10.66255,
+      "altitude": 0,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": false,
+        "ridgeSoaring": true,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 2,
+        "S": 2,
+        "SW": 0,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Hike & Fly Takeout Roter Stein",
+      "lat": 47.38208,
+      "lng": 10.77295,
+      "altitude": 0,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": false,
+        "ridgeSoaring": true,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 0,
+        "SW": 2,
+        "W": 2,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Takeoff Wolfratshauser Hütte",
+      "lat": 47.39168,
+      "lng": 10.84881,
+      "altitude": 0,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": false,
+        "ridgeSoaring": true,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 2,
+        "E": 0,
+        "SE": 2,
+        "S": 0,
+        "SW": 0,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Hike & Fly Takeoff Thaneller",
+      "lat": 47.42652,
+      "lng": 10.7241,
+      "altitude": 0,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": false,
+        "ridgeSoaring": true,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 2,
+        "SW": 0,
+        "W": 2,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Takeoff Gamsbödele",
+      "lat": 47.38192,
+      "lng": 10.84691,
+      "altitude": 0,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": false,
+        "ridgeSoaring": true,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 2,
+        "SE": 2,
+        "S": 0,
+        "SW": 0,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Hike & Fly Takeoff Rote Flue",
+      "lat": 47.50033,
+      "lng": 10.61077,
+      "altitude": 0,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": false,
+        "ridgeSoaring": true,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 2,
+        "S": 0,
+        "SW": 0,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Hike & Fly Takeoff Namloser Wetterspitze",
+      "lat": 47.32245,
+      "lng": 10.63924,
+      "altitude": 0,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": false,
+        "ridgeSoaring": true,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 0,
+        "SW": 2,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Hike & Fly Takeoffs Schlierkopf",
+      "lat": 47.34517,
+      "lng": 10.69348,
+      "altitude": 0,
+      "country": "",
+      "description": "Consider wildlife protection",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": false,
+        "ridgeSoaring": true,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 0,
+        "SW": 2,
+        "W": 2,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Hike & Fly Takeoff Krinnenspitze",
+      "lat": 47.47418,
+      "lng": 10.58434,
+      "altitude": 0,
+      "country": "",
+      "description": "Landing at Nesselwängle",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": false,
+        "ridgeSoaring": true,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 2,
+        "S": 0,
+        "SW": 2,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Hike & Fly Takeoff Brentenjoch",
+      "lat": 47.53227,
+      "lng": 10.58228,
+      "altitude": 0,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": false,
+        "ridgeSoaring": true,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 2,
+        "S": 0,
+        "SW": 2,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Hike & Fly Takeoff Chalbersäntis",
+      "lat": 47.24643,
+      "lng": 9.34593,
+      "altitude": 0,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": false,
+        "ridgeSoaring": true,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 2,
+        "SW": 2,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "SAINT-SEGLIN - CHEMIN-DU-RUISSEAU-DU-FAUGOURE",
+      "lat": 47.84636,
+      "lng": -2.05249,
+      "altitude": 0,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": false,
+        "ridgeSoaring": true,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 2,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 2,
+        "SW": 0,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Decollo Monte Alpo",
+      "lat": 45.80971,
+      "lng": 10.57629,
+      "altitude": 5413,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 2,
+        "SW": 0,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Decollo Sassolungo",
+      "lat": 46.50582,
+      "lng": 11.73624,
+      "altitude": 0,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": false,
+        "ridgeSoaring": true,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 2,
+        "SW": 2,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Schwemmalm",
+      "lat": 46.53519,
+      "lng": 10.91767,
+      "altitude": 0,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": false,
+        "ridgeSoaring": true,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 2,
+        "SE": 2,
+        "S": 2,
+        "SW": 0,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Decollo Panettone",
+      "lat": 45.86134,
+      "lng": 11.80436,
+      "altitude": 0,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": true,
+        "thermaling": false,
+        "ridgeSoaring": true,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 2,
+        "SE": 2,
+        "S": 0,
+        "SW": 0,
+        "W": 2,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Decollo Da Beppi Tappeti",
+      "lat": 45.82344,
+      "lng": 11.76885,
+      "altitude": 0,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": false,
+        "ridgeSoaring": true,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 2,
+        "S": 2,
+        "SW": 2,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Décollage Les Ruinettes",
+      "lat": 46.09026,
+      "lng": 7.25154,
+      "altitude": 7087,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 0,
+        "SW": 0,
+        "W": 2,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Vzletišče Lijak",
+      "lat": 45.96329,
+      "lng": 13.72372,
+      "altitude": 1939,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 2,
+        "S": 0,
+        "SW": 2,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Startplatz 2 Gleitschirmflieger Sassenroth NW",
+      "lat": 50.7699,
+      "lng": 7.92863,
+      "altitude": 0,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": false,
+        "ridgeSoaring": true,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 0,
+        "SW": 0,
+        "W": 0,
+        "NW": 2
+      }
+    },
+    {
+      "name": "Decollo Casette",
+      "lat": 45.82798,
+      "lng": 11.76802,
+      "altitude": 0,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": true,
+        "thermaling": false,
+        "ridgeSoaring": true,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 0,
+        "SW": 2,
+        "W": 2,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Decollo Stella",
+      "lat": 45.81936,
+      "lng": 11.76348,
+      "altitude": 0,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": false,
+        "ridgeSoaring": true,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 2,
+        "SW": 0,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Decollo Antenne",
+      "lat": 45.81189,
+      "lng": 11.74503,
+      "altitude": 0,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": true,
+        "thermaling": false,
+        "ridgeSoaring": true,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 2,
+        "SE": 2,
+        "S": 0,
+        "SW": 0,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Chez Marcel",
+      "lat": 46.29698,
+      "lng": 7.02382,
+      "altitude": 0,
+      "country": "",
+      "description": "deltalab.\nUne code QR est afficher a l'entrée du terrain. Merci de bien payer la somme de 5 .- pour permettre de garder ce magnifique site de décollage ouvert !",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": true,
+        "thermaling": false,
+        "ridgeSoaring": true,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 2,
+        "SW": 2,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Startplatz Alp Schwand",
+      "lat": 47.01375,
+      "lng": 8.58545,
+      "altitude": 4035,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 2,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 0,
+        "SW": 0,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Kronberg",
+      "lat": 47.29137,
+      "lng": 9.32623,
+      "altitude": 5315,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 0,
+        "SW": 2,
+        "W": 2,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Kronberg NW",
+      "lat": 47.29267,
+      "lng": 9.33319,
+      "altitude": 5315,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 2,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 0,
+        "SW": 0,
+        "W": 0,
+        "NW": 2
+      }
+    },
+    {
+      "name": "Startplatz Balderen",
+      "lat": 47.32249,
+      "lng": 8.50069,
+      "altitude": 2428,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 2,
+        "E": 0,
+        "SE": 0,
+        "S": 0,
+        "SW": 0,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Alp Scheidegg",
+      "lat": 47.30392,
+      "lng": 8.94299,
+      "altitude": 0,
+      "country": "",
+      "description": "Ground handling on the upper part of the hill only when the fence is missing.  Payment required, see https://dczo.ch/#fluggebiet",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": true,
+        "thermaling": false,
+        "ridgeSoaring": true,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 0,
+        "SW": 2,
+        "W": 2,
+        "NW": 2
+      }
+    },
+    {
+      "name": "Area decollo parapendio Bielli",
+      "lat": 45.78737,
+      "lng": 11.63589,
+      "altitude": 0,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": true,
+        "thermaling": false,
+        "ridgeSoaring": true,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 2,
+        "SE": 2,
+        "S": 2,
+        "SW": 0,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Decollo parapendio - deltaplano Rubbio",
+      "lat": 45.79342,
+      "lng": 11.6631,
+      "altitude": 0,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": false,
+        "ridgeSoaring": true,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 2,
+        "SE": 2,
+        "S": 2,
+        "SW": 2,
+        "W": 2,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Décollage Saint-Cyprien",
+      "lat": 44.85967,
+      "lng": 1.02056,
+      "altitude": 0,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": false,
+        "ridgeSoaring": true,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 2,
+        "SE": 0,
+        "S": 0,
+        "SW": 0,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Paraglider Start Muckenkogel 2",
+      "lat": 47.9852,
+      "lng": 15.60098,
+      "altitude": 0,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": false,
+        "ridgeSoaring": true,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 0,
+        "SW": 0,
+        "W": 0,
+        "NW": 2
+      }
+    },
+    {
+      "name": "Amisbühl",
+      "lat": 46.70242,
+      "lng": 7.82228,
+      "altitude": 4396,
+      "country": "",
+      "description": "Acces avec bus 101 (voir photo pour les horaire) depuis la gare (west Banhof) plateform B —> a l’arrivée ´beatenberg’ Entre 10 & 20min de marche ensuite pour rejoindre un des 2 decos.",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": true,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 2,
+        "S": 0,
+        "SW": 0,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Céret - Col de la Brousse",
+      "lat": 42.45864,
+      "lng": 2.76766,
+      "altitude": 2717,
+      "country": "",
+      "description": "Accès:Carte IGN : 2449 OT Accès du Boulou, prendre la CD de la 115 jusqu'à CERET puis prendre la direction de Font- Frède jusqu'au col de la Brousse (8km). Prendre à gauche, le parking est à 150 m à droite. Suivre le sentier qui mène au déc",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": true,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 2,
+        "NE": 2,
+        "E": 0,
+        "SE": 0,
+        "S": 0,
+        "SW": 0,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Céret - Fontfrede",
+      "lat": 42.45009,
+      "lng": 2.76447,
+      "altitude": 3356,
+      "country": "",
+      "description": "Accès:Même itinéraire d'accès que pour le décollage Nord66D002A. Puis, lorsque vous arrivez au col de la Brousse, prendre à doite jusqu'au col de Font-Frède (2.5 km). Prenez à gauche la piste de terre jusqu'à l'intersection (250 m, parking ",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": true,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 2,
+        "S": 0,
+        "SW": 0,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Mauroux",
+      "lat": 42.51028,
+      "lng": 1.98951,
+      "altitude": 6742,
+      "country": "",
+      "description": "Accès:Atterrissage : 1 km après Targassonne, direction Angoustrine, rond point à droite et direction centrale Themis. Décollage : 300 m avant l'atterrissage, prendre à droite. En haut du lotissement prendre la piste jusqu'au bout (3,5 km) /",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": true,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 2,
+        "S": 2,
+        "SW": 2,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Sommet de la Força Réal",
+      "lat": 42.72659,
+      "lng": 2.70162,
+      "altitude": 1506,
+      "country": "",
+      "description": "Accès:Carte IGN 2448 OT THUIR ILLE SUR TET Accès Route D612 D38 / Détails: Site destiné aux pilotes confirmés - espace de décollage restreint - zone de vol thermique CTR à distance, en limite du village de Corneilla de la rivière,et TMA / e",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": true,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 2,
+        "S": 2,
+        "SW": 2,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Sorède - Puig Alt",
+      "lat": 42.5149,
+      "lng": 2.97326,
+      "altitude": 1604,
+      "country": "",
+      "description": "Accès:Carte IGN 2549OT (1/25000) / Détails: Rien de particulier /",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 2,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 0,
+        "SW": 0,
+        "W": 2,
+        "NW": 2
+      }
+    },
+    {
+      "name": "Ärmigchnubel",
+      "lat": 46.54806,
+      "lng": 7.70468,
+      "altitude": 7743,
+      "country": "",
+      "description": "Aucune information concernant les accès et le stationnement sur ce siteAucun danger ni restriction signalés sur ce site",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 0,
+        "SW": 2,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "École",
+      "lat": 46.33975,
+      "lng": 7.00302,
+      "altitude": 4462,
+      "country": "",
+      "description": "Aucune information concernant les accès et le stationnement sur ce site\nAucun danger ni restriction signalés sur ce site",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 2,
+        "SW": 0,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Tuchan - Pech des Fayssettes",
+      "lat": 42.8914,
+      "lng": 2.69089,
+      "altitude": 0,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": false,
+        "ridgeSoaring": true,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 2,
+        "E": 2,
+        "SE": 2,
+        "S": 0,
+        "SW": 0,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Bellmunt",
+      "lat": 42.09986,
+      "lng": 2.2936,
+      "altitude": 3773,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 2,
+        "SW": 2,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Décollage parapente de Létra",
+      "lat": 45.95623,
+      "lng": 4.4908,
+      "altitude": 2198,
+      "country": "",
+      "description": "MERCI DE RESPECTER L’ATTERRO OFFICIEL SOUS PEINE DE FERMETURE DU SITE. Conditions favorables NE faible. Attention par vent de nord, risque de ne pas passer l’épaule en dessous à gauche du déco, il n’y a pas d’atterrissage de secours.",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 2,
+        "E": 0,
+        "SE": 0,
+        "S": 0,
+        "SW": 0,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Atterrissage parapente de Létra",
+      "lat": 45.96577,
+      "lng": 4.50631,
+      "altitude": 1148,
+      "country": "",
+      "description": "Ne pas se garer dans le champs de l’atterrissage mais bien sur le chemin entre les vignes et le champ. Site fermé pendant la période de fenaison.",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": true,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 2,
+        "S": 0,
+        "SW": 0,
+        "W": 0,
+        "NW": 2
+      }
+    },
+    {
+      "name": "Decollo Col Campeggia",
+      "lat": 45.83722,
+      "lng": 11.74911,
+      "altitude": 0,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": false,
+        "ridgeSoaring": true,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 2,
+        "S": 2,
+        "SW": 2,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Atterraggio Volo Libero",
+      "lat": 45.52468,
+      "lng": 10.25871,
+      "altitude": 0,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": true,
+        "thermaling": false,
+        "ridgeSoaring": true,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 0,
+        "SW": 0,
+        "W": 2,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Decollo Est",
+      "lat": 45.54858,
+      "lng": 10.28597,
+      "altitude": 0,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": false,
+        "ridgeSoaring": true,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 2,
+        "E": 2,
+        "SE": 2,
+        "S": 0,
+        "SW": 0,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Alp Tatz",
+      "lat": 46.32608,
+      "lng": 7.78826,
+      "altitude": 4790,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 2,
+        "SW": 0,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Alp Tea",
+      "lat": 46.90376,
+      "lng": 10.42663,
+      "altitude": 8465,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 2,
+        "SE": 2,
+        "S": 2,
+        "SW": 0,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Alp Walau",
+      "lat": 47.16721,
+      "lng": 9.14242,
+      "altitude": 5052,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 2,
+        "S": 0,
+        "SW": 0,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Alp De Flore",
+      "lat": 46.27809,
+      "lng": 7.29005,
+      "altitude": 6365,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 2,
+        "S": 0,
+        "SW": 0,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Alpage De Moiry",
+      "lat": 46.13388,
+      "lng": 7.56153,
+      "altitude": 8235,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 2,
+        "SE": 2,
+        "S": 0,
+        "SW": 0,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Alpage de Randonnaz",
+      "lat": 46.17003,
+      "lng": 7.14996,
+      "altitude": 4626,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 2,
+        "S": 0,
+        "SW": 0,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Alpage De Roua",
+      "lat": 46.2236,
+      "lng": 7.62518,
+      "altitude": 7283,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 0,
+        "SW": 2,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Alpage Du Catogne",
+      "lat": 46.06211,
+      "lng": 7.12325,
+      "altitude": 7283,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 2,
+        "E": 0,
+        "SE": 0,
+        "S": 0,
+        "SW": 0,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Alpage Louere",
+      "lat": 46.19387,
+      "lng": 7.47989,
+      "altitude": 7382,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 0,
+        "SW": 0,
+        "W": 2,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Alpage Troneggrat",
+      "lat": 46.46058,
+      "lng": 7.54417,
+      "altitude": 6168,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 2,
+        "SE": 0,
+        "S": 0,
+        "SW": 0,
+        "W": 2,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Alpe Del Caviano",
+      "lat": 45.87824,
+      "lng": 9.00824,
+      "altitude": 3281,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 0,
+        "SW": 2,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Alpe Di Manio",
+      "lat": 46.46914,
+      "lng": 8.46193,
+      "altitude": 7283,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 0,
+        "SW": 0,
+        "W": 0,
+        "NW": 2
+      }
+    },
+    {
+      "name": "Alpe di Cióu",
+      "lat": 46.44032,
+      "lng": 9.01281,
+      "altitude": 6562,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 0,
+        "SW": 2,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Alpe Di Vignone",
+      "lat": 46.49737,
+      "lng": 8.82492,
+      "altitude": 6955,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 2,
+        "S": 2,
+        "SW": 0,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Alphubel",
+      "lat": 46.06292,
+      "lng": 7.86463,
+      "altitude": 13648,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 2,
+        "SE": 0,
+        "S": 0,
+        "SW": 0,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Alpoglerberg",
+      "lat": 46.81718,
+      "lng": 8.09806,
+      "altitude": 5643,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 2,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 0,
+        "SW": 0,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Alpschelehubel",
+      "lat": 46.4866,
+      "lng": 7.64455,
+      "altitude": 6299,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 2,
+        "SW": 0,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Altwisstock",
+      "lat": 47.2108,
+      "lng": 9.06766,
+      "altitude": 3412,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 0,
+        "SW": 0,
+        "W": 0,
+        "NW": 2
+      }
+    },
+    {
+      "name": "Amisbühl Oben",
+      "lat": 46.70883,
+      "lng": 7.82544,
+      "altitude": 4724,
+      "country": "",
+      "description": "Acces avec bus 101 (voir photo pour les horaire) depuis la gare (west Banhof) plateform B —> a l’arrivée ´beatenberg’ Entre 10 & 20min de marche ensuite pour rejoindre un des 2 decos.",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": true,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 2,
+        "S": 0,
+        "SW": 0,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Hohwald",
+      "lat": 46.71364,
+      "lng": 7.824,
+      "altitude": 5151,
+      "country": "",
+      "description": "Keine Parkmöglichkeiten, Zugang mit Fahrzeugen möglich",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 2,
+        "SW": 0,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Ammertenpass",
+      "lat": 46.42986,
+      "lng": 7.5289,
+      "altitude": 8005,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 2,
+        "SW": 0,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Andermatt",
+      "lat": 46.63651,
+      "lng": 8.62951,
+      "altitude": 6890,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 0,
+        "SW": 2,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Angelingen",
+      "lat": 46.90342,
+      "lng": 8.65188,
+      "altitude": 5249,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 0,
+        "SW": 0,
+        "W": 0,
+        "NW": 2
+      }
+    },
+    {
+      "name": "Antheme",
+      "lat": 46.16604,
+      "lng": 6.88672,
+      "altitude": 5774,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 0,
+        "SW": 0,
+        "W": 2,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Anzère Les Masques",
+      "lat": 46.29789,
+      "lng": 7.38977,
+      "altitude": 5741,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 0,
+        "SW": 2,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Apiglen",
+      "lat": 46.59768,
+      "lng": 8.00724,
+      "altitude": 5643,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 2,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 0,
+        "SW": 0,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Arête de Sélaire",
+      "lat": 46.16821,
+      "lng": 6.91193,
+      "altitude": 7579,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 0,
+        "SW": 0,
+        "W": 2,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Arête Est Luisin",
+      "lat": 46.11373,
+      "lng": 6.98448,
+      "altitude": 6627,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 2,
+        "S": 0,
+        "SW": 0,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Dent de Broc",
+      "lat": 46.59152,
+      "lng": 7.11988,
+      "altitude": 4364,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 0,
+        "SW": 0,
+        "W": 0,
+        "NW": 2
+      }
+    },
+    {
+      "name": "Walighürli",
+      "lat": 46.3932,
+      "lng": 7.24106,
+      "altitude": 6726,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 2,
+        "NE": 2,
+        "E": 2,
+        "SE": 2,
+        "S": 0,
+        "SW": 0,
+        "W": 0,
+        "NW": 2
+      }
+    },
+    {
+      "name": "Arrivée Turbo De La Tsa",
+      "lat": 46.35313,
+      "lng": 7.52026,
+      "altitude": 7907,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 2,
+        "SW": 2,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Artelengrat",
+      "lat": 46.44854,
+      "lng": 7.56426,
+      "altitude": 6398,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 0,
+        "SW": 0,
+        "W": 2,
+        "NW": 2
+      }
+    },
+    {
+      "name": "Arvialp",
+      "lat": 46.89068,
+      "lng": 8.33011,
+      "altitude": 5906,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 0,
+        "SW": 0,
+        "W": 0,
+        "NW": 2
+      }
+    },
+    {
+      "name": "Aueren Unterstafel",
+      "lat": 47.05476,
+      "lng": 9.02655,
+      "altitude": 4757,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 0,
+        "SW": 2,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Augstbord",
+      "lat": 46.21043,
+      "lng": 7.77301,
+      "altitude": 8268,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 0,
+        "SW": 0,
+        "W": 2,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Bolberg",
+      "lat": 46.75116,
+      "lng": 7.8852,
+      "altitude": 5873,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 0,
+        "SW": 2,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Axalp Skiberg Startplatz W-NW",
+      "lat": 46.71684,
+      "lng": 8.03499,
+      "altitude": 5085,
+      "country": "",
+      "description": "Die Aktivität der Lufträume CTR & TMA Meiringen sind zu beachten! Abfrage unter: 0800496347",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 0,
+        "SW": 0,
+        "W": 2,
+        "NW": 2
+      }
+    },
+    {
+      "name": "Axalp Restaurant Hilten North",
+      "lat": 46.719,
+      "lng": 8.0529,
+      "altitude": 5315,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 2,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 0,
+        "SW": 0,
+        "W": 0,
+        "NW": 2
+      }
+    },
+    {
+      "name": "Balavaud",
+      "lat": 46.15583,
+      "lng": 7.27888,
+      "altitude": 6759,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 0,
+        "SW": 2,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Ballehöchst",
+      "lat": 46.63034,
+      "lng": 7.85573,
+      "altitude": 6627,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 2,
+        "E": 0,
+        "SE": 0,
+        "S": 0,
+        "SW": 0,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Vacheresse",
+      "lat": 46.5567,
+      "lng": 7.13189,
+      "altitude": 5709,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 0,
+        "SW": 0,
+        "W": 2,
+        "NW": 2
+      }
+    },
+    {
+      "name": "Barboleusaz",
+      "lat": 46.29219,
+      "lng": 7.08717,
+      "altitude": 5085,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 0,
+        "SW": 0,
+        "W": 0,
+        "NW": 2
+      }
+    },
+    {
+      "name": "Bäregg",
+      "lat": 46.60175,
+      "lng": 8.06053,
+      "altitude": 5807,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 0,
+        "SW": 0,
+        "W": 2,
+        "NW": 2
+      }
+    },
+    {
+      "name": "Bärghus Gastlosen",
+      "lat": 46.59578,
+      "lng": 7.28305,
+      "altitude": 5085,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 0,
+        "SW": 0,
+        "W": 0,
+        "NW": 2
+      }
+    },
+    {
+      "name": "Barneuza",
+      "lat": 46.16752,
+      "lng": 7.6253,
+      "altitude": 6988,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 0,
+        "SW": 2,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Barrage de Moiry Contact",
+      "lat": 46.13753,
+      "lng": 7.56514,
+      "altitude": 7808,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 2,
+        "SE": 0,
+        "S": 0,
+        "SW": 0,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Barrage De Cleuson",
+      "lat": 46.11513,
+      "lng": 7.33064,
+      "altitude": 7644,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 0,
+        "SW": 0,
+        "W": 2,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Basset De Lona",
+      "lat": 46.14872,
+      "lng": 7.55219,
+      "altitude": 9285,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 2,
+        "SW": 0,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Bec Du Corbeau",
+      "lat": 46.2538,
+      "lng": 6.86298,
+      "altitude": 6529,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 2,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 0,
+        "SW": 0,
+        "W": 2,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Becs De Bosson",
+      "lat": 46.16499,
+      "lng": 7.51448,
+      "altitude": 9777,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 0,
+        "SW": 0,
+        "W": 2,
+        "NW": 2
+      }
+    },
+    {
+      "name": "Beeristofel (chörnlisegg)",
+      "lat": 47.1658,
+      "lng": 8.81019,
+      "altitude": 3740,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 2,
+        "E": 0,
+        "SE": 0,
+        "S": 0,
+        "SW": 0,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Gnieppe",
+      "lat": 46.81789,
+      "lng": 9.87945,
+      "altitude": 7382,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 0,
+        "SW": 0,
+        "W": 0,
+        "NW": 2
+      }
+    },
+    {
+      "name": "Beichlen",
+      "lat": 46.89395,
+      "lng": 7.96929,
+      "altitude": 5610,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 0,
+        "SW": 0,
+        "W": 2,
+        "NW": 2
+      }
+    },
+    {
+      "name": "Belalp - Hohstock",
+      "lat": 46.40247,
+      "lng": 7.96512,
+      "altitude": 10039,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 2,
+        "SE": 0,
+        "S": 2,
+        "SW": 0,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Belalp - Loch",
+      "lat": 46.37186,
+      "lng": 7.97517,
+      "altitude": 6955,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 2,
+        "S": 0,
+        "SW": 0,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Cuges-les-Pins - Les Vigneaux",
+      "lat": 43.27229,
+      "lng": 5.69216,
+      "altitude": 558,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": false,
+        "ridgeSoaring": true,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 2,
+        "SE": 0,
+        "S": 0,
+        "SW": 0,
+        "W": 2,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Angle Est",
+      "lat": 45.68957,
+      "lng": 5.98893,
+      "altitude": 5118,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 2,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 0,
+        "SW": 0,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Noirmont - Piste Rouge n°2",
+      "lat": 46.48037,
+      "lng": 6.1052,
+      "altitude": 0,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": true,
+        "thermaling": false,
+        "ridgeSoaring": true,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 0,
+        "SW": 0,
+        "W": 2,
+        "NW": 2
+      }
+    },
+    {
+      "name": "Decollo Buren",
+      "lat": 45.53677,
+      "lng": 10.2708,
+      "altitude": 0,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": false,
+        "ridgeSoaring": true,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 0,
+        "NE": 0,
+        "E": 0,
+        "SE": 2,
+        "S": 2,
+        "SW": 2,
+        "W": 0,
+        "NW": 0
+      }
+    },
+    {
+      "name": "Les Lués",
+      "lat": 46.24575,
+      "lng": 7.05555,
+      "altitude": 5381,
+      "country": "",
+      "description": "",
+      "source": "openstreetmap",
+      "windDirectionsKnown": true,
+      "siteTypes": {
+        "paragliding": true,
+        "hanggliding": false,
+        "thermaling": true,
+        "ridgeSoaring": false,
+        "winch": false
+      },
+      "windDirections": {
+        "N": 2,
+        "NE": 0,
+        "E": 0,
+        "SE": 0,
+        "S": 0,
+        "SW": 0,
+        "W": 0,
+        "NW": 2
+      }
+    }
+  ]
+}
