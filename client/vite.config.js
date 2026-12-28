@@ -17,6 +17,8 @@ export default defineConfig({
             workbox: {
                 cleanupOutdatedCaches: true,
                 clientsClaim: true,
+                // Keep lazy-loaded Gemini Live WebRTC SDK out of initial PWA precache
+                globIgnores: ['**/genai-live*.js'],
                 maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
             },
             devOptions: {
@@ -58,6 +60,7 @@ export default defineConfig({
         rollupOptions: {
             output: {
                 manualChunks(id) {
+                    if (id.includes('@google/genai')) return 'genai-live';
                     if (id.includes('node_modules/leaflet') || id.includes('node_modules/react-leaflet')) return 'leaflet-vendor';
                     if (id.includes('node_modules/react-dom') || id.includes('node_modules/react-router')) return 'react-vendor';
                 },

@@ -28,6 +28,7 @@ SkyPilot is a full-stack AI-powered paragliding conditions advisor. It helps pil
 
 | Track | Provider | Models | Cost / Key |
 | :--- | :--- | :--- | :--- |
+| **Gemini Live Voice** | **Google Gemini Live (`v1beta` WebRTC)** | `gemini-live-1` (Stable default, 20 free sessions/day) + `gemini-live-duplex-1` (Preview) with 60 FPS Muse reactive avatar & live tool calling | Free Tier / BYOK |
 | **Cloud AI (Default)** | **Google Gemini** | **Auto-synced live** (recommended: `gemini-3.5-flash-lite`, smart fallback: `gemini-3.8-flash` → `gemini-helium` → `gemini-3.1-flash-lite` → `gemini-2.5-flash`) | Free Tier / BYOK |
 | **Cloud AI** | **Anthropic Claude** | **Auto-synced live** (defaults: `claude-sonnet-5-6`, `claude-haiku-5-5`, `claude-opus-5-6`) | BYOK |
 | **Cloud AI** | **OpenAI GPT** | **Auto-synced live** (defaults: `gpt-6.2-sol`, `gpt-6.1-terra`, `gpt-6.3-astra`) | BYOK |

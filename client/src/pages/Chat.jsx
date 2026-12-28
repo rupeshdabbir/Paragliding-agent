@@ -1,17 +1,26 @@
 import { useState } from 'react';
 import ChatPanel from '../components/ChatPanel.jsx';
+import LiveVoiceStage from '../components/live/LiveVoiceStage.jsx';
 import { useChat } from '../hooks/useChat.js';
+import { useGeminiLive } from '../hooks/useGeminiLive.js';
 import { useGeolocation } from '../hooks/useGeolocation.js';
 import { usePilotProfile } from '../hooks/usePilotProfile.js';
 import { useAppConfig } from '../context/AppConfigContext.jsx';
 
 export default function Chat() {
-    const { messages, loading, thinkingStep, sendMessage, stopStreaming, clearMessages } = useChat();
+    const { messages, loading, thinkingStep, sendMessage, stopStreaming, clearMessages, appendLiveTranscripts } = useChat();
     const [input, setInput] = useState('');
     const [useLocation, setUseLocation] = useState(false);
+    const [liveMode, setLiveMode] = useState(false);
     const { location, loading: locLoading, requestLocation } = useGeolocation();
     const { hasProfile, summary: profileSummary } = usePilotProfile();
     const { hasServerOrUserAi, activeEngineLabel, openSettings, openProfile } = useAppConfig();
+
+    const live = useGeminiLive({
+        location: useLocation && location ? location : null,
+        history: messages,
+        onTranscriptCommit: appendLiveTranscripts,
+    });
 
     const handleSend = async () => {
         if (!input.trim() || loading) return;
@@ -52,7 +61,19 @@ export default function Chat() {
                 profileSummary={profileSummary}
                 onOpenProfile={openProfile}
                 activeEngineLabel={activeEngineLabel}
-                autoFocus
+                autoFocus={!liveMode}
+                liveMode={liveMode}
+                liveActive={live.isActive}
+                onEnterLive={() => setLiveMode(true)}
+                liveStageNode={
+                    <LiveVoiceStage
+                        live={live}
+                        contextSite={null}
+                        variant="page"
+                        onExitToText={() => setLiveMode(false)}
+                        onOpenSettings={openSettings}
+                    />
+                }
             />
         </div>
     );

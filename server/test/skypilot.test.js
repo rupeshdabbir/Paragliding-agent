@@ -72,6 +72,8 @@ import { buildDeterministicDayBrief } from '../../shared/deterministicBrief.js';
 import {
   resolveRequestAiCredentials,
   consumeFreeTierQuota,
+  resolveLiveCredentials,
+  consumeLiveDemoQuota,
   clearFreeTierQuotaForTests,
 } from '../services/freeTier.js';
 
@@ -796,6 +798,48 @@ describe('Express API Route Contracts (live ephemeral server)', () => {
     const body = await noKey.json();
     assert.equal(body.aiVerdict, null);
   });
+
+  it('GET /api/live/voices, POST /api/live/session, and POST /api/live/tool enforce contracts cleanly', async () => {
+    const voicesRes = await fetch(`${baseUrl}/api/live/voices`);
+    assert.equal(voicesRes.status, 200);
+    const voicesBody = await voicesRes.json();
+    assert.equal(voicesBody.defaultVoice, 'Fola');
+    assert.ok(voicesBody.voices.length >= 6);
+    assert.ok(voicesBody.models.some((m) => m.id === 'gemini-live-1'));
+    assert.ok(voicesBody.models.some((m) => m.id === 'gemini-live-duplex-1'));
+
+    // Without Gemini key or server free tier, session creation returns 401 with needsGeminiKey: true
+    const noKeySession = await fetch(`${baseUrl}/api/live/session`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: 'gemini-live-1', voice: 'Fola' }),
+    });
+    assert.equal(noKeySession.status, 401);
+    const noKeyBody = await noKeySession.json();
+    assert.equal(noKeyBody.needsGeminiKey, true);
+
+    // Unknown tool is rejected with 400
+    const badTool = await fetch(`${baseUrl}/api/live/tool`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'drop_database', args: {} }),
+    });
+    assert.equal(badTool.status, 400);
+
+    // Whitelisted get_paragliding_sites executes cleanly over local verified catalog
+    const sitesTool = await fetch(`${baseUrl}/api/live/tool`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'get_paragliding_sites',
+        args: { lat: 37.6669, lng: -122.4939, distance: 35, limit: 5 },
+      }),
+    });
+    assert.equal(sitesTool.status, 200);
+    const sitesBody = await sitesTool.json();
+    assert.equal(sitesBody.ok, true);
+    assert.ok(Array.isArray(sitesBody.result?.items) && sitesBody.result.items.length >= 1);
+  });
 });
 
 describe('KMZ wind arc parser & local verified siteCatalog', () => {
@@ -1012,6 +1056,24 @@ describe('Plan C Instant Deterministic Pilot Brief & Plan B Server Free Tier', (
       const blocked = resolveRequestAiCredentials(mockReq, { apiKey: null, provider: 'gemini', preferredModel: null });
       assert.equal(blocked.quotaExceeded, true);
       assert.equal(blocked.apiKey, null);
+
+      // Gemini Live credentials: BYOK gets unlimited duration + Duplex; free demo caps at 120s & locks to gemini-live-1
+      const liveByok = resolveLiveCredentials(mockReq, { geminiKey: 'AIzaSy_USER_KEY', requestedModel: 'gemini-live-duplex-1' });
+      assert.equal(liveByok.sponsored, false);
+      assert.equal(liveByok.model, 'gemini-live-duplex-1');
+      assert.equal(liveByok.maxDurationSec, null);
+
+      const liveDemo = resolveLiveCredentials(mockReq, { geminiKey: null, requestedModel: 'gemini-live-duplex-1' });
+      assert.equal(liveDemo.sponsored, true);
+      assert.equal(liveDemo.model, 'gemini-live-1');
+      assert.ok(liveDemo.maxDurationSec > 0);
+
+      for (let i = 0; i < liveDemo.limit; i++) {
+        consumeLiveDemoQuota(mockReq);
+      }
+      const liveBlocked = resolveLiveCredentials(mockReq, { geminiKey: null, requestedModel: 'gemini-live-1' });
+      assert.equal(liveBlocked.quotaExceeded, true);
+      assert.equal(liveBlocked.needsGeminiKey, true);
     } finally {
       clearFreeTierQuotaForTests();
       if (prevKey === undefined) delete process.env.GEMINI_API_KEY;

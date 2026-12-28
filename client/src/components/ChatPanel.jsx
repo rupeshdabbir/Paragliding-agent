@@ -1,5 +1,5 @@
 import { useRef, useEffect } from 'react';
-import { LocateFixed, Send, Square, Trash2, Wind, Sparkles, Key, User } from 'lucide-react';
+import { LocateFixed, Send, Square, Trash2, Wind, Sparkles, Key, User, AudioLines } from 'lucide-react';
 import ChatMessage, { ThinkingIndicator } from './ChatMessage.jsx';
 
 const DRAWER_PROMPTS = [
@@ -47,6 +47,11 @@ export default function ChatPanel({
     profileSummary = '',
     onOpenProfile = null,
     activeEngineLabel = '',
+    // Gemini Live Voice integration
+    liveMode = false,
+    liveActive = false,
+    onEnterLive = null,
+    liveStageNode = null,
 }) {
     const isPage = variant === 'page';
     const isEmpty = messages.length === 0;
@@ -72,6 +77,11 @@ export default function ChatPanel({
     };
 
     const prompts = isPage ? PAGE_PROMPTS : DRAWER_PROMPTS;
+
+    // Render full-bleed Gemini Live Muse cockpit when live voice mode is active
+    if (liveMode && liveStageNode) {
+        return liveStageNode;
+    }
 
     return (
         <>
@@ -158,12 +168,22 @@ export default function ChatPanel({
                             </div>
                             <p style={{
                                 fontSize: isPage ? '0.94rem' : '0.82rem', color: 'var(--color-text-muted)',
-                                textAlign: 'center', marginBottom: isPage ? 32 : 24, lineHeight: 1.6, maxWidth: isPage ? 420 : 340,
+                                textAlign: 'center', marginBottom: onEnterLive ? 16 : (isPage ? 32 : 24), lineHeight: 1.6, maxWidth: isPage ? 420 : 340,
                             }}>
                                 {contextSite
                                     ? 'Ask me about conditions, kiting, best windows, wind shear, thermals, or safety at this site.'
                                     : 'Ask me about flying conditions, nearby sites, wind at altitude, or the best time to fly.'}
                             </p>
+                            {onEnterLive && (
+                                <button
+                                    type="button"
+                                    className="live-hero-cta"
+                                    onClick={onEnterLive}
+                                >
+                                    <AudioLines size={16} />
+                                    <span>Talk Live with SkyPilot</span>
+                                </button>
+                            )}
                             <div className={isPage ? 'prompt-chip-grid' : undefined} style={isPage ? { width: '100%', maxWidth: 520 } : { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
                                 {prompts.map((p) => (
                                     <button
@@ -316,22 +336,44 @@ export default function ChatPanel({
                                 <Square size={14} fill="currentColor" />
                             </button>
                         ) : (
-                            <button
-                                type="button"
-                                onClick={onSend}
-                                disabled={!input.trim()}
-                                style={{
-                                    width: 42, height: 42, borderRadius: 11, border: 'none',
-                                    background: input.trim() ? 'var(--color-sky-gradient)' : 'var(--color-surface-3)',
-                                    color: input.trim() ? '#fff' : 'var(--color-text-dim)',
-                                    cursor: input.trim() ? 'pointer' : 'not-allowed',
-                                    display: 'flex', alignItems: 'center', justifyContent: 'center',
-                                    flexShrink: 0,
-                                    boxShadow: input.trim() ? '0 3px 14px rgba(0,200,255,0.3)' : 'none',
-                                }}
-                            >
-                                <Send size={16} />
-                            </button>
+                            <>
+                                {onEnterLive && (
+                                    <button
+                                        type="button"
+                                        onClick={onEnterLive}
+                                        title="Switch to SkyPilot Live Voice"
+                                        aria-label="Start SkyPilot Live Voice"
+                                        style={{
+                                            width: 42, height: 42, borderRadius: 11,
+                                            border: `1px solid ${liveActive ? 'var(--color-rating-go-border)' : 'var(--color-border-glow)'}`,
+                                            background: liveActive ? 'var(--color-rating-go-bg)' : 'var(--color-sky-dim)',
+                                            color: liveActive ? 'var(--color-go)' : 'var(--color-sky)',
+                                            cursor: 'pointer',
+                                            display: 'flex', alignItems: 'center', justifyContent: 'center',
+                                            flexShrink: 0,
+                                            transition: 'all 0.18s ease',
+                                        }}
+                                    >
+                                        <AudioLines size={17} />
+                                    </button>
+                                )}
+                                <button
+                                    type="button"
+                                    onClick={onSend}
+                                    disabled={!input.trim()}
+                                    style={{
+                                        width: 42, height: 42, borderRadius: 11, border: 'none',
+                                        background: input.trim() ? 'var(--color-sky-gradient)' : 'var(--color-surface-3)',
+                                        color: input.trim() ? '#fff' : 'var(--color-text-dim)',
+                                        cursor: input.trim() ? 'pointer' : 'not-allowed',
+                                        display: 'flex', alignItems: 'center', justifyContent: 'center',
+                                        flexShrink: 0,
+                                        boxShadow: input.trim() ? '0 3px 14px rgba(0,200,255,0.3)' : 'none',
+                                    }}
+                                >
+                                    <Send size={16} />
+                                </button>
+                            </>
                         )}
                     </div>
                     <p style={{ fontSize: '0.65rem', color: 'var(--color-text-faint)', marginTop: 7, textAlign: 'center' }}>

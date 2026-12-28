@@ -1,9 +1,11 @@
 import { useState, useEffect } from 'react';
 import {
-    X, Trash2, Wind, Minimize2, Maximize2, Columns, GripVertical, MapPin
+    X, Trash2, Wind, Minimize2, Maximize2, Columns, GripVertical, MapPin, AudioLines
 } from 'lucide-react';
 import ChatPanel from '../ChatPanel.jsx';
+import LiveVoiceStage from '../live/LiveVoiceStage.jsx';
 import { useChat } from '../../hooks/useChat.js';
+import { useGeminiLive } from '../../hooks/useGeminiLive.js';
 import { useAppConfig } from '../../context/AppConfigContext.jsx';
 
 export default function ChatDrawer({
@@ -16,14 +18,28 @@ export default function ChatDrawer({
     setChatWidthPx,
     onDragStart,
 }) {
-    const { messages, loading, thinkingStep, sendMessage, stopStreaming, clearMessages } = useChat();
+    const { messages, loading, thinkingStep, sendMessage, stopStreaming, clearMessages, appendLiveTranscripts } = useChat();
     const { hasServerOrUserAi, model: activeModelLabel, openSettings } = useAppConfig();
     const [input, setInput] = useState('');
     const [shareLocation, setShareLocation] = useState(true);
+    const [liveMode, setLiveMode] = useState(false);
 
     useEffect(() => { setShareLocation(true); }, [contextSite?.name]);
 
     const effectiveLocation = contextSite || location;
+    const live = useGeminiLive({
+        location: shareLocation && effectiveLocation ? effectiveLocation : null,
+        history: messages,
+        onTranscriptCommit: appendLiveTranscripts,
+    });
+
+    // Ensure mic & WebRTC tear down cleanly whenever drawer closes
+    useEffect(() => {
+        if (!open && live.isActive) {
+            live.stopSession('drawer_closed');
+        }
+        if (!open) setLiveMode(false);
+    }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
     const handleSend = async () => {
         if (!input.trim() || loading) return;
@@ -83,30 +99,41 @@ export default function ChatDrawer({
                             Sky<span style={{ color: 'var(--color-sky)' }}>Pilot</span>
                         </div>
                         <div style={{ fontSize: '0.7rem', color: 'var(--color-text-dim)', display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'nowrap', minWidth: 0 }}>
-                            <span style={{ color: loading ? 'var(--color-sky)' : 'var(--color-text-dim)', transition: 'color 0.3s ease', whiteSpace: 'nowrap', flexShrink: 0 }}>
-                                {loading ? '✦ Streaming…' : 'AI Flight Advisor'}
+                            <span style={{ color: (loading || live.isActive) ? 'var(--color-sky)' : 'var(--color-text-dim)', transition: 'color 0.3s ease', whiteSpace: 'nowrap', flexShrink: 0 }}>
+                                {live.isActive ? '✦ Live Voice' : loading ? '✦ Streaming…' : 'AI Flight Advisor'}
                             </span>
-                            {hasServerOrUserAi && (
+                            {hasServerOrUserAi && !liveMode && (
                                 <button
                                     type="button"
                                     onClick={openSettings}
-                                    title="Click to switch AI model"
+                                    title={`Active model: ${messages[messages.length - 1]?.usedModel || activeModelLabel || 'gemini-3.5-flash-lite'} — click to switch`}
                                     style={{
                                         fontSize: '0.58rem', padding: '2px 6px', borderRadius: 4,
                                         background: 'var(--color-surface-3)', border: '1px solid var(--color-border-base)',
                                         color: 'var(--color-text-dim)', fontFamily: 'monospace',
                                         cursor: 'pointer', transition: 'all 0.2s',
-                                        whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 130,
+                                        whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 112,
                                     }}
                                 >
-                                    {messages[messages.length - 1]?.usedModel || activeModelLabel || 'gemini-3.5-flash-lite'}
+                                    {(messages[messages.length - 1]?.usedModel || activeModelLabel || '3.5-flash-lite').replace(/^gemini-/, '')}
                                 </button>
                             )}
                         </div>
                     </div>
                 </div>
                 <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexShrink: 0 }}>
-                    {contextSite && (
+                    {!liveMode && (
+                        <button
+                            type="button"
+                            className={`live-launch-pill ${live.isActive ? 'is-live' : ''}`}
+                            onClick={() => setLiveMode(true)}
+                            title="Open Gemini Live Voice co-pilot"
+                        >
+                            <AudioLines size={12} />
+                            <span>Live</span>
+                        </button>
+                    )}
+                    {contextSite && !liveMode && !isMobile && (
                         <div style={{
                             display: 'flex', alignItems: 'center', gap: 5,
                             padding: '3px 8px', borderRadius: 100, maxWidth: 130,
@@ -166,7 +193,19 @@ export default function ChatDrawer({
                 effectiveLocation={effectiveLocation}
                 contextSite={contextSite}
                 isMobile={isMobile}
-                autoFocus={open}
+                autoFocus={open && !liveMode}
+                liveMode={liveMode}
+                liveActive={live.isActive}
+                onEnterLive={() => setLiveMode(true)}
+                liveStageNode={
+                    <LiveVoiceStage
+                        live={live}
+                        contextSite={contextSite}
+                        variant="drawer"
+                        onExitToText={() => setLiveMode(false)}
+                        onOpenSettings={openSettings}
+                    />
+                }
             />
         </div>
     );

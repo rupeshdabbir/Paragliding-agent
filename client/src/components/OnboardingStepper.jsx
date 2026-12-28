@@ -49,14 +49,14 @@ export default function OnboardingStepper({ onComplete }) {
                             </h1>
 
                             <p style={{ fontSize: '0.94rem', color: 'var(--color-text-secondary)', textAlign: 'center', lineHeight: 1.6, marginBottom: 26 }}>
-                                Your intelligent paragliding co-pilot. Connect your favorite cloud AI (with automatic live model discovery) or use free on-device browser AI.
+                                Your intelligent paragliding co-pilot. Just connect an API key (SkyPilot picks the fastest model automatically) or use free Chrome AI.
                             </p>
 
                             <div style={{ display: 'grid', gap: 12, marginBottom: 28 }}>
                                 {[
-                                    { icon: <Map size={19} color="var(--color-sky)" />, title: 'Interactive Map & Launch Sites', desc: 'Discover launches worldwide with live GO / MARGINAL / NO-GO verdicts' },
-                                    { icon: <CloudLightning size={19} color="#a855f7" />, title: 'Always-Current Cloud AI', desc: 'Auto-discovers the latest Gemini, Claude, GPT, and Grok models with your key' },
-                                    { icon: <ShieldCheck size={19} color="#22c55e" />, title: 'Private BYOK + Free Local Fallback', desc: 'Keys stay strictly in your browser, with 2 curated local GPU models as a free fallback' },
+                                    { icon: <Map size={19} color="var(--color-sky)" />, title: 'Interactive Map & Launch Sites', desc: 'Discover 2,360+ wind-verified launches with live GO / MARGINAL / NO-GO verdicts' },
+                                    { icon: <CloudLightning size={19} color="#a855f7" />, title: 'Zero-Fuss Cloud AI', desc: 'Just paste a Gemini, Claude, OpenAI, or Grok key — SkyPilot picks the best model automatically' },
+                                    { icon: <ShieldCheck size={19} color="#22c55e" />, title: 'Private BYOK + Free Chrome AI', desc: 'Keys stay strictly in your browser, with Chrome Gemini Nano & Instant Weather Briefs built in' },
                                 ].map((feature, i) => (
                                     <div key={i} style={{
                                         display: 'flex', alignItems: 'center', gap: 14,

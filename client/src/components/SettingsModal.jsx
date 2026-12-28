@@ -89,10 +89,10 @@ export default function SettingsModal({ open, onClose }) {
                             </div>
                             <div>
                                 <h1 id="ai-studio-dialog-title" className="skypilot-dialog-title">
-                                    AI Model Studio
+                                    AI Settings
                                 </h1>
                                 <p className="skypilot-dialog-subtitle">
-                                    Connect any cloud provider for live model discovery, or use free local AI
+                                    Add an API key and SkyPilot picks the best model automatically, or use free Chrome AI
                                 </p>
                             </div>
                         </div>

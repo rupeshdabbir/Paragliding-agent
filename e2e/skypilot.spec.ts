@@ -324,7 +324,7 @@ test.describe('SkyPilot Core UI & Regression Suite', () => {
         expect(pageErrors).toEqual([]);
     });
 
-    test('AI Model Studio opens on Cloud AI default with Gemini 3.5 Flash-Lite and offers Chrome Built-in Gemini Nano FREE tab', async ({ page }) => {
+    test('AI Settings opens on streamlined key-only Cloud AI tab (auto-optimized, no model picker) and offers Chrome AI FREE tab', async ({ page }) => {
         await page.setViewportSize({ width: 1440, height: 900 });
         const { consoleErrors, pageErrors } = await setupAppPage(page);
 
@@ -336,10 +336,10 @@ test.describe('SkyPilot Core UI & Regression Suite', () => {
         const dialog = page.locator('dialog.skypilot-dialog');
         await expect(dialog).toBeVisible();
 
-        // Cloud AI is default tab with Gemini 3.5 Flash-Lite recommended & smart fallback hint
+        // Cloud AI is default tab — streamlined key input + auto-optimized note (no confusing model list!)
         await expect(dialog.getByRole('tab', { name: /Cloud AI/i })).toHaveAttribute('aria-selected', 'true');
-        await expect(dialog.getByRole('option', { name: /Gemini 3.5 Flash-Lite/i })).toBeVisible();
-        await expect(dialog.getByText(/Smart fallback active/i)).toBeVisible();
+        await expect(dialog.getByText(/Auto-optimized:/i)).toBeVisible();
+        await expect(dialog.getByRole('listbox')).toHaveCount(0);
 
         // Switch to Chrome AI (FREE) built-in Gemini Nano tab
         await dialog.getByRole('tab', { name: /Chrome AI/i }).click();
@@ -427,6 +427,46 @@ test.describe('SkyPilot Core UI & Regression Suite', () => {
         await expect(page.getByText('147.495 MHz')).toBeVisible();
         await expect(page.getByText('Top-landable')).toBeVisible();
         await expect(page.getByText('Strong afternoon valley wind compression near 600 spine')).toBeVisible();
+
+        expect(consoleErrors).toEqual([]);
+        expect(pageErrors).toEqual([]);
+    });
+
+    test('Gemini Live Voice Muse Cockpit opens inside Ask SkyPilot, renders reactive canvas avatar, voice & mode controls cleanly', async ({ page }) => {
+        await page.setViewportSize({ width: 1440, height: 900 });
+        const { consoleErrors, pageErrors } = await setupAppPage(page);
+
+        await page.goto('/');
+        // Open Ask SkyPilot drawer
+        await page.getByRole('button', { name: /Ask SkyPilot/i }).click();
+
+        // Launch Live Voice from the hero CTA
+        await page.getByRole('button', { name: /Talk Live with SkyPilot/i }).click();
+
+        // Verify Muse cockpit HUD, reactive canvas avatar, voice presets, and engine switcher
+        await expect(page.getByText('VOICE READY')).toBeVisible();
+        await expect(page.getByRole('heading', { name: 'SkyPilot Live Co-Pilot' })).toBeVisible();
+
+        const avatarCanvas = page.locator('.live-avatar-wrap canvas');
+        await expect(avatarCanvas).toBeVisible();
+        const box = await avatarCanvas.boundingBox();
+        expect(box).not.toBeNull();
+        expect(box!.width).toBeGreaterThanOrEqual(180);
+        expect(box!.height).toBeGreaterThanOrEqual(180);
+
+        // Select voice preset Kore & toggle Duplex 1 preview mode
+        await page.getByRole('radio', { name: /Kore/i }).click();
+        await expect(page.getByRole('radio', { name: /Kore/i })).toHaveAttribute('aria-checked', 'true');
+        await page.getByRole('radio', { name: /Duplex 1/i }).click();
+        await expect(page.getByText(/Continuous mic capture active only while in call/i)).toBeVisible();
+        await page.getByRole('radio', { name: /Live 1/i }).click();
+
+        // Verify primary Start CTA is visible and interactive
+        await expect(page.getByRole('button', { name: /Start Live Voice Briefing/i })).toBeVisible();
+
+        // Switch cleanly back to Text Chat
+        await page.getByRole('button', { name: /Text Chat/i }).click();
+        await expect(page.getByPlaceholder('Ask about conditions, sites, or weather...')).toBeVisible();
 
         expect(consoleErrors).toEqual([]);
         expect(pageErrors).toEqual([]);

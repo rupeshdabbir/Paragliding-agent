@@ -126,3 +126,100 @@ export function consumeFreeTierQuota(req) {
 export function clearFreeTierQuotaForTests() {
     quotaCache.flushAll();
 }
+
+// ─── Gemini Live Voice Demo Quota (Protects shared 5-concurrent / 20 RPD Free Tier) ───
+const DEFAULT_LIVE_DEMO_DAILY_LIMIT = Math.max(
+    1,
+    parseInt(process.env.SKYPILOT_LIVE_DEMO_DAILY_LIMIT || '3', 10) || 3
+);
+const LIVE_DEMO_MAX_DURATION_SEC = Math.max(
+    30,
+    parseInt(process.env.SKYPILOT_LIVE_DEMO_MAX_SECONDS || '120', 10) || 120
+);
+
+function getLiveIpKey(req) {
+    const forwarded = req?.headers?.['x-forwarded-for'];
+    const rawIp = typeof forwarded === 'string' && forwarded.trim()
+        ? forwarded.split(',')[0].trim()
+        : (req?.ip || req?.socket?.remoteAddress || 'unknown');
+    const dayBucket = new Date().toISOString().slice(0, 10);
+    return `live_demo:${dayBucket}:${rawIp}`;
+}
+
+export function getLiveDemoQuotaStatus(req) {
+    const key = getLiveIpKey(req);
+    const used = Number(quotaCache.get(key) || 0);
+    return {
+        used,
+        limit: DEFAULT_LIVE_DEMO_DAILY_LIMIT,
+        remaining: Math.max(0, DEFAULT_LIVE_DEMO_DAILY_LIMIT - used),
+    };
+}
+
+/**
+ * Resolve Gemini credentials specifically for Gemini Live Voice (`POST /api/live/session`):
+ *  - User's own Gemini BYOK key (`x-gemini-api-key` or `x-ai-api-key` when provider=gemini):
+ *    Unlimited session duration & choice of `gemini-live-1` or `gemini-live-duplex-1`.
+ *  - Server-sponsored Free Tier (`GEMINI_API_KEY`):
+ *    Up to 3 short demo sessions/day per IP (120s max), locked to stable `gemini-live-1`.
+ */
+export function resolveLiveCredentials(req, { geminiKey = null, requestedModel = 'gemini-live-1' } = {}) {
+    const cleanUserKey = typeof geminiKey === 'string' ? geminiKey.trim() : '';
+    if (cleanUserKey) {
+        return {
+            apiKey: cleanUserKey,
+            model: requestedModel === 'gemini-live-duplex-1' ? 'gemini-live-duplex-1' : 'gemini-live-1',
+            sponsored: false,
+            quotaExceeded: false,
+            maxDurationSec: null,
+        };
+    }
+
+    if (!isServerFreeTierEnabled()) {
+        return {
+            apiKey: null,
+            model: requestedModel,
+            sponsored: false,
+            quotaExceeded: false,
+            needsGeminiKey: true,
+            maxDurationSec: null,
+        };
+    }
+
+    const status = getLiveDemoQuotaStatus(req);
+    if (status.remaining <= 0) {
+        return {
+            apiKey: null,
+            model: 'gemini-live-1',
+            sponsored: false,
+            quotaExceeded: true,
+            needsGeminiKey: true,
+            remaining: 0,
+            limit: status.limit,
+            maxDurationSec: LIVE_DEMO_MAX_DURATION_SEC,
+        };
+    }
+
+    return {
+        apiKey: process.env.GEMINI_API_KEY.trim(),
+        // Lock server-sponsored demos to `gemini-live-1` (20 RPD / 5 concurrent on Free Tier)
+        model: 'gemini-live-1',
+        sponsored: true,
+        quotaExceeded: false,
+        needsGeminiKey: false,
+        remaining: status.remaining,
+        limit: status.limit,
+        maxDurationSec: LIVE_DEMO_MAX_DURATION_SEC,
+    };
+}
+
+export function consumeLiveDemoQuota(req) {
+    const key = getLiveIpKey(req);
+    const next = Number(quotaCache.get(key) || 0) + 1;
+    quotaCache.set(key, next);
+    return {
+        used: next,
+        limit: DEFAULT_LIVE_DEMO_DAILY_LIMIT,
+        remaining: Math.max(0, DEFAULT_LIVE_DEMO_DAILY_LIMIT - next),
+    };
+}

@@ -242,6 +242,15 @@ export default function ChatMessage({ message }) {
                             {new Date(message.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                         </div>
                     )}
+                    {message.isVoiceTurn && (
+                        <span style={{
+                            fontSize: '0.56rem', padding: '1px 6px', borderRadius: 999,
+                            background: 'var(--color-sky-dim)', border: '1px solid var(--color-border-glow)',
+                            color: 'var(--color-sky)', fontWeight: 700,
+                        }}>
+                            🎙️ Voice
+                        </span>
+                    )}
                     {!isUser && message.usedModel && (
                         <span style={{
                             fontSize: '0.55rem', padding: '1px 5px', borderRadius: 4,

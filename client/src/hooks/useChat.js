@@ -376,5 +376,23 @@ export function useChat() {
         setLoading(false);
     }, []);
 
-    return { messages, loading, error, thinkingStep, sendMessage, stopStreaming, clearMessages };
+    const appendLiveTranscripts = useCallback((turns = [], usedModel = 'gemini-live-1') => {
+        if (!Array.isArray(turns) || turns.length === 0) return;
+        const now = new Date().toISOString();
+        setMessages((prev) => [
+            ...prev,
+            ...turns
+                .filter((t) => t?.content && String(t.content).trim())
+                .map((t, idx) => ({
+                    id: `live_${Date.now()}_${idx}`,
+                    role: t.role === 'user' ? 'user' : 'model',
+                    content: String(t.content).trim(),
+                    timestamp: now,
+                    usedModel: t.role === 'user' ? undefined : usedModel,
+                    isVoiceTurn: true,
+                })),
+        ]);
+    }, []);
+
+    return { messages, loading, error, thinkingStep, sendMessage, stopStreaming, clearMessages, appendLiveTranscripts };
 }

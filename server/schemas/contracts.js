@@ -62,6 +62,29 @@ export const ChatRequestBodySchema = z.object({
     location: z.any().nullable().optional().default(null),
 });
 
+export const LIVE_MODELS = ['gemini-live-1', 'gemini-live-duplex-1'];
+
+export const LIVE_VOICES = [
+    { id: 'Fola', label: 'Fola', style: 'Warm & Crisp (Default)' },
+    { id: 'Kore', label: 'Kore', style: 'Calm & Technical' },
+    { id: 'Puck', label: 'Puck', style: 'Upbeat Soaring Coach' },
+    { id: 'Aoede', label: 'Aoede', style: 'Smooth & Articulate' },
+    { id: 'Charon', label: 'Charon', style: 'Deep Flight Dispatch' },
+    { id: 'Fenrir', label: 'Fenrir', style: 'Concise & Direct' },
+];
+
+export const LiveSessionRequestSchema = z.object({
+    model: z.enum(['gemini-live-1', 'gemini-live-duplex-1']).catch('gemini-live-1').default('gemini-live-1'),
+    voice: z.string().trim().min(1).max(40).catch('Fola').default('Fola'),
+    location: z.any().nullable().optional().default(null),
+    history: z.array(ChatHistoryItemSchema).catch([]).default([]).transform((arr) => arr.slice(-6)),
+});
+
+export const LiveToolRequestSchema = z.object({
+    name: z.enum(['get_paragliding_sites', 'get_weather_forecast', 'analyze_flying_conditions']),
+    args: z.record(z.string(), z.any()).catch({}).default({}),
+});
+
 const SkillRatingEnum = z
     .string()
     .nullable()

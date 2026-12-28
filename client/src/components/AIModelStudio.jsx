@@ -1,21 +1,15 @@
-import { useState, useEffect, useRef, useMemo } from 'react';
+import { useState, useEffect } from 'react';
 import {
-    Cloud, Cpu, Key, ExternalLink, Check, RefreshCw, Search,
-    Loader2, AlertTriangle, Trash2, Eye, EyeOff, Plus, Sparkles, ShieldCheck
+    Cloud, Cpu, Key, ExternalLink, Check,
+    Loader2, AlertTriangle, Trash2, Eye, EyeOff, Sparkles, ShieldCheck
 } from 'lucide-react';
 import {
     CLOUD_PROVIDERS,
-    PROVIDERS,
     PROVIDER_MODELS,
     getAIProvider,
-    getAIModel,
     setAIProviderAndModel,
-    getCachedLiveModels,
     saveLiveModels,
     clearLiveModelsCache,
-    fetchProviderModels,
-    getModelMeta,
-    isSafeModelId,
 } from '../utils/aiHeaders.jsx';
 import { detectWebAiCapabilities } from '../services/webAiCapabilities.js';
 import { subscribeWebAiState, ensureModelLoaded } from '../services/webAiEngine.js';
@@ -23,11 +17,11 @@ import { subscribeWebAiState, ensureModelLoaded } from '../services/webAiEngine.
 const WEBAI_MODELS = PROVIDER_MODELS.webai || [];
 
 /**
- * Shared, modern AI Model Studio used by both `SettingsModal` and `OnboardingStepper`.
+ * Streamlined AI Setup component used by both `SettingsModal` and `OnboardingStepper`.
  *
- * Defaults to the Cloud AI tab (with live provider model discovery so newer models
- * appear automatically), with Local Browser AI (badged FREE, curated to 2 capable
- * models) cleanly positioned as the zero-key fallback tab.
+ * Users simply pick a provider and paste their API key — SkyPilot automatically
+ * selects the fastest, most reliable model for that key (with smart fallback)
+ * instead of exposing confusing model ID lists.
  */
 export default function AIModelStudio({
     variant = 'settings', // 'settings' | 'onboarding'
@@ -36,7 +30,7 @@ export default function AIModelStudio({
 }) {
     const isOnboarding = variant === 'onboarding';
 
-    // Default to Cloud AI; only open on Local AI in Settings if user's active engine is already webai
+    // Default to Cloud AI; only open on Chrome AI in Settings if user's active engine is already webai
     const [activeTab, setActiveTab] = useState(() => {
         if (initialTab) return initialTab;
         if (!isOnboarding && getAIProvider() === 'webai') return 'local';
@@ -64,41 +58,14 @@ export default function AIModelStudio({
         return map;
     });
 
-    const [selectedModels, setSelectedModels] = useState(() => {
-        const map = {};
-        PROVIDERS.forEach((p) => {
-            map[p.id] = getAIModel(p.id);
-        });
-        return map;
-    });
-
-    // Live discovered models per cloud provider: { [providerId]: { models, source, fetchedAt } }
-    const [discoveredByProvider, setDiscoveredByProvider] = useState(() => {
-        const map = {};
-        CLOUD_PROVIDERS.forEach((p) => {
-            const cached = getCachedLiveModels(p.id);
-            if (cached?.models?.length) {
-                map[p.id] = cached;
-            }
-        });
-        return map;
-    });
-
-    const [discovering, setDiscovering] = useState(false);
-    const [searchQuery, setSearchQuery] = useState('');
-    const [showCustomInput, setShowCustomInput] = useState(false);
-    const [customModelDraft, setCustomModelDraft] = useState('');
-
     const [showKey, setShowKey] = useState(false);
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [errorMsg, setErrorMsg] = useState('');
     const [savedFeedback, setSavedFeedback] = useState(false);
 
-    // Local Chrome Gemini Nano capabilities & state
+    // Chrome Built-in AI (Gemini Nano) capabilities & state
     const [capabilities, setCapabilities] = useState(null);
     const [webAiState, setWebAiState] = useState({ status: 'idle', progress: 0, progressText: '', error: null });
-
-    const discoverAbortRef = useRef(null);
 
     useEffect(() => {
         const unsub = subscribeWebAiState(setWebAiState);
@@ -111,140 +78,21 @@ export default function AIModelStudio({
         });
     }, [isOnboarding]);
 
-    // Auto-sync live models in the background when viewing a cloud provider with a saved key
-    useEffect(() => {
-        if (activeTab !== 'cloud') return;
-        const savedKey = savedKeys[selectedProviderId];
-        if (!savedKey) return;
-
-        const existing = discoveredByProvider[selectedProviderId];
-        if (existing && !existing.isStale && existing.source === 'live') return;
-
-        if (discoverAbortRef.current) discoverAbortRef.current.abort();
-        const controller = new AbortController();
-        discoverAbortRef.current = controller;
-
-        setDiscovering(true);
-        fetchProviderModels(selectedProviderId, savedKey, { signal: controller.signal })
-            .then((data) => {
-                if (controller.signal.aborted) return;
-                if (Array.isArray(data.models) && data.models.length > 0) {
-                    setDiscoveredByProvider((prev) => ({
-                        ...prev,
-                        [selectedProviderId]: {
-                            models: data.models,
-                            source: data.source || 'live',
-                            fetchedAt: data.fetchedAt || Date.now(),
-                            isStale: false,
-                        },
-                    }));
-                }
-            })
-            .catch(() => {
-                // Non-fatal: keep curated defaults
-            })
-            .finally(() => {
-                if (discoverAbortRef.current === controller) setDiscovering(false);
-            });
-
-        return () => controller.abort();
-    }, [activeTab, selectedProviderId, savedKeys]); // eslint-disable-line react-hooks/exhaustive-deps
-
     const selectedProvider = CLOUD_PROVIDERS.find((p) => p.id === selectedProviderId) || CLOUD_PROVIDERS[0];
     const currentKeyInput = keyValues[selectedProviderId] || '';
     const trimmedKeyInput = currentKeyInput.trim();
     const hasSavedKeyForProvider = Boolean(savedKeys[selectedProviderId]);
     const keyIsUnchangedAndSaved = hasSavedKeyForProvider && trimmedKeyInput === savedKeys[selectedProviderId];
-
-    const liveEntry = discoveredByProvider[selectedProviderId];
-    const isLiveList = liveEntry?.source === 'live' && liveEntry?.models?.length > 0;
-    const rawCloudModels = isLiveList ? liveEntry.models : (PROVIDER_MODELS[selectedProviderId] || []);
-
-    const currentCloudModelId = selectedModels[selectedProviderId] || selectedProvider.defaultModel;
-    const currentLocalModelId = selectedModels.webai || WEBAI_MODELS[0]?.id || 'gemini-nano';
-
-    // Ensure currently selected custom/live model always appears in the visible list
-    const cloudModelsWithSelected = useMemo(() => {
-        const list = [...rawCloudModels];
-        if (currentCloudModelId && !list.some((m) => m.id === currentCloudModelId)) {
-            const meta = getModelMeta(selectedProviderId, currentCloudModelId);
-            list.unshift({
-                ...meta,
-                id: currentCloudModelId,
-                badge: meta?.badge || 'Custom',
-                description: meta?.description || 'Selected model ID',
-            });
-        }
-        return list;
-    }, [rawCloudModels, currentCloudModelId, selectedProviderId]);
-
-    const filteredCloudModels = useMemo(() => {
-        const q = searchQuery.trim().toLowerCase();
-        if (!q) return cloudModelsWithSelected;
-        return cloudModelsWithSelected.filter(
-            (m) =>
-                (m.name || '').toLowerCase().includes(q) ||
-                (m.id || '').toLowerCase().includes(q) ||
-                (m.tier || '').toLowerCase().includes(q)
-        );
-    }, [cloudModelsWithSelected, searchQuery]);
-
-    const handleRefreshLiveModels = async () => {
-        const keyToUse = trimmedKeyInput || savedKeys[selectedProviderId];
-        if (!keyToUse) {
-            setErrorMsg('Enter an API key first to fetch live models from this provider.');
-            return;
-        }
-        setErrorMsg('');
-        setDiscovering(true);
-        try {
-            const data = await fetchProviderModels(selectedProviderId, keyToUse, { forceRefresh: true });
-            if (Array.isArray(data.models) && data.models.length > 0) {
-                setDiscoveredByProvider((prev) => ({
-                    ...prev,
-                    [selectedProviderId]: {
-                        models: data.models,
-                        source: data.source || 'live',
-                        fetchedAt: data.fetchedAt || Date.now(),
-                        isStale: false,
-                    },
-                }));
-                // If user hadn't picked a model in the live list, auto-select the top live recommendation
-                if (!data.models.some((m) => m.id === currentCloudModelId)) {
-                    setSelectedModels((prev) => ({ ...prev, [selectedProviderId]: data.models[0].id }));
-                }
-            }
-        } catch (err) {
-            setErrorMsg(err.message || 'Could not sync models from provider.');
-        } finally {
-            setDiscovering(false);
-        }
-    };
-
-    const handleApplyCustomModel = () => {
-        const clean = customModelDraft.trim();
-        if (!isSafeModelId(clean)) {
-            setErrorMsg('Model ID may only contain letters, numbers, dots, hyphens, colons, or slashes.');
-            return;
-        }
-        setSelectedModels((prev) => ({ ...prev, [selectedProviderId]: clean }));
-        setCustomModelDraft('');
-        setShowCustomInput(false);
-        setErrorMsg('');
-    };
+    const localModel = WEBAI_MODELS[0] || { id: 'gemini-nano', name: 'Chrome Gemini Nano', downloadSizeLabel: 'Built-in (0 MB app)' };
 
     const handleRemoveKey = () => {
         localStorage.removeItem(selectedProvider.storageKey);
+        localStorage.removeItem(selectedProvider.modelStorageKey);
         clearLiveModelsCache(selectedProviderId);
         setKeyValues((prev) => ({ ...prev, [selectedProviderId]: '' }));
         setSavedKeys((prev) => ({ ...prev, [selectedProviderId]: '' }));
-        setDiscoveredByProvider((prev) => {
-            const next = { ...prev };
-            delete next[selectedProviderId];
-            return next;
-        });
         if (getAIProvider() === selectedProviderId) {
-            setAIProviderAndModel('gemini', getAIModel('gemini'));
+            setAIProviderAndModel('gemini', CLOUD_PROVIDERS[0].defaultModel);
         }
         setErrorMsg('');
     };
@@ -256,9 +104,9 @@ export default function AIModelStudio({
             return;
         }
 
-        // Fast-path: key already validated & unchanged — switch provider/model immediately
+        // Fast-path: key already validated & unchanged — activate provider with its auto-selected best model
         if (keyIsUnchangedAndSaved) {
-            setAIProviderAndModel(selectedProviderId, currentCloudModelId);
+            setAIProviderAndModel(selectedProviderId, selectedProvider.defaultModel);
             setSavedFeedback(true);
             setTimeout(() => {
                 setSavedFeedback(false);
@@ -288,7 +136,8 @@ export default function AIModelStudio({
             localStorage.setItem(selectedProvider.storageKey, keyToSave);
             setSavedKeys((prev) => ({ ...prev, [selectedProviderId]: keyToSave }));
 
-            let modelToActivate = currentCloudModelId;
+            // Silently pick the top recommended model available on the user's key
+            let bestModel = selectedProvider.defaultModel;
             if (Array.isArray(data.models) && data.models.length > 0) {
                 if (data.source === 'live') {
                     saveLiveModels(selectedProviderId, data.models, {
@@ -296,22 +145,11 @@ export default function AIModelStudio({
                         fetchedAt: data.fetchedAt || Date.now(),
                     });
                 }
-                setDiscoveredByProvider((prev) => ({
-                    ...prev,
-                    [selectedProviderId]: {
-                        models: data.models,
-                        source: data.source || 'live',
-                        fetchedAt: data.fetchedAt || Date.now(),
-                        isStale: false,
-                    },
-                }));
-                if (!data.models.some((m) => m.id === modelToActivate)) {
-                    modelToActivate = data.models[0].id;
-                    setSelectedModels((prev) => ({ ...prev, [selectedProviderId]: modelToActivate }));
-                }
+                const recommended = data.models.find((m) => m.recommended) || data.models[0];
+                if (recommended?.id) bestModel = recommended.id;
             }
 
-            setAIProviderAndModel(selectedProviderId, modelToActivate);
+            setAIProviderAndModel(selectedProviderId, bestModel);
             setSavedFeedback(true);
             setTimeout(() => {
                 setSavedFeedback(false);
@@ -326,9 +164,9 @@ export default function AIModelStudio({
 
     const handleActivateLocal = () => {
         setErrorMsg('');
-        setAIProviderAndModel('webai', currentLocalModelId);
+        setAIProviderAndModel('webai', localModel.id);
         if (!isOnboarding) {
-            ensureModelLoaded(currentLocalModelId).catch(() => {
+            ensureModelLoaded(localModel.id).catch(() => {
                 // Surface errors/progress via subscribeWebAiState
             });
         }
@@ -339,12 +177,9 @@ export default function AIModelStudio({
         }, isOnboarding ? 350 : 800);
     };
 
-    const activeCloudMeta = getModelMeta(selectedProviderId, currentCloudModelId);
-    const activeLocalMeta = getModelMeta('webai', currentLocalModelId);
-
     return (
         <div className="ai-studio">
-            {/* Primary Track Switcher — Cloud AI (Default) vs Local AI (FREE Fallback) */}
+            {/* Primary Track Switcher — Cloud AI (Default) vs Chrome AI (FREE) */}
             <div className="ai-studio-tabs" role="tablist" aria-label="AI execution mode">
                 <button
                     type="button"
@@ -370,7 +205,7 @@ export default function AIModelStudio({
                 </button>
             </div>
 
-            {/* ── TAB 1: CLOUD AI (DEFAULT) ── */}
+            {/* ── TAB 1: CLOUD AI (JUST PASTE KEY — AUTO-SELECTS BEST MODEL) ── */}
             {activeTab === 'cloud' && (
                 <div className="ai-studio-panel">
                     {/* Provider Dock */}
@@ -389,8 +224,6 @@ export default function AIModelStudio({
                                     onClick={() => {
                                         setSelectedProviderId(provider.id);
                                         setShowKey(false);
-                                        setSearchQuery('');
-                                        setShowCustomInput(false);
                                         setErrorMsg('');
                                     }}
                                 >
@@ -438,168 +271,49 @@ export default function AIModelStudio({
                                     setErrorMsg('');
                                 }}
                                 onKeyDown={(e) => {
-                                    if (e.key === 'Enter') handleActivateCloud();
+                                    if (e.key === 'Enter' && trimmedKeyInput && !isSubmitting) {
+                                        handleActivateCloud();
+                                    }
                                 }}
                                 placeholder={selectedProvider.placeholder}
-                                autoComplete="off"
-                                spellCheck={false}
                                 className="ai-key-input"
+                                autoComplete="off"
+                                spellCheck="false"
                             />
-                            <div className="ai-key-actions">
-                                <button
-                                    type="button"
-                                    className="ai-icon-btn"
-                                    onClick={() => setShowKey((v) => !v)}
-                                    aria-label={showKey ? 'Hide API key' : 'Show API key'}
-                                    title={showKey ? 'Hide' : 'Show'}
-                                >
-                                    {showKey ? <EyeOff size={14} /> : <Eye size={14} />}
-                                </button>
-                                {(currentKeyInput || hasSavedKeyForProvider) && (
-                                    <button
-                                        type="button"
-                                        className="ai-icon-btn is-danger"
-                                        onClick={handleRemoveKey}
-                                        aria-label="Remove saved API key"
-                                        title="Remove key"
-                                    >
-                                        <Trash2 size={13} />
-                                    </button>
-                                )}
-                            </div>
-                        </div>
-                        <p className="ai-key-footnote">
-                            <ShieldCheck size={12} /> Stored strictly in your browser&apos;s local storage. Never saved on our server.
-                        </p>
-                    </div>
-
-                    {/* Smart Auto-Synced Model Selector */}
-                    <div className="ai-model-section">
-                        <div className="ai-model-header">
-                            <div className="ai-model-header-left">
-                                <span className="ai-section-label">Model</span>
-                                <span className={`ai-sync-badge ${isLiveList ? 'is-live' : ''}`}>
-                                    <span className="ai-sync-dot" />
-                                    {discovering
-                                        ? 'Syncing live…'
-                                        : isLiveList
-                                            ? `Live · ${rawCloudModels.length} models`
-                                            : 'Auto-syncs with key'}
-                                </span>
-                            </div>
                             <button
                                 type="button"
-                                className="ai-refresh-btn"
-                                onClick={handleRefreshLiveModels}
-                                disabled={discovering || !trimmedKeyInput}
-                                title={trimmedKeyInput ? 'Fetch latest models from provider API' : 'Enter an API key to sync live models'}
+                                className="ai-key-icon-btn"
+                                onClick={() => setShowKey((s) => !s)}
+                                aria-label={showKey ? 'Hide API key' : 'Show API key'}
                             >
-                                <RefreshCw size={12} className={discovering ? 'ai-spin' : ''} />
-                                <span>Refresh</span>
+                                {showKey ? <EyeOff size={14} /> : <Eye size={14} />}
                             </button>
-                        </div>
-
-                        {/* Quick filter when live provider returns many models */}
-                        {cloudModelsWithSelected.length > 5 && (
-                            <div className="ai-model-search-wrap">
-                                <Search size={13} className="ai-model-search-icon" />
-                                <input
-                                    type="search"
-                                    value={searchQuery}
-                                    onChange={(e) => setSearchQuery(e.target.value)}
-                                    placeholder={`Filter ${selectedProvider.name} models…`}
-                                    className="ai-model-search"
-                                    aria-label="Filter models"
-                                />
-                            </div>
-                        )}
-
-                        <div
-                            className={`ai-model-list ${isOnboarding ? 'is-compact' : ''}`}
-                            role="listbox"
-                            aria-label={`${selectedProvider.name} models`}
-                        >
-                            {filteredCloudModels.map((m) => {
-                                const selected = currentCloudModelId === m.id;
-                                return (
-                                    <button
-                                        key={m.id}
-                                        type="button"
-                                        role="option"
-                                        aria-selected={selected}
-                                        className={`ai-model-row ${selected ? 'is-selected' : ''}`}
-                                        style={{ '--provider-accent': selectedProvider.accentColor }}
-                                        onClick={() => {
-                                            setSelectedModels((prev) => ({ ...prev, [selectedProviderId]: m.id }));
-                                            setErrorMsg('');
-                                        }}
-                                    >
-                                        <div className="ai-model-row-main">
-                                            <div className="ai-model-row-top">
-                                                <span className="ai-model-name">{m.name}</span>
-                                                {(m.recommended || m.tier) && (
-                                                    <span className={`ai-tier-pill ${m.recommended ? 'is-rec' : ''}`}>
-                                                        {m.recommended ? '★ Recommended' : m.tier}
-                                                    </span>
-                                                )}
-                                                {selectedProviderId === 'gemini' && m.freeTier === true && (
-                                                    <span className="ai-tier-pill is-free">Free Tier</span>
-                                                )}
-                                            </div>
-                                            <div className="ai-model-row-sub">
-                                                <span className="ai-model-desc">{m.description}</span>
-                                                <span className="ai-model-id">{m.id}</span>
-                                            </div>
-                                        </div>
-                                        <span className={`ai-check-circle ${selected ? 'is-checked' : ''}`}>
-                                            {selected && <Check size={12} strokeWidth={3} />}
-                                        </span>
-                                    </button>
-                                );
-                            })}
-
-                            {filteredCloudModels.length === 0 && (
-                                <div className="ai-model-empty">
-                                    No models match &ldquo;{searchQuery}&rdquo;
-                                </div>
+                            {hasSavedKeyForProvider && (
+                                <button
+                                    type="button"
+                                    className="ai-key-icon-btn is-danger"
+                                    onClick={handleRemoveKey}
+                                    title="Remove saved API key"
+                                    aria-label="Remove saved API key"
+                                >
+                                    <Trash2 size={14} />
+                                </button>
                             )}
                         </div>
 
-                        {selectedProviderId === 'gemini' && (
-                            <p className="ai-fallback-hint">
-                                <Sparkles size={11} />
-                                <span>
-                                    Smart fallback active: <strong>3.5 Flash-Lite → 3.8 Flash → Helium</strong> (auto-skips rate-limited or paid-only models on free keys).
-                                </span>
-                            </p>
-                        )}
-
-                        {/* Escape hatch for brand-new / preview / fine-tuned model IDs */}
-                        {!showCustomInput ? (
-                            <button
-                                type="button"
-                                className="ai-custom-toggle"
-                                onClick={() => setShowCustomInput(true)}
-                            >
-                                <Plus size={12} /> Use a custom or preview model ID
-                            </button>
-                        ) : (
-                            <div className="ai-custom-row">
-                                <input
-                                    type="text"
-                                    value={customModelDraft}
-                                    onChange={(e) => setCustomModelDraft(e.target.value)}
-                                    onKeyDown={(e) => { if (e.key === 'Enter') handleApplyCustomModel(); }}
-                                    placeholder={`e.g. ${selectedProvider.modelHint}`}
-                                    className="ai-custom-input"
-                                    autoFocus
-                                />
-                                <button type="button" className="ai-custom-apply" onClick={handleApplyCustomModel}>
-                                    Apply
-                                </button>
-                            </div>
-                        )}
+                        <p className="ai-key-privacy">
+                            <ShieldCheck size={12} />
+                            <span>Stored strictly in your browser&apos;s local storage. Never saved on our server.</span>
+                        </p>
                     </div>
+
+                    {/* Automatic Model Optimization Summary (No confusing model picker!) */}
+                    <p className="ai-fallback-hint">
+                        <Sparkles size={12} />
+                        <span>
+                            <strong>Auto-optimized:</strong> SkyPilot automatically selects the fastest, most reliable {selectedProvider.name} model for your key and seamlessly handles fallbacks if rate-limited.
+                        </span>
+                    </p>
 
                     {errorMsg && (
                         <div className="ai-studio-error" role="alert">
@@ -616,13 +330,13 @@ export default function AIModelStudio({
                         onClick={handleActivateCloud}
                     >
                         {isSubmitting ? (
-                            <><Loader2 size={16} className="ai-spin" /> Validating & syncing models…</>
+                            <><Loader2 size={16} className="ai-spin" /> Connecting {selectedProvider.name}…</>
                         ) : savedFeedback ? (
                             <><Check size={17} strokeWidth={3} /> Activated!</>
                         ) : keyIsUnchangedAndSaved ? (
-                            <><Sparkles size={15} /> Use {activeCloudMeta?.shortLabel || currentCloudModelId}</>
+                            <><Sparkles size={15} /> Use {selectedProvider.label}</>
                         ) : (
-                            <>Connect & Activate {selectedProvider.name}</>
+                            <>Connect &amp; Activate {selectedProvider.name}</>
                         )}
                     </button>
                 </div>
@@ -645,7 +359,7 @@ export default function AIModelStudio({
                             </span>
                         </div>
                         <p className="ai-local-copy">
-                            Uses Google Chrome&apos;s native out-of-process <strong>Gemini Nano</strong> engine — no API key, no multi-GB app download, and zero browser hangs. Best on Chrome Desktop (138+); on iPhone/Safari/Firefox, use Cloud AI (Gemini 3.5 Flash-Lite free tier) or the built-in Instant Weather Brief.
+                            Uses Google Chrome&apos;s native out-of-process <strong>Gemini Nano</strong> engine — no API key, no multi-GB app download, and zero browser hangs. Best on Chrome Desktop (138+); on iPhone/Safari/Firefox, use Cloud AI or the built-in Instant Weather Brief.
                         </p>
                     </div>
 
@@ -666,49 +380,28 @@ export default function AIModelStudio({
                     )}
 
                     <div className="ai-local-cards" role="radiogroup" aria-label="Chrome Built-in AI model">
-                        {WEBAI_MODELS.map((m) => {
-                            const selected = currentLocalModelId === m.id;
-                            const isReady = capabilities?.availability === 'available';
-                            return (
-                                <div
-                                    key={m.id}
-                                    role="radio"
-                                    aria-checked={selected}
-                                    tabIndex={0}
-                                    className={`ai-local-card ${selected ? 'is-selected' : ''}`}
-                                    onClick={() => setSelectedModels((prev) => ({ ...prev, webai: m.id }))}
-                                    onKeyDown={(e) => {
-                                        if (e.key === 'Enter' || e.key === ' ') {
-                                            e.preventDefault();
-                                            setSelectedModels((prev) => ({ ...prev, webai: m.id }));
-                                        }
-                                    }}
-                                >
-                                    <div className="ai-local-card-top">
-                                        <div className="ai-local-card-title-row">
-                                            <span className="ai-model-name">{m.name}</span>
-                                            <span className="ai-tier-pill is-rec">★ Built-in</span>
-                                            {isReady && <span className="ai-cached-chip">✓ Instant</span>}
-                                        </div>
-                                        <div className="ai-local-card-meta">
-                                            <span className="ai-size-chip">{m.downloadSizeLabel}</span>
-                                            <span className={`ai-check-circle is-local ${selected ? 'is-checked' : ''}`}>
-                                                {selected && <Check size={12} strokeWidth={3} />}
-                                            </span>
-                                        </div>
-                                    </div>
-                                    <p className="ai-local-card-desc">{m.description}</p>
+                        <div role="radio" aria-checked="true" tabIndex={0} className="ai-local-card is-selected">
+                            <div className="ai-local-card-top">
+                                <div className="ai-local-card-title-row">
+                                    <span className="ai-model-name">{localModel.name}</span>
+                                    <span className="ai-tier-pill is-rec">★ Built-in</span>
+                                    {capabilities?.availability === 'available' && <span className="ai-cached-chip">✓ Instant</span>}
                                 </div>
-                            );
-                        })}
+                                <div className="ai-local-card-meta">
+                                    <span className="ai-size-chip">{localModel.downloadSizeLabel}</span>
+                                    <span className="ai-check-circle is-local is-checked">
+                                        <Check size={12} strokeWidth={3} />
+                                    </span>
+                                </div>
+                            </div>
+                            <p className="ai-local-card-desc">{localModel.description}</p>
+                        </div>
                     </div>
 
                     {capabilities && !capabilities.supported && (
                         <div className="ai-studio-error" role="alert">
                             <AlertTriangle size={14} />
-                            <span>
-                                {capabilities.recommendationReason}
-                            </span>
+                            <span>{capabilities.recommendationReason}</span>
                         </div>
                     )}
 
@@ -721,7 +414,7 @@ export default function AIModelStudio({
                         {savedFeedback ? (
                             <><Check size={17} strokeWidth={3} /> Chrome AI Activated!</>
                         ) : (
-                            <>Use {activeLocalMeta?.name || 'Chrome Gemini Nano'} · FREE</>
+                            <>Use {localModel.name} · FREE</>
                         )}
                     </button>
                 </div>
