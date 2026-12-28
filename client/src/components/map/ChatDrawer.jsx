@@ -18,7 +18,7 @@ export default function ChatDrawer({
     setChatWidthPx,
     onDragStart,
 }) {
-    const { messages, loading, thinkingStep, sendMessage, stopStreaming, clearMessages, appendLiveTranscripts } = useChat();
+    const { messages, loading, thinkingStep, sendMessage, retryMessage, stopStreaming, clearMessages, appendLiveTranscripts } = useChat();
     const { hasServerOrUserAi, model: activeModelLabel, openSettings } = useAppConfig();
     const [input, setInput] = useState('');
     const [shareLocation, setShareLocation] = useState(true);
@@ -127,7 +127,7 @@ export default function ChatDrawer({
                             type="button"
                             className={`live-launch-pill ${live.isActive ? 'is-live' : ''}`}
                             onClick={() => setLiveMode(true)}
-                            title="Open Gemini Live Voice co-pilot"
+                            title="Open SkyPilot Co-Pilot Voice"
                         >
                             <AudioLines size={12} />
                             <span>Live</span>
@@ -184,6 +184,7 @@ export default function ChatDrawer({
                 input={input}
                 setInput={setInput}
                 onSend={handleSend}
+                onRetry={retryMessage}
                 onStop={stopStreaming}
                 onClear={clearMessages}
                 hasKey={hasServerOrUserAi}

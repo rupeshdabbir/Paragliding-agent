@@ -1,6 +1,6 @@
-# 🪂 SkyPilot — AI Paragliding Assistant
+# 🪂 SkyPilot v12 — AI Paragliding Flight Cockpit
 
-SkyPilot is a full-stack AI-powered paragliding conditions advisor. It helps pilots evaluate whether conditions are safe to fly at paragliding sites near them. By combining real-time multi-altitude weather data from Open-Meteo, resilient 3-tier launch site discovery, and your choice of **Cloud BYOK LLMs (Gemini Helium default with smart Neon & Flash-Lite fallback, Claude, GPT, Grok)** or **100% Free On-Device Browser AI (WebGPU Qwen 3)**, SkyPilot provides clear **GO / MARGINAL / NO-GO** assessments, interactive maps, and conversational advice.
+SkyPilot is a full-stack AI-powered paragliding decision platform built with the **Stratosphere Dusk** (dark default) and **Alpine Horizon** (sunlight light) aviation design system. It combines multi-model Open-Meteo forecasts (`HRRR 3km`, `ECMWF 9km`, `GFS 13km`, `ICON`), 9-level pressure-altitude Windgrams & Emagrams, live NOAA METAR ground-truth observations, resilient 3-tier launch discovery (2,360+ verified launches), and **Cloud BYOK / Chrome Built-in Gemini Nano / Gemini Live WebRTC Voice** to deliver instant **GO / MARGINAL / NO-GO** flight calls.
 
 ## 📸 Screenshots & Walkthrough
 
@@ -12,15 +12,14 @@ SkyPilot is a full-stack AI-powered paragliding conditions advisor. It helps pil
 
 ---
 
-## 🚀 Key Features
+## 🚀 Key v12 Features
 
-- **Resilient 3-Tier Site Discovery:** Automatically discovers free-flight launches via ParaglidingEarth, OpenStreetMap Overpass API (`sport=free_flying`), and a curated global launch catalog (`server/data/fallbackSites.json`) so the map never fails even if an upstream directory is under maintenance.
-- **Modern AI Model Studio (Cloud-First with Live Model Discovery + Free Local AI Fallback):**
-  - **☁️ Cloud AI (Default · Auto-Synced Models):** Connect your own API key for Google Gemini (Free Tier), Anthropic Claude, OpenAI GPT, or xAI Grok. SkyPilot queries each provider's live `/models` endpoint (`POST /api/models`) so newly released models show up automatically with zero redeploys, plus a custom model ID option and automatic fallback chains. Keys stay strictly in your browser's `localStorage`.
-  - **🟢 Local Browser AI (FREE Fallback):** Zero-key, private GPU inference via `@mlc-ai/web-llm`, intentionally curated to **2 high-capability models** (**`Qwen 3 4B`** for most laptops and **`Qwen 3 8B`** for Apple Silicon / discrete GPUs) so safety verdicts stay reliable without confusing choices.
-- **Per-Site Batched Weather & Soaring Meteorology:** Queries Open-Meteo in a single batched coordinate request (`getBatchWeather`) so every map pin gets true site-local wind, gusts, direction, and shear risk. Detailed forecasts surface **vertical wind shear** (surface vs 262ft/591ft AGL speed delta & directional shift), **LCL cloudbase** (with fog risk alerts), **thermal ceiling (boundary layer height)**, and **CAPE overdevelopment risk**, alongside an interactive hourly timeline and 7-day heatmap.
-- **Favorites & Morning Brief:** Star your favorite paragliding sites and receive a regional morning briefing ranking nearby sites for the day.
-- **Real-Time Streaming AI Chat (`POST /api/chat/stream`):** Ask questions like *"Can I fly Mussel Rock today?"* or *"When is the best window this week?"* with live tool-step status updates and SSE token streaming powered by the official `@google/genai` SDK, Anthropic Claude, OpenAI GPT, xAI Grok, or on-device WebGPU.
+- **Canonical Spot Flight Cockpit (`/spot/:id?day=&model=`):** Shareable per-launch URLs (`GET /api/sites/:id`) featuring a **Top-Hero AI Command Brief + Inline Ask SkyPilot** bar, **Windy-Style Multi-Day Meteogram** (`mph`, `°F`, dashed gust envelope, gliding reticle & `▶ Play Timeline`), **360° Tactical Wind Compass**, **9-Level Interactive Windgram (`Thermals | Wind`) + Live Emagram Sounding**, Multi-Model Consensus (`HRRR`, `ECMWF IFS 0.25°`, `GFS`, `ICON`), and a **Live NOAA METAR Reality Pill** (`GET /api/observations`).
+- **Live Map View (`/`) & Pilot Dashboard (`/dashboard` · `/brief`):** Full-bleed interactive map with **Directional Launch Compass Pins**, a floating **Time-Travel Scrubber** (`Now` → `Day 4`), `/?site=:id` URL sync, desktop floating & mobile **Vaul** swipeable `QuickLookFlightCard`, plus a 6:30 AM **Pilot Dashboard** with Top Pick Hero, regional NOAA METAR pulse, and a clickable 5-Day Outlook Matrix.
+- **Floating Command Dock & `⌘K` Command Palette:** Spring-animated `TopCommandDock` (`motion/react` `layoutId`), instant `⌘K` launch search & quick jumps, and an editorial `/welcome` showcase.
+- **SkyPilot AI Co-Pilot & 60 FPS Live Voice (`/chat`):** `affectUI` ergonomics with collapsible Tool Execution Trace pills, Generative UI Inline Flight Cards (`Open Cockpit →`), and real-time **Gemini Live WebRTC Voice** (`LiveVoiceStage` + 60 FPS Muse reactive FFT orb + Floating Live Telemetry Card).
+- **Streamlined 3-Tab Settings & Live PWA Updates:** Native `<dialog>` with Radix Tabs (**Pilot Profile** P1–P4 safety envelope, **Key-Only AI Engine** with automatic model routing + Chrome Gemini Nano, and **Display & Updates** with Stratosphere Dusk / Alpine Horizon switcher, startup screen preference, and live Sonner PWA update detection on tab focus, wake, online, and every 3 min).
+- **Self-Hosted Aviation Typography:** Zero-latency offline-ready variable fonts (`Plus Jakarta Sans`, `Inter`, `JetBrains Mono` with `tabular-nums slashed-zero`) bundled directly in the PWA.
 
 ---
 
@@ -29,11 +28,11 @@ SkyPilot is a full-stack AI-powered paragliding conditions advisor. It helps pil
 | Track | Provider | Models | Cost / Key |
 | :--- | :--- | :--- | :--- |
 | **Gemini Live Voice** | **Google Gemini Live (`v1beta` WebRTC)** | `gemini-live-1` (Stable default, 20 free sessions/day) + `gemini-live-duplex-1` (Preview) with 60 FPS Muse reactive avatar & live tool calling | Free Tier / BYOK |
-| **Cloud AI (Default)** | **Google Gemini** | **Auto-synced live** (recommended: `gemini-3.5-flash-lite`, smart fallback: `gemini-3.8-flash` → `gemini-helium` → `gemini-3.1-flash-lite` → `gemini-2.5-flash`) | Free Tier / BYOK |
-| **Cloud AI** | **Anthropic Claude** | **Auto-synced live** (defaults: `claude-sonnet-5-6`, `claude-haiku-5-5`, `claude-opus-5-6`) | BYOK |
-| **Cloud AI** | **OpenAI GPT** | **Auto-synced live** (defaults: `gpt-6.2-sol`, `gpt-6.1-terra`, `gpt-6.3-astra`) | BYOK |
-| **Cloud AI** | **xAI Grok** | **Auto-synced live** (defaults: `grok-4.7`, `grok-4.20-0309-reasoning`) | BYOK |
-| **Local AI (Fallback)** | **WebLLM (WebGPU)** | Curated to 2 capable models: `Qwen 3 4B` (★ Recommended), `Qwen 3 8B` (Pro GPU) | **FREE · Cached Locally · No Key** |
+| **Cloud AI (Default)** | **Google Gemini** | **Auto-routed** (`gemini-3.5-flash-lite` default + smart fallback chain) | Free Tier / BYOK |
+| **Cloud AI** | **Anthropic Claude** | **Auto-routed** (`claude-sonnet-5-6`, `claude-haiku-5-5`, `claude-opus-5-6`) | BYOK |
+| **Cloud AI** | **OpenAI GPT** | **Auto-routed** (`gpt-6.2-sol`, `gpt-6.1-terra`, `gpt-6.3-astra`) | BYOK |
+| **Cloud AI** | **xAI Grok** | **Auto-routed** (`grok-4.7`, `grok-4.20-0309-reasoning`) | BYOK |
+| **Local AI (FREE)** | **Chrome Built-in AI** | `gemini-nano` (Chrome Desktop native out-of-process Prompt API) | **FREE · Built-in · No Key** |
 
 ---
 
@@ -67,10 +66,10 @@ npm run dev
 ### 3. Run Guardrails, TypeScript, Tests & E2E Verification
 
 ```bash
-npm run check     # Runs 10 static & contract guardrails (catalog, CSS tokens, safety, SSE, styles, versions)
+npm run check     # Runs 11 static & contract guardrails (catalog, CSS tokens, safety, SSE, styles, versions, v12 anti-slop)
 npm run typecheck # Runs TypeScript compiler checks (tsc --noEmit) across shared/, core server, & e2e/
 npm test          # Runs Node.js unit, Zod schema, safety & live HTTP route contract tests
-npm run test:e2e  # Runs Playwright headless Chromium E2E regression tests (map, forecast, SSE chat, resize, AI Studio)
+npm run test:e2e  # Runs Playwright headless Chromium E2E regression tests (map, spot cockpit, dashboard, SSE chat, ⌘K, Settings)
 npm run verify    # Runs guardrails + typecheck + tests + builds production Vite/PWA bundle
 ```
 
@@ -80,19 +79,18 @@ npm run verify    # Runs guardrails + typecheck + tests + builds production Vite
 
 ```mermaid
 flowchart TD
-    UI["React UI (MapView / SiteForecast / ChatDrawer / BriefPage)"]
-    Studio["SettingsModal: AI Model Studio"]
-    Studio --> UI
+    UI["React v12 Cockpit (TopCommandDock / MapView / SpotPage / DashboardPage / ChatPage / WelcomePage)"]
+    Shell["CommandPalette (⌘K) · 3-Tab SettingsModal · UpdateToast (Sonner)"]
+    Shell --> UI
 
-    UI -->|Track A: Cloud BYOK Headers & SSE| Express["Express Backend (/api/forecast, /api/chat/stream, /api/brief, /api/models)"]
-    UI -->|Track B: Provider = webai| Orchestrator["Client AI Orchestrator (aiOrchestrator.js)"]
+    UI -->|REST + SSE + WebRTC Live| Express["Express Backend (/api/sites/:id, /api/forecast, /api/observations, /api/chat/stream, /api/live)"]
+    UI -->|Provider = webai| Orchestrator["Client AI Orchestrator (aiOrchestrator.js)"]
 
-    Express --> Catalog["Single-Source AI Catalog (shared/aiCatalog.js)"]
-    Catalog --> Gemini["@google/genai (Gemini Helium + Smart Neon / Flash-Lite Fallback)"]
-    Catalog --> OtherCloud["Claude / OpenAI GPT / xAI Grok + Live /models"]
+    Express --> Shared["Shared Contracts (shared/aiCatalog.js · weatherModels.js · pilotProfile.js)"]
+    Express --> Weather["Open-Meteo (HRRR / ECMWF IFS 0.25° / GFS / ICON + 9-Level Sounding) & NOAA METAR"]
+    Shared --> CloudAI["@google/genai · Anthropic Claude · OpenAI GPT · xAI Grok"]
 
-    Orchestrator --> Engine["WebAI Engine (webAiEngine.js)"]
-    Engine -->|WebGPU Worker| WebLLM["@mlc-ai/web-llm (Qwen 3 4B / Qwen 3 8B)"]
+    Orchestrator --> Nano["Chrome Built-in AI (Gemini Nano Prompt API)"]
 ```
 
 ### Local-First 3-Tier Site Discovery & Site Dossiers (`server/services/siteCatalog.js` & `server/tools/getSites.js`)

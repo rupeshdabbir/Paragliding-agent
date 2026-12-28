@@ -1,8 +1,13 @@
 import express from 'express';
-import { runProviderAgent } from '../utils/aiClient.js';
+import {
+    runProviderAgent,
+    isProviderBusyError,
+    sanitizeProviderErrorMessage,
+} from '../utils/aiClient.js';
 import { getSitesDeclaration, getSites } from '../tools/getSites.js';
-import { getWeatherDeclaration, getWeather } from '../tools/getWeather.js';
+import { getWeatherDeclaration, getWeatherForLlm } from '../tools/getWeather.js';
 import { analyzeFlyingConditionsDeclaration, analyzeFlyingConditions } from '../tools/analyzeFlyingConditions.js';
+import { lookupSiteConditionsDeclaration, lookupSiteConditions } from '../tools/lookupSiteConditions.js';
 import { SYSTEM_PROMPT, buildContextStr } from '../services/gemini.js';
 import { resolveProviderModel } from '../config/aiCatalog.js';
 import { resolveRequestAiCredentials, consumeFreeTierQuota } from '../services/freeTier.js';
@@ -18,12 +23,14 @@ const TOOL_DECLARATIONS = [
     getSitesDeclaration,
     getWeatherDeclaration,
     analyzeFlyingConditionsDeclaration,
+    lookupSiteConditionsDeclaration,
 ];
 
 const TOOL_STEP_LABELS = {
     get_paragliding_sites: 'Discovering nearby launch sites 🗺️',
     get_weather_forecast: 'Reading multi-altitude wind & soaring data ⛰️',
     analyze_flying_conditions: 'Evaluating launch alignment, shear & gusts 🪂',
+    lookup_site_conditions: 'Checking launch forecast, METAR & live feeds 🪂',
 };
 
 function prepareChatContext(req) {
@@ -61,7 +68,7 @@ function prepareChatContext(req) {
 
     const toolHandlers = {
         get_paragliding_sites: getSites,
-        get_weather_forecast: getWeather,
+        get_weather_forecast: getWeatherForLlm,
         analyze_flying_conditions: (args) =>
             analyzeFlyingConditions({
                 ...args,
@@ -70,6 +77,7 @@ function prepareChatContext(req) {
                 preferredModel,
                 pilotProfile,
             }),
+        lookup_site_conditions: lookupSiteConditions,
     };
 
     return {
@@ -110,8 +118,12 @@ router.post('/', async (req, res) => {
     } catch (err) {
         console.error('[chat] Error:', err.message);
         const attemptedModel = resolveProviderModel(ctx.provider, ctx.preferredModel);
-        res.status(500).json({
-            error: err.message || 'Internal server error from AI service',
+        const busy = isProviderBusyError(err);
+        const statusCode = busy ? 503 : (Number(err?.statusCode) >= 400 && Number(err?.statusCode) < 600 ? Number(err.statusCode) : 500);
+        res.status(statusCode).json({
+            error: sanitizeProviderErrorMessage(err, ctx.provider),
+            providerBusy: busy,
+            retries: err?.retries ?? 0,
             usedModel: attemptedModel,
         });
     }
@@ -170,13 +182,29 @@ router.post('/stream', async (req, res) => {
             signal: streamAbort.signal,
             reqId: req.reqId,
             onToolStart: (toolName) => {
+                const label = TOOL_STEP_LABELS[toolName] || `Running ${toolName}…`;
                 sendEvent('status', {
+                    type: 'status',
                     tool: toolName,
-                    step: TOOL_STEP_LABELS[toolName] || `Running ${toolName}…`,
+                    step: label,
+                    message: label,
                 });
             },
-            onStatus: (step) => {
-                if (step) sendEvent('status', { step });
+            onStatus: (statusEvent) => {
+                if (!statusEvent) return;
+                if (typeof statusEvent === 'string') {
+                    sendEvent('status', { type: 'status', step: statusEvent, message: statusEvent });
+                } else if (typeof statusEvent === 'object') {
+                    const msg = statusEvent.message || statusEvent.step || '';
+                    if (msg) {
+                        sendEvent('status', {
+                            type: 'status',
+                            ...statusEvent,
+                            step: msg,
+                            message: msg,
+                        });
+                    }
+                }
             },
             onChunk: (delta) => {
                 if (delta) sendEvent('chunk', { delta });
@@ -195,15 +223,19 @@ router.post('/stream', async (req, res) => {
         sendEvent('done', { ...result, sponsored: Boolean(ctx.sponsored) });
     } catch (err) {
         const attemptedModel = resolveProviderModel(ctx.provider, ctx.preferredModel);
+        const busy = isProviderBusyError(err);
         logTelemetry('chat_stream_error', {
             reqId: req.reqId,
             provider: ctx.provider,
             model: attemptedModel,
+            providerBusy: busy,
             durationMs: Date.now() - startMs,
             error: err.message,
         }, 'error');
         sendEvent('error', {
-            error: err.message || 'Internal server error from AI service',
+            error: sanitizeProviderErrorMessage(err, ctx.provider),
+            providerBusy: busy,
+            retries: err?.retries ?? 0,
             usedModel: attemptedModel,
             reqId: req.reqId,
         });

@@ -79,7 +79,7 @@ export function buildDeterministicDayBrief({ site = {}, day = null, days = [], s
     if (!dirsKnown) {
         reasons.push('Launch wind aspect is unverified — rating capped at Marginal until confirmed locally');
     } else if (rating === 'NO_GO' && (day.flyableDaylightHours || 0) === 0) {
-        reasons.push(`Wind (${day.dominantWindDirs || 'variable'}, avg ${day.avgWindMph ?? 0}G${day.maxGustMph ?? 0} mph) misses supported ${supportedDirsText} launch flow or exceeds safe limits (0/${day.totalDaylightHours ?? 13} flyable hrs)`);
+        reasons.push(`Wind (${day.dominantWindDirs || 'variable'}, avg ${day.avgWindMph ?? 0} G ${day.maxGustMph ?? 0} mph) misses supported ${supportedDirsText} launch flow or exceeds safe limits (0/${day.totalDaylightHours ?? 13} flyable hrs)`);
     } else {
         reasons.push(`Daylight wind averages ${day.avgWindMph ?? 0} mph (gusts to ${day.maxGustMph ?? 0} mph, ${spread} mph spread) from ${day.dominantWindDirs || 'variable'} vs supported ${supportedDirsText}`);
     }
@@ -112,9 +112,9 @@ export function buildDeterministicDayBrief({ site = {}, day = null, days = [], s
     }
 
     const headline = rating === 'GO'
-        ? `${bestWindow ? `Flyable ${bestWindow}` : 'Workable launch window'} — ${day.avgWindMph}G${day.maxGustMph} mph ${day.dominantWindDirs || ''}`.trim()
+        ? `${bestWindow ? `Flyable ${bestWindow}` : 'Workable launch window'} — ${day.avgWindMph} G ${day.maxGustMph} mph ${day.dominantWindDirs || ''}`.trim()
         : rating === 'MARGINAL'
-            ? `Marginal ${day.avgWindMph}G${day.maxGustMph} mph — ${spread >= 8 ? 'watch gust spread' : !dirsKnown ? 'verify wind sector locally' : 'selective window'}`
+            ? `Marginal ${day.avgWindMph} G ${day.maxGustMph} mph — ${spread >= 8 ? 'watch gust spread' : !dirsKnown ? 'verify wind sector locally' : 'selective window'}`
             : `No-Fly today (${day.flyableDaylightHours || 0}/${day.totalDaylightHours || 13} workable hrs)`;
 
     const safetyNotes = [];

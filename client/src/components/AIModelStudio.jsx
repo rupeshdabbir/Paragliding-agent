@@ -188,9 +188,9 @@ export default function AIModelStudio({
                     className={`ai-studio-tab ${activeTab === 'cloud' ? 'is-active is-cloud' : ''}`}
                     onClick={() => { setActiveTab('cloud'); setErrorMsg(''); }}
                 >
-                    <Cloud size={15} />
+                    <Cloud size={14} className="shrink-0" />
                     <span>Cloud AI</span>
-                    <span className="ai-studio-pill ai-studio-pill-sky">Best Quality</span>
+                    <span className="ai-studio-pill ai-studio-pill-sky">Best</span>
                 </button>
                 <button
                     type="button"
@@ -199,7 +199,7 @@ export default function AIModelStudio({
                     className={`ai-studio-tab ${activeTab === 'local' ? 'is-active is-local' : ''}`}
                     onClick={() => { setActiveTab('local'); setErrorMsg(''); }}
                 >
-                    <Cpu size={15} />
+                    <Cpu size={14} className="shrink-0" />
                     <span>Chrome AI</span>
                     <span className="ai-studio-pill ai-studio-pill-free">FREE</span>
                 </button>
@@ -280,40 +280,34 @@ export default function AIModelStudio({
                                 autoComplete="off"
                                 spellCheck="false"
                             />
-                            <button
-                                type="button"
-                                className="ai-key-icon-btn"
-                                onClick={() => setShowKey((s) => !s)}
-                                aria-label={showKey ? 'Hide API key' : 'Show API key'}
-                            >
-                                {showKey ? <EyeOff size={14} /> : <Eye size={14} />}
-                            </button>
-                            {hasSavedKeyForProvider && (
+                            <div className="ai-key-actions">
                                 <button
                                     type="button"
-                                    className="ai-key-icon-btn is-danger"
-                                    onClick={handleRemoveKey}
-                                    title="Remove saved API key"
-                                    aria-label="Remove saved API key"
+                                    className="ai-key-icon-btn"
+                                    onClick={() => setShowKey((s) => !s)}
+                                    aria-label={showKey ? 'Hide API key' : 'Show API key'}
                                 >
-                                    <Trash2 size={14} />
+                                    {showKey ? <EyeOff size={14} /> : <Eye size={14} />}
                                 </button>
-                            )}
+                                {hasSavedKeyForProvider && (
+                                    <button
+                                        type="button"
+                                        className="ai-key-icon-btn is-danger"
+                                        onClick={handleRemoveKey}
+                                        title="Remove saved API key"
+                                        aria-label="Remove saved API key"
+                                    >
+                                        <Trash2 size={14} />
+                                    </button>
+                                )}
+                            </div>
                         </div>
 
                         <p className="ai-key-privacy">
                             <ShieldCheck size={12} />
-                            <span>Stored strictly in your browser&apos;s local storage. Never saved on our server.</span>
+                            <span>Saved locally in your browser · Best model auto-selected.</span>
                         </p>
                     </div>
-
-                    {/* Automatic Model Optimization Summary (No confusing model picker!) */}
-                    <p className="ai-fallback-hint">
-                        <Sparkles size={12} />
-                        <span>
-                            <strong>Auto-optimized:</strong> SkyPilot automatically selects the fastest, most reliable {selectedProvider.name} model for your key and seamlessly handles fallbacks if rate-limited.
-                        </span>
-                    </p>
 
                     {errorMsg && (
                         <div className="ai-studio-error" role="alert">

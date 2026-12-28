@@ -1,6 +1,8 @@
 import express from 'express';
 import { getSites } from '../tools/getSites.js';
 import { getWeather, getLeanMapWeatherBatch } from '../tools/getWeather.js';
+import { getSiteById, getSiteGuide } from '../services/siteCatalog.js';
+import { getLiveSiteFeedForSite } from '../services/siteFeeds.js';
 import {
     degreesToCardinal,
     getSiteWindScore,
@@ -127,7 +129,7 @@ router.get('/', async (req, res) => {
     const coords = parseCoordinates(req.query.lat, req.query.lng);
     if (coords.error) return res.status(400).json({ error: coords.error });
 
-    const distance = parseBoundedNumber(req.query.distance, 50, { min: 1, max: 500 });
+    const distance = parseBoundedNumber(req.query.distance ?? req.query.radius, 50, { min: 1, max: 500 });
     const limit = parseBoundedNumber(req.query.limit, 25, { min: 1, max: 80, integer: true });
     const skipWeather = req.query.skipWeather === '1' || req.query.skipWeather === 'true';
 
@@ -188,6 +190,55 @@ router.get('/', async (req, res) => {
     } catch (err) {
         console.error('[sites] Error:', err.message);
         res.status(500).json({ error: err.message });
+    }
+});
+
+// GET /api/sites/:id/feeds — Extensible local cams, bluff sensors (with 5-min cached live readings), & pilot feed
+router.get('/:id/feeds', async (req, res) => {
+    try {
+        const rawId = String(req.params.id || '').trim();
+        if (!rawId) {
+            return res.status(400).json({ available: false, error: 'Site id is required' });
+        }
+
+        const site = getSiteById(rawId);
+        if (!site) {
+            return res.status(404).json({ available: false, error: 'Site not found', id: rawId });
+        }
+
+        const t0 = Date.now();
+        const feedPayload = await getLiveSiteFeedForSite(site);
+        res.setHeader('Server-Timing', `feeds;dur=${Date.now() - t0}`);
+        res.setHeader('Cache-Control', 'public, s-maxage=120, stale-while-revalidate=300');
+        return res.json(feedPayload);
+    } catch (err) {
+        console.error('[sites/:id/feeds] Error:', err.message);
+        return res.json({ available: false });
+    }
+});
+
+// GET /api/sites/:id — O(1) local catalog lookup for instant cold-load shareable `/spot/:id` URLs
+router.get('/:id', async (req, res) => {
+    try {
+        const rawId = String(req.params.id || '').trim();
+        if (!rawId) {
+            return res.status(400).json({ error: 'Site id is required' });
+        }
+
+        const site = getSiteById(rawId);
+        if (!site) {
+            return res.status(404).json({ error: 'Site not found', id: rawId });
+        }
+
+        const siteGuide = getSiteGuide(site.id);
+        res.setHeader('Cache-Control', 'public, s-maxage=3600, stale-while-revalidate=86400');
+        return res.json({
+            site,
+            siteGuide: siteGuide || null,
+        });
+    } catch (err) {
+        console.error('[sites/:id] Error:', err.message);
+        return res.status(500).json({ error: err.message });
     }
 });
 

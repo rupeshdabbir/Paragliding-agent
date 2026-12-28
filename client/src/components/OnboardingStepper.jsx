@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ShieldCheck, Wind, Map, MoveRight, CloudLightning } from 'lucide-react';
+import { ShieldCheck, Map, MoveRight, CloudLightning } from 'lucide-react';
 import AIModelStudio from './AIModelStudio.jsx';
+import SkyPilotLogo from './SkyPilotLogo.jsx';
 
 export default function OnboardingStepper({ onComplete }) {
     const [step, setStep] = useState(1);
@@ -33,15 +34,7 @@ export default function OnboardingStepper({ onComplete }) {
                     {step === 1 && (
                         <div style={{ animation: 'fade-in 0.35s ease' }}>
                             <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 20 }}>
-                                <div style={{
-                                    width: 72, height: 72, borderRadius: 22,
-                                    background: 'var(--color-sky-gradient)',
-                                    display: 'flex', alignItems: 'center', justifyContent: 'center',
-                                    boxShadow: '0 12px 32px var(--color-sky-glow)',
-                                    border: '1px solid rgba(255,255,255,0.2)',
-                                }}>
-                                    <Wind size={36} color="#fff" strokeWidth={2.5} />
-                                </div>
+                                <SkyPilotLogo size={72} animated />
                             </div>
 
                             <h1 style={{ fontSize: '1.7rem', fontWeight: 800, color: 'var(--color-text-heading)', textAlign: 'center', marginBottom: 12, fontFamily: 'var(--font-heading)' }}>

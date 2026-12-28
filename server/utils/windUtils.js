@@ -235,13 +235,6 @@ export function isWindSpeedFlyable(speedMph, gustsMph, siteTypes = {}) {
 }
 
 /**
- * Convert m/s to mph
- */
-export function msToMph(ms) {
-  return ms * 2.237;
-}
-
-/**
  * Score overall flying conditions: GO, MARGINAL, NO_GO
  */
 export function scoreFlyingConditions({

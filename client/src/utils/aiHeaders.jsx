@@ -9,11 +9,12 @@ import {
     AI_MODELS,
     AI_PROVIDERS,
     PROVIDER_MODELS,
+    DEPRECATED_MODEL_ALIASES,
     isSafeModelId,
     normalizeModelId,
 } from '../../../shared/aiCatalog.js';
 
-export { PROVIDER_MODELS, isSafeModelId };
+export { PROVIDER_MODELS, DEPRECATED_MODEL_ALIASES, isSafeModelId, normalizeModelId };
 
 export const ALL_MODELS_MAP = AI_MODELS;
 
@@ -64,8 +65,10 @@ export function getCachedLiveModels(providerId) {
         if (!raw) return null;
         const parsed = JSON.parse(raw);
         if (!Array.isArray(parsed?.models) || parsed.models.length === 0) return null;
+        const filtered = parsed.models.filter((m) => m?.id && !DEPRECATED_MODEL_ALIASES[m.id]);
+        if (filtered.length === 0) return null;
         return {
-            models: parsed.models,
+            models: filtered,
             source: parsed.source || 'live',
             fetchedAt: parsed.fetchedAt || 0,
             isStale: Date.now() - (parsed.fetchedAt || 0) > LIVE_MODELS_TTL_MS,
@@ -134,11 +137,11 @@ export function getProviderConfig(providerId = getAIProvider()) {
 export function getAIModel(providerId = getAIProvider()) {
     const provider = getProviderConfig(providerId);
     const rawSaved = (localStorage.getItem(provider.modelStorageKey) || '').trim();
-    const saved = normalizeModelId(rawSaved);
+    const saved = normalizeModelId(DEPRECATED_MODEL_ALIASES[rawSaved.toLowerCase()] || rawSaved);
 
     if (!saved) return provider.defaultModel;
 
-    // Auto-migrate deprecated alias (e.g. legacy `gemini-4-helium` -> `gemini-3.5-flash-lite`)
+    // Auto-migrate deprecated alias (e.g. legacy `gemini-3.7-flash` -> `gemini-3.5-flash-lite`)
     if (saved !== rawSaved) {
         try { localStorage.setItem(provider.modelStorageKey, saved); } catch { /* ignore */ }
     }
@@ -158,8 +161,9 @@ export function getAIModel(providerId = getAIProvider()) {
 
 export function setAIModel(providerId, modelId) {
     const provider = getProviderConfig(providerId);
-    if (provider && modelId && isSafeModelId(modelId)) {
-        localStorage.setItem(provider.modelStorageKey, modelId.trim());
+    const normalized = normalizeModelId(modelId);
+    if (provider && normalized && isSafeModelId(normalized)) {
+        localStorage.setItem(provider.modelStorageKey, normalized);
         notifyAIConfigChanged();
     }
 }
@@ -169,10 +173,11 @@ export function setAIProviderAndModel(providerId, modelId = null) {
     if (providerId === 'webai') {
         localStorage.setItem('webaiEnabled', 'true');
     }
-    if (modelId && isSafeModelId(modelId)) {
+    const normalized = modelId ? normalizeModelId(modelId) : null;
+    if (normalized && isSafeModelId(normalized)) {
         const provider = getProviderConfig(providerId);
         if (provider) {
-            localStorage.setItem(provider.modelStorageKey, modelId.trim());
+            localStorage.setItem(provider.modelStorageKey, normalized);
         }
     }
     notifyAIConfigChanged();
@@ -229,30 +234,36 @@ export function getProviderLabel(provider) {
 }
 
 export function getModelInfo(modelId) {
-    return ALL_MODELS_MAP[modelId] || null;
+    const normalized = normalizeModelId(modelId);
+    return ALL_MODELS_MAP[normalized] || null;
 }
 
 /**
  * Look up model metadata from live discovered cache first, then static catalog,
  * then synthesize a clean display object for custom/newly released cloud IDs.
+ * Always normalizes deprecated aliases (`DEPRECATED_MODEL_ALIASES`) first so stale
+ * localStorage values like `gemini-3.7-flash` display cleanly as `Gemini 3.5 Flash-Lite`.
  */
 export function getModelMeta(providerId, modelId) {
-    if (providerId && modelId) {
+    const rawId = typeof modelId === 'string' ? modelId.trim() : '';
+    const normalizedId = normalizeModelId(DEPRECATED_MODEL_ALIASES[rawId.toLowerCase()] || rawId);
+
+    if (providerId && normalizedId) {
         const live = getCachedLiveModels(providerId);
-        const liveMatch = live?.models?.find((m) => m.id === modelId);
+        const liveMatch = live?.models?.find((m) => m.id === normalizedId);
         if (liveMatch) return liveMatch;
     }
-    if (modelId && ALL_MODELS_MAP[modelId]) {
-        return ALL_MODELS_MAP[modelId];
+    if (normalizedId && ALL_MODELS_MAP[normalizedId]) {
+        return ALL_MODELS_MAP[normalizedId];
     }
-    if (modelId && providerId && providerId !== 'webai') {
-        const pretty = modelId
+    if (normalizedId && providerId && providerId !== 'webai') {
+        const pretty = normalizedId
             .split('-')
             .map((part) => (/^gpt$/i.test(part) ? 'GPT' : /^\d/.test(part) ? part : part.charAt(0).toUpperCase() + part.slice(1)))
             .join(' ')
             .replace(/\bGPT (\d)/g, 'GPT-$1');
         return {
-            id: modelId,
+            id: normalizedId,
             providerId,
             name: pretty,
             shortLabel: pretty,
@@ -261,5 +272,5 @@ export function getModelMeta(providerId, modelId) {
         };
     }
     const list = PROVIDER_MODELS[providerId] || [];
-    return list.find((m) => m.id === modelId) || list[0] || null;
+    return list.find((m) => m.id === normalizedId) || list[0] || null;
 }

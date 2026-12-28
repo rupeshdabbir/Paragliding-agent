@@ -8,6 +8,7 @@
  */
 
 import { getSmartFallbackChain, recordModelFailure, recordModelSuccess } from './modelHealth.js';
+import { classifyFallbackError } from '../config/aiCatalog.js';
 import { logTelemetry } from './telemetry.js';
 
 const OPENAI_BASE_URLS = {
@@ -15,9 +16,91 @@ const OPENAI_BASE_URLS = {
     grok: 'https://api.x.ai/v1',
 };
 
+const DEFAULT_RETRY_DELAYS_MS = [500, 1200];
+
+/**
+ * Format human-friendly provider display name for pilot-facing retry & status messages.
+ */
+export function formatProviderDisplayName(provider = 'gemini') {
+    const key = String(provider || 'gemini').toLowerCase().trim();
+    if (key === 'gemini') return 'Gemini';
+    if (key === 'anthropic') return 'Claude';
+    if (key === 'openai') return 'OpenAI';
+    if (key === 'grok') return 'Grok';
+    return key ? `${key[0].toUpperCase()}${key.slice(1)}` : 'AI';
+}
+
+/**
+ * Detect transient 503 / UNAVAILABLE / overloaded / high-demand provider errors.
+ */
+export function isProviderBusyError(err) {
+    if (!err) return false;
+    if (err.providerBusy === true) return true;
+    const status = Number(err.status || err.statusCode || 0);
+    if (status === 503 || status === 504) return true;
+    const classified = classifyFallbackError(err);
+    if (classified.reason === 'overloaded') return true;
+    const raw = `${err.message || ''} ${err.errorDetails ? JSON.stringify(err.errorDetails) : ''}`.toLowerCase();
+    return (
+        raw.includes('unavailable') ||
+        raw.includes('high demand') ||
+        raw.includes('overloaded') ||
+        raw.includes('503') ||
+        raw.includes('capacity')
+    );
+}
+
+/**
+ * Unwrap raw JSON provider errors (e.g. Google SDK `{"error":{"code":503,"message":"..."}}`)
+ * into a clean pilot-facing string.
+ */
+export function sanitizeProviderErrorMessage(err, provider = 'gemini') {
+    const providerLabel = formatProviderDisplayName(provider);
+    if (isProviderBusyError(err)) {
+        return `${providerLabel} API is busy right now (high demand). Please retry in a moment.`;
+    }
+    const raw = String(err?.userMessage || err?.message || '').trim();
+    if (!raw) return `Unable to reach ${providerLabel} AI service.`;
+    if (raw.startsWith('{')) {
+        try {
+            const parsed = JSON.parse(raw);
+            const nested = parsed?.error?.message || parsed?.message;
+            if (typeof nested === 'string' && nested.trim()) return nested.trim();
+        } catch {
+            // Fall through
+        }
+    }
+    return raw;
+}
+
+/**
+ * Abort-aware sleep helper for bounded retry backoff.
+ */
+function waitWithAbort(ms, signal = null) {
+    if (!ms || ms <= 0) return Promise.resolve();
+    if (signal?.aborted) {
+        return Promise.reject(signal.reason || Object.assign(new Error('Aborted'), { name: 'AbortError' }));
+    }
+    return new Promise((resolve, reject) => {
+        const onAbort = () => {
+            clearTimeout(timer);
+            reject(signal.reason || Object.assign(new Error('Aborted'), { name: 'AbortError' }));
+        };
+        const timer = setTimeout(() => {
+            signal?.removeEventListener('abort', onAbort);
+            resolve();
+        }, ms);
+        signal?.addEventListener('abort', onAbort, { once: true });
+    });
+}
+
 /**
  * Shared smart adaptive fallback runner used by every cloud LLM surface
  * (Gemini chat, OpenAI/Grok/Anthropic chat, and 7-day / regional AI verdicts).
+ *
+ * Retries transient 503 / overloaded errors up to `maxRetries` (default 2) with
+ * fast bounded backoff before marking the model cooled down and advancing to the
+ * next fallback model, emitting structured `onStatus` events along the way.
  */
 export async function runWithSmartFallback({
     provider = 'gemini',
@@ -27,57 +110,142 @@ export async function runWithSmartFallback({
     reqId = null,
     onStatus = null,
     maxAttempts = null,
+    maxRetries = 2,
+    retryDelaysMs = null,
     attempt,
 }) {
     const fullChain = getSmartFallbackChain(provider, preferredModel, apiKey);
     const fallbackChain = maxAttempts && maxAttempts > 0
         ? fullChain.slice(0, maxAttempts)
         : fullChain;
+    const providerLabel = formatProviderDisplayName(provider);
+    const delays = Array.isArray(retryDelaysMs)
+        ? retryDelaysMs
+        : (process.env.NODE_ENV === 'test' ? [0, 0] : DEFAULT_RETRY_DELAYS_MS);
+    const retryCap = Math.max(0, Number.isFinite(Number(maxRetries)) ? Number(maxRetries) : 2);
+
     let lastErr;
+    let totalRetries = 0;
+    let fallbackUsed = false;
+    let encounteredBusy = false;
+    let statusNote = null;
 
     for (let i = 0; i < fallbackChain.length; i++) {
         const modelName = fallbackChain[i];
-        try {
-            const output = await attempt(modelName);
-            recordModelSuccess(provider, apiKey, modelName);
-            return { output, usedModel: modelName };
-        } catch (err) {
-            lastErr = err;
-            if (signal?.aborted) throw err;
 
-            const isTimeout =
-                err?.code === 'ETIMEDOUT' ||
-                err?.name === 'TimeoutError' ||
-                err?.name === 'AbortError' ||
-                String(err?.message || '').toLowerCase().includes('timed out') ||
-                String(err?.message || '').toLowerCase().includes('timeout');
-            const classifiedErr = isTimeout
-                ? Object.assign(new Error('504 model timeout'), { status: 504 })
-                : err;
-            const info = recordModelFailure(provider, apiKey, modelName, classifiedErr);
+        for (let retryIdx = 0; retryIdx <= retryCap; retryIdx++) {
+            try {
+                const output = await attempt(modelName);
+                recordModelSuccess(provider, apiKey, modelName);
+                if (i > 0) fallbackUsed = true;
+                return {
+                    output,
+                    usedModel: modelName,
+                    retries: totalRetries,
+                    fallbackUsed,
+                    statusNote,
+                };
+            } catch (err) {
+                lastErr = err;
+                if (signal?.aborted) throw err;
 
-            logTelemetry('ai_fallback_check', {
-                reqId,
-                provider,
-                model: modelName,
-                reason: info.reason,
-                eligible: info.eligible,
-                cooldownSeconds: info.cooldownSeconds,
-                nextModel: fallbackChain[i + 1] || null,
-                error: (err?.message || '').slice(0, 140),
-            }, 'warn');
+                const isTimeout =
+                    err?.code === 'ETIMEDOUT' ||
+                    err?.name === 'TimeoutError' ||
+                    err?.name === 'AbortError' ||
+                    String(err?.message || '').toLowerCase().includes('timed out') ||
+                    String(err?.message || '').toLowerCase().includes('timeout');
+                const busy = !isTimeout && isProviderBusyError(err);
+                if (busy || isTimeout) encounteredBusy = true;
 
-            if (info.eligible && i < fallbackChain.length - 1) {
-                if (onStatus) {
-                    onStatus(`Switching to fallback model (${fallbackChain[i + 1]})…`);
+                // Retry transient 503 / overloaded errors up to `retryCap` times BEFORE switching model
+                if (busy && retryIdx < retryCap) {
+                    totalRetries++;
+                    const attemptNum = retryIdx + 1;
+                    const retryMsg = `${providerLabel} API is busy (503) — retrying (${attemptNum}/${retryCap})…`;
+                    statusNote = retryMsg;
+
+                    logTelemetry('ai_retry_503', {
+                        reqId,
+                        provider,
+                        model: modelName,
+                        attempt: attemptNum,
+                        maxAttempts: retryCap,
+                        error: (err?.message || '').slice(0, 140),
+                    }, 'warn');
+
+                    if (onStatus) {
+                        onStatus({
+                            phase: 'retrying',
+                            attempt: attemptNum,
+                            maxAttempts: retryCap,
+                            model: modelName,
+                            provider,
+                            message: retryMsg,
+                        });
+                    }
+
+                    const delayMs = delays[Math.min(retryIdx, delays.length - 1)] ?? 0;
+                    await waitWithAbort(delayMs, signal);
+                    continue;
                 }
-                continue;
+
+                // Exhausted retries on this model (or non-503 error) -> record failure & check fallback chain
+                const classifiedErr = isTimeout
+                    ? Object.assign(new Error('504 model timeout'), { status: 504 })
+                    : err;
+                const info = recordModelFailure(provider, apiKey, modelName, classifiedErr);
+
+                logTelemetry('ai_fallback_check', {
+                    reqId,
+                    provider,
+                    model: modelName,
+                    reason: info.reason,
+                    eligible: info.eligible,
+                    retries: retryIdx,
+                    cooldownSeconds: info.cooldownSeconds,
+                    nextModel: fallbackChain[i + 1] || null,
+                    error: (err?.message || '').slice(0, 140),
+                }, 'warn');
+
+                if (info.eligible && i < fallbackChain.length - 1) {
+                    const nextModel = fallbackChain[i + 1];
+                    fallbackUsed = true;
+                    const fbMsg = `${providerLabel} model busy — switching to ${nextModel}…`;
+                    statusNote = fbMsg;
+                    if (onStatus) {
+                        onStatus({
+                            phase: 'fallback',
+                            fromModel: modelName,
+                            toModel: nextModel,
+                            provider,
+                            message: fbMsg,
+                        });
+                    }
+                    break; // advance outer loop to next fallback model
+                }
+
+                if (encounteredBusy || busy || isTimeout) {
+                    err.providerBusy = true;
+                    err.statusCode = 503;
+                    err.retries = totalRetries;
+                    err.fallbackUsed = fallbackUsed;
+                    err.userMessage = `${providerLabel} API is experiencing high demand right now.`;
+                }
+                throw err;
             }
-            throw err;
         }
     }
 
-    throw lastErr || new Error(`No models available for provider ${provider}`);
+    const finalErr = lastErr || new Error(`No models available for provider ${provider}`);
+    if (encounteredBusy) {
+        finalErr.providerBusy = true;
+        finalErr.statusCode = 503;
+        finalErr.retries = totalRetries;
+        finalErr.fallbackUsed = fallbackUsed;
+        finalErr.userMessage = `${providerLabel} API is experiencing high demand right now.`;
+    }
+    throw finalErr;
 }
 
 /**

@@ -14,7 +14,12 @@ import {
     isWindSpeedFlyable,
     scoreFlyingConditions,
 } from '../utils/windUtils.js';
-import { runWithSmartFallback } from '../utils/aiClient.js';
+import {
+    runWithSmartFallback,
+    isProviderBusyError,
+    formatProviderDisplayName,
+    sanitizeProviderErrorMessage,
+} from '../utils/aiClient.js';
 import {
     parseWeeklyVerdictsJson,
     parseRegionalBriefJson,
@@ -56,14 +61,14 @@ const VERDICT_MODEL_TIMEOUT_MS = 10_000; // Hard per-model timeout so verdicts n
 const VERDICT_MAX_FALLBACK_ATTEMPTS = 3; // Cap cascade to 3 fast models (bounded <25s total)
 
 async function withFallbackChain(provider, preferredModel, apiKey, fn, opts = {}) {
-    const { output, usedModel } = await runWithSmartFallback({
+    const { output, usedModel, retries, fallbackUsed, statusNote } = await runWithSmartFallback({
         provider,
         preferredModel,
         apiKey,
         maxAttempts: opts.maxAttempts ?? VERDICT_MAX_FALLBACK_ATTEMPTS,
         attempt: fn,
     });
-    return { ...output, usedModel };
+    return { ...output, usedModel, retries, fallbackUsed, statusNote };
 }
 
 /**
@@ -109,7 +114,7 @@ async function callJsonLLM(prompt, provider = 'gemini', apiKey = null, opts = {}
             // Use MINIMAL/LOW for fast structured JSON verdicts (~1-3s) per model family.
             if (lower.includes('2.5-flash')) {
                 config.thinkingConfig = { thinkingBudget: 0 };
-            } else if (lower.includes('helium') || lower.includes('3.5-flash') || lower.includes('3.8-flash') || lower.includes('3.1-flash') || lower.includes('3-flash')) {
+            } else if (lower.includes('helium') || /\b3\.\d+-flash/.test(lower) || lower.includes('3-flash')) {
                 config.thinkingConfig = { thinkingLevel: 'MINIMAL' };
             } else if (lower.includes('neon') || lower.includes('carbon') || lower.includes('hydrogen') || lower.includes('3-pro')) {
                 config.thinkingConfig = { thinkingLevel: 'LOW' };
@@ -344,7 +349,7 @@ Respond with ONLY valid JSON (no markdown):
 }`;
 
     try {
-        const { cleaned, usedModel } = await callJsonLLM(prompt, provider, apiKey, {
+        const { cleaned, usedModel, retries = 0, fallbackUsed = false, statusNote = null } = await callJsonLLM(prompt, provider, apiKey, {
             temperature: 0.2,
             maxTokens: 8192,
             preferredModel,
@@ -362,18 +367,25 @@ Respond with ONLY valid JSON (no markdown):
             return buildFallbackWeekVerdicts(dates, validated.error, usedModel);
         }
         const parsed = validated.data;
+        const aiStatus = {
+            busy: false,
+            retries,
+            fallbackUsed,
+            message: statusNote || null,
+        };
 
         const verdicts = {};
         parsed.days.forEach(d => {
             if (d.date) {
                 d.usedModel = usedModel;
+                d._aiStatus = aiStatus;
                 verdicts[d.date] = d;
             }
         });
 
         dates.forEach(date => {
             if (!verdicts[date]) {
-                verdicts[date] = buildFallbackDayVerdict(date, 'No AI verdict returned for this date', usedModel);
+                verdicts[date] = buildFallbackDayVerdict(date, 'No AI verdict returned for this date', usedModel, aiStatus);
             }
         });
 
@@ -385,40 +397,50 @@ Respond with ONLY valid JSON (no markdown):
         console.log(`[aiVerdict] Week verdicts for ${site.name} (${provider}/${usedModel}):`, Object.entries(verdicts).map(([d, v]) => `${d}:${v.rating}`).join(', '));
         return verdicts;
     } catch (err) {
-        let errorDetail = err.message || '';
-        if (err.errorDetails) errorDetail += ' | details: ' + JSON.stringify(err.errorDetails);
-        if (err.status) errorDetail += ' | status: ' + err.status;
-        if (!errorDetail) errorDetail = JSON.stringify(err, Object.getOwnPropertyNames(err));
-        if (!errorDetail || errorDetail === '{}') errorDetail = String(err);
+        const busy = isProviderBusyError(err);
+        const providerLabel = formatProviderDisplayName(provider);
+        const cleanError = sanitizeProviderErrorMessage(err, provider);
+        const aiStatus = {
+            busy,
+            retries: err?.retries ?? 0,
+            fallbackUsed: Boolean(err?.fallbackUsed),
+            message: busy
+                ? `${providerLabel} API is busy — showing instant rule-based brief`
+                : null,
+        };
 
-        console.error(`[aiVerdict] ${provider} 7-day call FAILED for`, site?.name, ':', errorDetail);
-        return buildFallbackWeekVerdicts(dates, errorDetail, preferredModel || provider);
+        console.error(`[aiVerdict] ${provider} 7-day call FAILED for`, site?.name, ':', cleanError);
+        return buildFallbackWeekVerdicts(dates, cleanError, preferredModel || provider, aiStatus);
     }
 }
 
 // ─── Fallback builders ───────────────────────────────────────────────────────
 
-function buildFallbackDayVerdict(date, errorMessage = null, usedModel = 'unknown') {
+function buildFallbackDayVerdict(date, errorMessage = null, usedModel = 'unknown', aiStatus = null) {
+    const resolvedStatus = aiStatus || { busy: false, retries: 0, fallbackUsed: false, message: null };
     return {
         date,
         siteMode: 'unknown',
         siteModeLabel: 'Analysis Unavailable',
         rating: 'MARGINAL',
         confidence: 'low',
-        headline: 'AI analysis unavailable — using basic rules.',
+        headline: resolvedStatus.busy
+            ? 'AI API is busy — showing instant flight rules.'
+            : 'AI analysis unavailable — using basic rules.',
         reasoning: 'The AI analysis could not be completed. Refer to the hourly chart for rule-based conditions.',
         bestWindow: null,
         safetyNotes: ['Verify conditions with local pilots before flying.'],
         _fallback: true,
         _error: errorMessage || 'Unknown error',
+        _aiStatus: resolvedStatus,
         usedModel,
     };
 }
 
-function buildFallbackWeekVerdicts(dates, errorMessage, usedModel = 'unknown') {
+function buildFallbackWeekVerdicts(dates, errorMessage, usedModel = 'unknown', aiStatus = null) {
     console.error(`[aiVerdict] FALLBACK for entire week. Reason: ${errorMessage}`);
     const result = {};
-    dates.forEach(date => { result[date] = buildFallbackDayVerdict(date, errorMessage, usedModel); });
+    dates.forEach(date => { result[date] = buildFallbackDayVerdict(date, errorMessage, usedModel, aiStatus); });
     return result;
 }
 
@@ -443,12 +465,15 @@ export function buildSiteBriefData(sitesData = []) {
             }
         });
 
-        const count = Math.max(daylightIndices.length, 1);
-        const avgWind = daylightIndices.reduce((s, idx) => s + (weather.hourly.windSpeed10m?.[idx] || 0), 0) / count;
+        const avgWind = daylightIndices.length > 0
+            ? daylightIndices.reduce((s, idx) => s + (weather.hourly.windSpeed10m?.[idx] || 0), 0) / daylightIndices.length
+            : (weather.current?.windSpeed10m || 0);
         const maxGust = daylightIndices.length > 0
             ? Math.max(...daylightIndices.map(idx => weather.hourly.windGusts?.[idx] || 0))
             : (weather.current?.windGusts || 0);
-        const dirs = [...new Set(daylightIndices.map(idx => degreesToCardinal(weather.hourly.windDirection10m?.[idx] || 0)))].join('/');
+        const dirs = daylightIndices.length > 0
+            ? [...new Set(daylightIndices.map(idx => degreesToCardinal(weather.hourly.windDirection10m?.[idx] || 0)))].join('/')
+            : (weather.current?.windDirection10m != null ? degreesToCardinal(weather.current.windDirection10m) : '');
         const windDirsSupported = formatSupportedWindDirections(site.windDirections);
 
         // Compute deterministic flyability across daylight hours (respecting wind direction, gusts, rain, visibility)
@@ -588,6 +613,8 @@ export function buildRuleBasedRegionalBrief(sitesData = []) {
     rankings.forEach((r, i) => { r.rank = i + 1; });
 
     const top = rankings[0];
+    const topSummary = summaries.find((s) => s.name === top.siteName) || summaries[0] || null;
+    const topSiteObj = sitesData.find((d) => d.site?.name === top.siteName)?.site || sitesData[0]?.site || null;
     return {
         regionHeadline: top.rating === 'GO'
             ? `Promising flying conditions today led by ${top.siteName}.`
@@ -595,10 +622,23 @@ export function buildRuleBasedRegionalBrief(sitesData = []) {
                 ? `Marginal regional conditions today — monitor wind limits carefully at ${top.siteName}.`
                 : `Unfavorable flying conditions across nearby launches today — wait for a cleaner window.`,
         siteOfDay: top.siteName,
+        topPick: top ? {
+            ...top,
+            siteId: topSiteObj?.id || null,
+            lat: topSummary?.lat ?? topSiteObj?.lat ?? null,
+            lng: topSummary?.lng ?? topSiteObj?.lng ?? null,
+            altitude: topSummary?.altitude ?? topSiteObj?.altitude ?? 0,
+            avgWindMph: topSummary?.avgWindMph ?? null,
+            maxGustMph: topSummary?.maxGustMph ?? null,
+            windDirsToday: topSummary?.windDirsToday || null,
+        } : null,
         rankings,
         overallSafetyNote: 'Always verify live windsock and local pilot reports at launch before flying.',
         sitesSummary: summaries,
         usedModel: 'rule-based',
+        aiGenerated: false,
+        aiPowered: false,
+        aiStatus: { busy: false, retries: 0, fallbackUsed: false, message: null },
     };
 }
 
@@ -680,7 +720,7 @@ Respond with ONLY a valid JSON object:
 }`;
 
     try {
-        const { cleaned, usedModel } = await callJsonLLM(prompt, provider, apiKey, {
+        const { cleaned, usedModel, retries = 0, fallbackUsed = false, statusNote = null } = await callJsonLLM(prompt, provider, apiKey, {
             temperature: 0.1,
             maxTokens: 2000,
             preferredModel,
@@ -694,7 +734,16 @@ Respond with ONLY a valid JSON object:
         }
         const parsed = validated.data;
         parsed.usedModel = usedModel;
+        parsed.aiGenerated = true;
+        parsed.aiPowered = true;
+        parsed.aiStatus = {
+            busy: false,
+            retries,
+            fallbackUsed,
+            message: statusNote || null,
+        };
         parsed.sitesSummary = baseline.sitesSummary;
+        parsed.topPick = baseline.topPick;
 
         if (parsed.rankings) {
             parsed.rankings = parsed.rankings.map(r => {
@@ -704,6 +753,21 @@ Respond with ONLY a valid JSON object:
                 }
                 return r;
             });
+            const aiTop = parsed.rankings[0];
+            if (aiTop) {
+                const topSummary = baseline.sitesSummary.find((s) => s.name === aiTop.siteName) || baseline.sitesSummary[0] || null;
+                const topSiteObj = sitesData.find((d) => d.site?.name === aiTop.siteName)?.site || sitesData[0]?.site || null;
+                parsed.topPick = {
+                    ...aiTop,
+                    siteId: topSiteObj?.id || null,
+                    lat: topSummary?.lat ?? topSiteObj?.lat ?? null,
+                    lng: topSummary?.lng ?? topSiteObj?.lng ?? null,
+                    altitude: topSummary?.altitude ?? topSiteObj?.altitude ?? 0,
+                    avgWindMph: topSummary?.avgWindMph ?? null,
+                    maxGustMph: topSummary?.maxGustMph ?? null,
+                    windDirsToday: topSummary?.windDirsToday || null,
+                };
+            }
         }
 
         try {
@@ -713,18 +777,21 @@ Respond with ONLY a valid JSON object:
         }
         return parsed;
     } catch (err) {
-        console.error(`[aiVerdict] Regional Brief FAILED (${provider}):`, err.message);
+        const busy = isProviderBusyError(err);
+        const providerLabel = formatProviderDisplayName(provider);
+        const cleanError = sanitizeProviderErrorMessage(err, provider);
+        console.error(`[aiVerdict] Regional Brief FAILED (${provider}):`, cleanError);
         return {
             ...baseline,
-            _error: err.message,
+            _error: cleanError,
+            aiStatus: {
+                busy,
+                retries: err?.retries ?? 0,
+                fallbackUsed: Boolean(err?.fallbackUsed),
+                message: busy
+                    ? `${providerLabel} API is busy — showing instant rule-based brief`
+                    : null,
+            },
         };
     }
-}
-
-// ─── Legacy single-day export ────────────────────────────────────────────────
-
-export async function getAiVerdict(site, weather, apiKey = null, provider = 'gemini', preferredModel = null) {
-    const verdicts = await getAiWeeklyVerdicts(site, weather, apiKey, null, provider, preferredModel);
-    const today = weather.current?.time?.slice(0, 10) || new Date().toISOString().slice(0, 10);
-    return verdicts[today] || buildFallbackDayVerdict(today, 'Today not in weekly verdicts', 'unknown');
 }

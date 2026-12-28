@@ -1,16 +1,19 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+import tailwindcss from '@tailwindcss/vite';
 import { VitePWA } from 'vite-plugin-pwa';
 import fs from 'fs';
 
 const packageJson = JSON.parse(fs.readFileSync('./package.json', 'utf-8'));
 
 export default defineConfig({
+    envDir: '..',
     define: {
         __APP_VERSION__: JSON.stringify(packageJson.version),
     },
     plugins: [
         react(),
+        tailwindcss(),
         VitePWA({
             registerType: 'prompt',
             injectRegister: 'auto',
@@ -28,8 +31,8 @@ export default defineConfig({
                 name: 'SkyPilot',
                 short_name: 'SkyPilot',
                 description: 'Flyability forecasts and AI assistant for paragliding sites',
-                theme_color: '#0088cc',
-                background_color: '#0a0a0a',
+                theme_color: '#070b16',
+                background_color: '#070b16',
                 display: 'standalone',
                 icons: [
                     {
@@ -61,8 +64,21 @@ export default defineConfig({
             output: {
                 manualChunks(id) {
                     if (id.includes('@google/genai')) return 'genai-live';
-                    if (id.includes('node_modules/leaflet') || id.includes('node_modules/react-leaflet')) return 'leaflet-vendor';
-                    if (id.includes('node_modules/react-dom') || id.includes('node_modules/react-router')) return 'react-vendor';
+                    if (
+                        id.includes('node_modules/leaflet')
+                        || id.includes('node_modules/react-leaflet')
+                        || id.includes('node_modules/@react-leaflet')
+                    ) return 'leaflet-vendor';
+                    if (
+                        id.includes('node_modules/motion')
+                        || id.includes('node_modules/framer-motion')
+                    ) return 'motion-vendor';
+                    if (
+                        id.includes('node_modules/react/')
+                        || id.includes('node_modules/react-dom/')
+                        || id.includes('node_modules/react-router')
+                        || id.includes('node_modules/scheduler/')
+                    ) return 'react-vendor';
                 },
             },
         },

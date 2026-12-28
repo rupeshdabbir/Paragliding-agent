@@ -1,5 +1,6 @@
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import axios from 'axios';
 
 import {
   degreesToCardinal,
@@ -11,7 +12,42 @@ import {
   isWindSpeedFlyable,
   scoreFlyingConditions,
 } from '../utils/windUtils.js';
-import { normalizeOpenMeteoPayload } from '../tools/getWeather.js';
+import {
+  normalizeOpenMeteoPayload,
+  normalizeVerticalProfilePayload,
+  computeModelConsensus,
+  summarizeWeatherForLlm,
+  getWeatherForLlm,
+  clearVerticalAndConsensusCachesForTests,
+} from '../tools/getWeather.js';
+import { analyzeFlyingConditions } from '../tools/analyzeFlyingConditions.js';
+import { lookupSiteConditions } from '../tools/lookupSiteConditions.js';
+import {
+  WEATHER_MODELS,
+  WEATHER_MODEL_LIST,
+  CONSENSUS_MODELS,
+  PRESSURE_LEVELS_FULL,
+  PRESSURE_LEVELS_ECMWF,
+  resolveWeatherModel,
+  isValidWeatherModel,
+  getConfidenceTierForDayIndex,
+  formatModelSourceLabel,
+} from '../../shared/weatherModels.js';
+import {
+  CURRENT_VERSION,
+  CHANGELOG,
+  getLatestRelease,
+  getReleaseByVersion,
+  compareSemver,
+  hasUnseenRelease,
+} from '../../shared/changelog.js';
+import {
+  knotsToMph,
+  parseMetarStation,
+  selectClosestMetar,
+  buildObservationReport,
+  clearObservationsCacheForTests,
+} from '../services/observations.js';
 import { cache } from '../services/cache.js';
 import {
   AI_PROVIDERS,
@@ -28,6 +64,14 @@ import {
   recordModelSuccess,
   clearModelHealth,
 } from '../utils/modelHealth.js';
+import { runWithSmartFallback, isProviderBusyError } from '../utils/aiClient.js';
+import { wrapPcm16AsWav, extractInteractionAudio } from '../routes/live.js';
+import { SITE_LIVE_FEEDS, getSiteLiveFeedConfig } from '../../shared/siteFeeds.js';
+import {
+  parseNdbcRealtimeText,
+  parseBelchertownHomepageJson,
+  clearSiteFeedsCacheForTests,
+} from '../services/siteFeeds.js';
 import {
   parseCoordinates,
   parseBoundedNumber,
@@ -54,9 +98,14 @@ import {
   parseRegionalBriefJson,
   parseSiteGuideEnrichmentJson,
   ChatRequestBodySchema,
+  ObservationReportSchema,
+  VerticalProfileSchema,
+  ModelConsensusSchema,
 } from '../schemas/contracts.js';
 import {
   getCatalogStats,
+  getSiteById,
+  slugifySiteId,
   findCatalogSitesNearby,
   findCatalogSiteByIdOrCoords,
   getSiteGuide,
@@ -386,8 +435,9 @@ describe('Declarative AI Model Catalog (shared/aiCatalog.js)', () => {
     assert.ok(defaultChain.includes('gemini-3.1-flash-lite'));
     assert.ok(defaultChain.includes('gemini-2.5-flash'));
 
-    // Deprecated alias `gemini-4-helium` auto-migrates to `gemini-3.5-flash-lite`
+    // Deprecated aliases auto-migrate to `gemini-3.5-flash-lite`
     assert.equal(resolveProviderModel('gemini', 'gemini-4-helium'), 'gemini-3.5-flash-lite');
+    assert.equal(resolveProviderModel('gemini', 'gemini-3.7-flash'), 'gemini-3.5-flash-lite');
 
     const preferredChain = getProviderFallbackChain('gemini', 'gemini-3.8-flash');
     assert.equal(preferredChain[0], 'gemini-3.8-flash');
@@ -469,6 +519,103 @@ describe('Declarative AI Model Catalog (shared/aiCatalog.js)', () => {
     assert.equal(recoveredFreeChain[0], 'gemini-3.5-flash-lite');
     assert.ok(recoveredFreeChain.indexOf('gemini-3.8-flash') < recoveredFreeChain.indexOf('gemini-4-neon'));
 
+    clearModelHealth();
+  });
+
+  it('runWithSmartFallback retries transient 503 up to 2 times with onStatus events before succeeding', async () => {
+    clearModelHealth();
+    const key = 'AIzaSy_RETRY_503_SUCCESS';
+    const statuses = [];
+    let calls = 0;
+
+    const res = await runWithSmartFallback({
+      provider: 'gemini',
+      preferredModel: 'gemini-3.5-flash-lite',
+      apiKey: key,
+      maxRetries: 2,
+      retryDelaysMs: [0, 0],
+      onStatus: (ev) => statuses.push(ev),
+      attempt: async (model) => {
+        calls++;
+        if (calls <= 2) {
+          throw Object.assign(new Error('503 UNAVAILABLE: high demand'), { status: 503 });
+        }
+        return { text: `ok from ${model}` };
+      },
+    });
+
+    assert.equal(calls, 3);
+    assert.equal(res.usedModel, 'gemini-3.5-flash-lite');
+    assert.equal(res.retries, 2);
+    assert.equal(res.fallbackUsed, false);
+    assert.deepEqual(res.output, { text: 'ok from gemini-3.5-flash-lite' });
+    assert.equal(statuses.length, 2);
+    assert.equal(statuses[0].phase, 'retrying');
+    assert.equal(statuses[0].attempt, 1);
+    assert.equal(statuses[0].maxAttempts, 2);
+    assert.ok(statuses[0].message.includes('Gemini API is busy (503)'));
+    assert.equal(statuses[1].attempt, 2);
+    clearModelHealth();
+  });
+
+  it('runWithSmartFallback exhausts 2 retries on persistent 503 then falls back to next model and annotates total exhaustion', async () => {
+    clearModelHealth();
+    const key = 'AIzaSy_RETRY_503_FALLBACK';
+    const statuses = [];
+    const tried = [];
+
+    const res = await runWithSmartFallback({
+      provider: 'gemini',
+      preferredModel: 'gemini-3.5-flash-lite',
+      apiKey: key,
+      maxAttempts: 2,
+      maxRetries: 2,
+      retryDelaysMs: [0, 0],
+      onStatus: (ev) => statuses.push(ev),
+      attempt: async (model) => {
+        tried.push(model);
+        if (model === 'gemini-3.5-flash-lite') {
+          throw Object.assign(new Error('503 Service Unavailable: overloaded'), { status: 503 });
+        }
+        return { text: `recovered on ${model}` };
+      },
+    });
+
+    // Primary tried 3 times (initial + 2 retries), then fell back cleanly to 2nd model
+    assert.deepEqual(tried, [
+      'gemini-3.5-flash-lite',
+      'gemini-3.5-flash-lite',
+      'gemini-3.5-flash-lite',
+      'gemini-3.8-flash',
+    ]);
+    assert.equal(res.usedModel, 'gemini-3.8-flash');
+    assert.equal(res.retries, 2);
+    assert.equal(res.fallbackUsed, true);
+    assert.ok(statuses.some((s) => s.phase === 'fallback' && s.toModel === 'gemini-3.8-flash'));
+
+    // Total exhaustion across all models annotates providerBusy & statusCode 503
+    clearModelHealth();
+    let caught = null;
+    try {
+      await runWithSmartFallback({
+        provider: 'gemini',
+        preferredModel: 'gemini-3.5-flash-lite',
+        apiKey: 'AIzaSy_ALL_503',
+        maxAttempts: 2,
+        maxRetries: 1,
+        retryDelaysMs: [0],
+        attempt: async () => {
+          throw Object.assign(new Error('503 UNAVAILABLE'), { status: 503 });
+        },
+      });
+    } catch (err) {
+      caught = err;
+    }
+    assert.ok(caught);
+    assert.equal(caught.providerBusy, true);
+    assert.equal(caught.statusCode, 503);
+    assert.equal(isProviderBusyError(caught), true);
+    assert.ok(caught.userMessage.includes('high demand'));
     clearModelHealth();
   });
 });
@@ -626,6 +773,41 @@ describe('Rule-based Regional Brief fallback (aiVerdict.js)', () => {
     assert.equal(brief.rankings[0].rating, 'GO');
     assert.equal(brief.rankings[1].siteName, 'Rotor Cliff (Off-Direction)');
     assert.equal(brief.rankings[1].rating, 'NO_GO');
+
+    // Regression: when daylightIndices is empty (evening/current-only slice), avgWind & dirs must fall back to current wind (never 0 mph)
+    const eveningBrief = buildRuleBasedRegionalBrief([
+      {
+        site: {
+          name: 'Fort Funston',
+          altitude: 165,
+          siteTypes: { ridgeSoaring: true },
+          windDirections: { W: 2, SW: 2, NW: 1, E: 0 },
+        },
+        weather: {
+          current: {
+            time: '2026-12-27T21:00',
+            windSpeed10m: 13,
+            windGusts: 16,
+            windDirection10m: 270,
+            cloudCover: 20,
+            visibility: 16000,
+            precipitation: 0,
+          },
+          hourly: {
+            times: ['2026-12-27T21:00', '2026-12-27T22:00'],
+            windSpeed10m: [13, 12],
+            windDirection10m: [270, 275],
+            windGusts: [16, 15],
+            precipitation: [0, 0],
+            visibility: [16000, 16000],
+            cloudCover: [20, 20],
+          },
+        },
+      },
+    ]);
+    assert.equal(eveningBrief.rankings[0].rating, 'GO');
+    assert.ok(eveningBrief.rankings[0].reasoning.includes('13 mph'), `Expected current 13 mph fallback, got: ${eveningBrief.rankings[0].reasoning}`);
+    assert.equal(eveningBrief.rankings[0].reasoning.includes('averaging 0 mph'), false);
   });
 });
 
@@ -694,6 +876,16 @@ describe('Express API Route Contracts (live ephemeral server)', () => {
     assert.ok(body.sites.every((s) => s.rating === 'LOADING' && s.weatherPending === true));
     assert.ok(body.sites.some((s) => /ed levin/i.test(s.name)), 'Expected Ed Levin in Stage 1 pins');
     assert.ok(elapsedMs < 150, `Expected instant Stage 1 response (<150ms), took ${elapsedMs.toFixed(1)}ms`);
+
+    // Verify SF default center + `radius` alias returns Bay Area sites reliably in <20ms without IP geo headers
+    const tSf = performance.now();
+    const sfRes = await fetch(`${baseUrl}/api/sites?lat=37.7749&lng=-122.4194&radius=35&skipWeather=1`);
+    const sfMs = performance.now() - tSf;
+    assert.equal(sfRes.status, 200);
+    const sfBody = await sfRes.json();
+    assert.ok(sfBody.sites.length >= 5, `Expected >= 5 Bay Area sites within 35km of SF, got ${sfBody.sites.length}`);
+    assert.ok(sfBody.sites.some((s) => /fort funston|mussel rock/i.test(s.name)), 'Expected Fort Funston or Mussel Rock near SF');
+    assert.ok(sfMs < 50, `Expected fast localhost SF Stage 1 response (<50ms), took ${sfMs.toFixed(1)}ms`);
   });
 
   it('GET /api/location reads Vercel Edge Geo headers cleanly and returns detected:false without them', async () => {
@@ -839,6 +1031,530 @@ describe('Express API Route Contracts (live ephemeral server)', () => {
     const sitesBody = await sitesTool.json();
     assert.equal(sitesBody.ok, true);
     assert.ok(Array.isArray(sitesBody.result?.items) && sitesBody.result.items.length >= 1);
+
+    // Whitelisted lookup_site_conditions works over POST /api/live/tool with model switching & sources[]
+    cache.flushAll();
+    clearSiteFeedsCacheForTests();
+    const originalAxiosGetLive = axios.get;
+    try {
+      axios.get = async (url, config = {}) => {
+        if (String(url).includes('api.open-meteo.com')) {
+          const daysCount = Number(config?.params?.forecast_days) || 10;
+          const times = [];
+          const ws = [];
+          const wd = [];
+          const wg = [];
+          const zeros = [];
+          const temps = [];
+          const startUtc = Date.UTC(2026, 11, 28, 0, 0, 0);
+          for (let d = 0; d < daysCount; d++) {
+            const dateStr = new Date(startUtc + d * 86_400_000).toISOString().slice(0, 10);
+            for (let hr = 0; hr < 24; hr++) {
+              times.push(`${dateStr}T${String(hr).padStart(2, '0')}:00`);
+              ws.push(14);
+              wd.push(280);
+              wg.push(17);
+              zeros.push(0);
+              temps.push(18);
+            }
+          }
+          return {
+            data: {
+              current: {
+                time: '2026-12-28T12:00',
+                wind_speed_10m: 14,
+                wind_direction_10m: 280,
+                wind_gusts_10m: 17,
+                temperature_2m: 18,
+                dew_point_2m: 10,
+                cloud_cover: 20,
+                visibility: 16000,
+                precipitation: 0,
+              },
+              hourly: {
+                time: times,
+                wind_speed_10m: ws,
+                wind_direction_10m: wd,
+                wind_gusts_10m: wg,
+                wind_speed_80m: ws,
+                wind_direction_80m: wd,
+                wind_speed_180m: ws,
+                wind_direction_180m: wd,
+                temperature_2m: temps,
+                dew_point_2m: temps.map((t) => t - 7),
+                cloud_cover: zeros,
+                visibility: zeros.map(() => 16000),
+                precipitation: zeros,
+                cape: zeros,
+                shortwave_radiation: zeros,
+              },
+            },
+          };
+        }
+        return originalAxiosGetLive(url, config);
+      };
+
+      const lookupRes = await fetch(`${baseUrl}/api/live/tool`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: 'lookup_site_conditions',
+          args: {
+            siteName: 'Fort Funston',
+            model: 'ecmwf',
+            forecastDays: 14,
+            includeConsensus: false,
+            includeMetar: false,
+          },
+        }),
+      });
+      assert.equal(lookupRes.status, 200);
+      const lookupBody = await lookupRes.json();
+      assert.equal(lookupBody.ok, true);
+      assert.equal(lookupBody.result?.found, true);
+      assert.equal(lookupBody.result?.model, 'ecmwf');
+      assert.equal(lookupBody.result?.modelMaxDays, 10);
+      assert.equal(lookupBody.result?.outlook?.length, 10);
+      assert.ok(lookupBody.result?.horizonNote?.includes('10 days'));
+      assert.ok(lookupBody.result?.sources?.some((s) => s.includes('ECMWF')));
+    } finally {
+      axios.get = originalAxiosGetLive;
+      cache.flushAll();
+      clearSiteFeedsCacheForTests();
+    }
+
+    // POST /api/live/voice-preview: invalid voice returns 400; valid voice gracefully returns 200 fallback without key
+    const badVoiceRes = await fetch(`${baseUrl}/api/live/voice-preview`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ voice: 'NotARealVoice' }),
+    });
+    assert.equal(badVoiceRes.status, 400);
+    const badVoiceBody = await badVoiceRes.json();
+    assert.equal(badVoiceBody.ok, false);
+
+    const prevKey = process.env.GEMINI_API_KEY;
+    try {
+      delete process.env.GEMINI_API_KEY;
+      const validVoiceRes = await fetch(`${baseUrl}/api/live/voice-preview`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ voice: 'Kore' }),
+      });
+      assert.equal(validVoiceRes.status, 200);
+      const validVoiceBody = await validVoiceRes.json();
+      assert.equal(validVoiceBody.ok, false);
+      assert.equal(validVoiceBody.fallback, true);
+      assert.equal(validVoiceBody.voice, 'Kore');
+      assert.ok(validVoiceBody.sampleText.includes("I'm Kore"));
+
+      // Default voice when omitted resolves cleanly to Fola
+      const defaultVoiceRes = await fetch(`${baseUrl}/api/live/voice-preview`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      assert.equal(defaultVoiceRes.status, 200);
+      const defaultVoiceBody = await defaultVoiceRes.json();
+      assert.equal(defaultVoiceBody.voice, 'Fola');
+      assert.equal(defaultVoiceBody.fallback, true);
+    } finally {
+      if (prevKey !== undefined) process.env.GEMINI_API_KEY = prevKey;
+    }
+
+    // Verify PCM16 -> WAV header helper builds a valid 44-byte RIFF/WAVE header
+    const pcm = Buffer.alloc(16);
+    const wav = wrapPcm16AsWav(pcm, 24000);
+    assert.equal(wav.length, 60);
+    assert.equal(wav.toString('ascii', 0, 4), 'RIFF');
+    assert.equal(wav.toString('ascii', 8, 12), 'WAVE');
+    assert.equal(wav.readUInt32LE(24), 24000);
+    assert.equal(wav.readUInt32LE(40), 16);
+
+    // Verify extractInteractionAudio handles output_audio and steps[].content[] model_output shapes
+    const directAudio = extractInteractionAudio({
+      output_audio: { data: 'QUFB', mime_type: 'audio/wav' },
+    });
+    assert.deepEqual(directAudio, { data: 'QUFB', mimeType: 'audio/wav' });
+
+    const steppedAudio = extractInteractionAudio({
+      steps: [
+        { type: 'user_input', content: [{ type: 'text', text: 'hi' }] },
+        { type: 'model_output', content: [{ type: 'audio', data: 'QkJC', mime_type: 'audio/L16;rate=24000' }] },
+      ],
+    });
+    assert.deepEqual(steppedAudio, { data: 'QkJC', mimeType: 'audio/L16;rate=24000' });
+  });
+
+  it('GET /api/sites/:id resolves sites in O(1) by exact ID and slug, and returns 404 JSON when not found', async () => {
+    const edLevin = searchCatalogSites('Ed Levin 600', { limit: 1 }).results[0];
+    assert.ok(edLevin?.id);
+
+    const exactRes = await fetch(`${baseUrl}/api/sites/${encodeURIComponent(edLevin.id)}`);
+    assert.equal(exactRes.status, 200);
+    const exactBody = await exactRes.json();
+    assert.equal(exactBody.site.id, edLevin.id);
+    assert.ok(exactBody.site.name.includes('600'));
+    assert.ok(exactBody.siteGuide !== undefined);
+
+    // Curated site lookup by normalized slug
+    const slugRes = await fetch(`${baseUrl}/api/sites/fort-funston`);
+    assert.equal(slugRes.status, 200);
+    const slugBody = await slugRes.json();
+    assert.equal(slugBody.site.name, 'Fort Funston');
+    assert.equal(slugBody.site.id, 'fort-funston');
+
+    // Missing site returns clean 404 JSON
+    const missingRes = await fetch(`${baseUrl}/api/sites/does-not-exist-999999`);
+    assert.equal(missingRes.status, 404);
+    const missingBody = await missingRes.json();
+    assert.equal(missingBody.error, 'Site not found');
+  });
+
+  it('GET /api/sites/:id/feeds hydrates Mussel Rock live cams/sensors, returns available:false for uncovered sites, and 404 for unknown IDs', async () => {
+    clearSiteFeedsCacheForTests();
+    const musselTomcat = searchCatalogSites('Mussel Rock Tomcat', { limit: 1 }).results[0];
+    const edLevin600 = searchCatalogSites('Ed Levin 600', { limit: 1 }).results[0];
+    assert.ok(musselTomcat?.id);
+    assert.ok(edLevin600?.id);
+
+    const originalFetch = globalThis.fetch;
+    try {
+      globalThis.fetch = async (url, init) => {
+        const u = String(url);
+        if (u.includes('ndbc.noaa.gov/data/realtime2/46026.txt')) {
+          return new Response(
+            [
+              '#YY  MM DD hh mm WDIR WSPD GST  WVHT   DPD   APD MWD   PRES  ATMP  WTMP  DEWP  VIS PTDY  TIDE',
+              '#yr  mo dy hr mn degT m/s  m/s     m   sec   sec degT   hPa  degC  degC  degC  nmi  hPa    ft',
+              '2026 12 28 07 50 MM   MM   MM   1.8    12   7.1 290 1018.0  12.1  11.8  10.2   MM   MM    MM',
+              '2026 12 28 07 40 160  9.0 11.2  1.9    12   7.2 295 1018.2  12.0  11.8  10.1   MM   MM    MM',
+            ].join('\n'),
+            { status: 200, headers: { 'Content-Type': 'text/plain' } }
+          );
+        }
+        if (u.includes('mixdivr.org/wx/weewx/belchertown/json/homepage.json')) {
+          return new Response(
+            JSON.stringify({
+              generated_timestamp: Math.floor(Date.now() / 1000) - 180,
+              chart1: {
+                series: {
+                  windSpeed: { name: 'Wind Speed', data: [[Date.now() - 300000, 8.2], [Date.now() - 180000, 9.4], [Date.now() - 60000, null]] },
+                  windGust: { name: 'Wind Gust', data: [[Date.now() - 180000, 13.1]] },
+                  windDir: { name: 'Wind Direction', data: [[Date.now() - 180000, 295]] },
+                },
+              },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        return originalFetch(url, init);
+      };
+
+      const mrRes = await fetch(`${baseUrl}/api/sites/${encodeURIComponent(musselTomcat.id)}/feeds`);
+      assert.equal(mrRes.status, 200);
+      const mrBody = await mrRes.json();
+      assert.equal(mrBody.available, true);
+      assert.equal(mrBody.id, 'mussel-rock');
+      assert.equal(mrBody.hubCredit, 'musselrock.app');
+      assert.equal(mrBody.cams.length, 4);
+      assert.equal(mrBody.sensors.length, 6);
+      assert.equal(mrBody.pilotFeed?.provider, 'telegram');
+      assert.equal(mrBody.pilotFeed?.status, 'coming_soon');
+
+      const buoy = mrBody.sensors.find((s) => s.id === 'ndbc-46026');
+      assert.equal(buoy?.live?.windSpeedMph, 20); // round(9.0 * 2.23694)
+      assert.equal(buoy?.live?.windGustMph, 25);  // round(11.2 * 2.23694)
+      assert.equal(buoy?.live?.windDirCardinal, 'S');
+      assert.ok(buoy?.live?.summary?.includes('20 G 25 mph'));
+
+      const sharp = mrBody.sensors.find((s) => s.id === 'sharp-park');
+      assert.equal(sharp?.live?.windSpeedMph, 9);
+      assert.equal(sharp?.live?.windGustMph, 13);
+      assert.equal(sharp?.live?.windDirCardinal, 'NW');
+
+      // Site without custom live feeds returns clean `{ available: false }`
+      const edRes = await fetch(`${baseUrl}/api/sites/${encodeURIComponent(edLevin600.id)}/feeds`);
+      assert.equal(edRes.status, 200);
+      const edBody = await edRes.json();
+      assert.equal(edBody.available, false);
+
+      // Unknown site ID returns 404
+      const missingRes = await fetch(`${baseUrl}/api/sites/does-not-exist-999999/feeds`);
+      assert.equal(missingRes.status, 404);
+    } finally {
+      globalThis.fetch = originalFetch;
+      clearSiteFeedsCacheForTests();
+    }
+  });
+
+  it('GET /api/observations validates coordinates and gracefully handles upstream METAR outages', async () => {
+    const badRes = await fetch(`${baseUrl}/api/observations?lat=bad&lon=-122.4`);
+    assert.equal(badRes.status, 400);
+
+    const missingRes = await fetch(`${baseUrl}/api/observations?lat=37.66`);
+    assert.equal(missingRes.status, 400);
+
+    clearObservationsCacheForTests();
+    const originalFetch = globalThis.fetch;
+    try {
+      // Intercept only external NOAA calls while letting local ephemeral server fetches pass through
+      globalThis.fetch = async (url, init) => {
+        if (String(url).startsWith('https://aviationweather.gov/')) {
+          return new Response(
+            JSON.stringify([
+              {
+                icaoId: 'KSFO',
+                name: 'San Francisco Intl',
+                lat: 37.619,
+                lon: -122.375,
+                elev: 4,
+                wspd: 10,
+                wgst: 14,
+                wdir: 280,
+                temp: 16,
+                dewp: 10,
+                visib: '10+',
+                altim: 1016.2,
+                fltCat: 'VFR',
+                obsTime: Math.floor(Date.now() / 1000) - 600,
+                rawOb: 'KSFO 280556Z 28010G14KT 10SM FEW020 16/10 A3001',
+              },
+            ]),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        return originalFetch(url, init);
+      };
+
+      const okRes = await fetch(`${baseUrl}/api/observations?lat=37.6669&lon=-122.4939&elev=200&modelWind=11`);
+      assert.equal(okRes.status, 200);
+      const okBody = await okRes.json();
+      assert.equal(ObservationReportSchema.safeParse(okBody).success, true);
+      assert.equal(okBody.available, true);
+      assert.equal(okBody.stationId, 'KSFO');
+      assert.equal(okBody.windSpeedMph, 12); // round(10 * 1.15078) = 12
+      assert.equal(okBody.windGustMph, 16);  // round(14 * 1.15078) = 16
+      assert.equal(okBody.windDirCardinal, 'W');
+      assert.equal(okBody.agreement, 'matches');
+      assert.equal(okBody.modelDeltaMph, 1);
+      assert.ok(okBody.summary.includes('KSFO'));
+
+      // Verify graceful degradation on upstream network failure (never 500 or unhandled rejection)
+      clearObservationsCacheForTests();
+      globalThis.fetch = async (url, init) => {
+        if (String(url).startsWith('https://aviationweather.gov/')) {
+          throw new Error('ECONNRESET simulated timeout');
+        }
+        return originalFetch(url, init);
+      };
+
+      const failRes = await fetch(`${baseUrl}/api/observations?lat=37.70&lon=-122.50`);
+      assert.equal(failRes.status, 200);
+      const failBody = await failRes.json();
+      assert.equal(failBody.available, false);
+      assert.ok(typeof failBody.reason === 'string' && failBody.reason.length > 0);
+    } finally {
+      globalThis.fetch = originalFetch;
+      clearObservationsCacheForTests();
+    }
+  });
+
+  it('GET /api/forecast?model=ecmwf uses ecmwf_ifs025 (never ecmwf_ifs04) and returns meteogram, verticalProfile, and consensus', async () => {
+    cache.flushAll();
+    clearVerticalAndConsensusCachesForTests();
+
+    const requestedOpenMeteoModels = [];
+    const originalAxiosGet = axios.get;
+
+    try {
+      axios.get = async (url, config = {}) => {
+        if (String(url).includes('api.open-meteo.com')) {
+          const m = config?.params?.models;
+          requestedOpenMeteoModels.push(m);
+          const hourlyStr = String(config?.params?.hourly || '');
+
+          // Vertical profile pressure-level request
+          if (hourlyStr.includes('hPa')) {
+            return {
+              data: {
+                hourly: {
+                  time: ['2026-12-28T12:00', '2026-12-28T13:00'],
+                  temperature_2m: [18, 19],
+                  dew_point_2m: [9, 9],
+                  cloud_cover: [20, 25],
+                  precipitation: [0, 0],
+                  wind_speed_1000hPa: [11, 12],
+                  wind_direction_1000hPa: [280, 285],
+                  temperature_1000hPa: [17, 18],
+                  relative_humidity_1000hPa: [55, 52],
+                  geopotential_height_1000hPa: [120, 120],
+                  wind_speed_925hPa: [14, 15],
+                  wind_direction_925hPa: [285, 290],
+                  temperature_925hPa: [12, 13],
+                  relative_humidity_925hPa: [50, 48],
+                  geopotential_height_925hPa: [780, 780],
+                  wind_speed_850hPa: [18, 19],
+                  wind_direction_850hPa: [290, 295],
+                  temperature_850hPa: [7, 8],
+                  relative_humidity_850hPa: [42, 40],
+                  geopotential_height_850hPa: [1480, 1480],
+                  wind_speed_700hPa: [24, 25],
+                  wind_direction_700hPa: [300, 305],
+                  temperature_700hPa: [-2, -1],
+                  relative_humidity_700hPa: [30, 28],
+                  geopotential_height_700hPa: [3050, 3050],
+                },
+              },
+            };
+          }
+
+          // Standard forecast or consensus lean surface request
+          return {
+            data: {
+              current: {
+                time: '2026-12-28T12:00',
+                wind_speed_10m: 12,
+                wind_direction_10m: 280,
+                wind_gusts_10m: 15,
+                temperature_2m: 18,
+                dew_point_2m: 9,
+                cloud_cover: 20,
+                visibility: 16000,
+                precipitation: 0,
+                relative_humidity_2m: 55,
+                surface_pressure: 1016,
+                weather_code: 1,
+              },
+              hourly: {
+                time: ['2026-12-28T12:00', '2026-12-28T13:00'],
+                wind_speed_10m: [12, 13],
+                wind_speed_80m: [14, 15],
+                wind_speed_120m: [15, 16],
+                wind_speed_180m: [16, 17],
+                wind_direction_10m: [280, 285],
+                wind_direction_80m: [285, 290],
+                wind_direction_120m: [285, 290],
+                wind_direction_180m: [290, 295],
+                wind_gusts_10m: [15, 16],
+                temperature_2m: [18, 19],
+                dew_point_2m: [9, 9],
+                cloud_cover: [20, 25],
+                visibility: [16000, 16000],
+                precipitation: [0, 0],
+                relative_humidity_2m: [55, 52],
+                surface_pressure: [1016, 1015],
+                weather_code: [1, 1],
+                cape: [200, 240],
+                lifted_index: [-1, -1.5],
+                freezing_level_height: [3200, 3300],
+                shortwave_radiation: [550, 600],
+              },
+            },
+          };
+        }
+        return originalAxiosGet(url, config);
+      };
+
+      const res = await fetch(`${baseUrl}/api/forecast?lat=37.7138&lng=-122.5029&model=ecmwf&skipAi=1`);
+      assert.equal(res.status, 200);
+      const body = await res.json();
+
+      assert.equal(body.modelId, 'ecmwf');
+      assert.equal(body.openMeteoModel, 'ecmwf_ifs025');
+      assert.equal(body.modelMeta.openMeteoModel, 'ecmwf_ifs025');
+      assert.ok(requestedOpenMeteoModels.includes('ecmwf_ifs025'), 'Expected Open-Meteo call with ecmwf_ifs025');
+      assert.equal(requestedOpenMeteoModels.includes('ecmwf_ifs04'), false, 'Broken ecmwf_ifs04 must NEVER be requested');
+
+      // Verify meteogram hourly fields
+      assert.ok(Array.isArray(body.hourly) && body.hourly.length === 2);
+      const h0 = body.hourly[0];
+      assert.equal(h0.time, '2026-12-28T12:00');
+      assert.equal(h0.wind, 12);
+      assert.equal(h0.gust, 15);
+      assert.equal(h0.dir, 280);
+      assert.equal(h0.tempF, 64.4);
+      assert.equal(h0.dewpointF, 48.2);
+      assert.equal(h0.cloudCover, 20);
+      assert.equal(h0.precipMm, 0);
+      assert.equal(h0.flyability, 'GO');
+      assert.equal(h0.lclFt, 3600);
+      assert.equal(h0.blhFt, null);
+
+      // Verify vertical profile contract (sparse 4-level ECMWF)
+      assert.equal(VerticalProfileSchema.safeParse(body.verticalProfile).success, true);
+      assert.equal(body.verticalProfile.available, true);
+      assert.deepEqual(body.verticalProfile.pressureLevels, [1000, 925, 850, 700]);
+      assert.equal(body.verticalProfile.hours[0].levels.length, 4);
+
+      // Verify multi-model consensus contract
+      assert.equal(ModelConsensusSchema.safeParse(body.consensus).success, true);
+      assert.equal(body.consensus.available, true);
+      assert.equal(body.consensus.totalModels, 4);
+      assert.equal(body.consensus.agreeCount, 4);
+      assert.equal(body.consensus.agreementLabel, '4/4 Models Agree');
+    } finally {
+      axios.get = originalAxiosGet;
+      cache.flushAll();
+      clearVerticalAndConsensusCachesForTests();
+    }
+  });
+
+  it('GET /api/brief?skipAi=1 skips LLM completely and returns deterministic regional brief + topPick fast', async () => {
+    cache.flushAll();
+    const originalAxiosGet = axios.get;
+    try {
+      axios.get = async (url, config = {}) => {
+        if (String(url).includes('api.open-meteo.com')) {
+          const latCount = String(config?.params?.latitude || '').split(',').filter(Boolean).length || 1;
+          const makePayload = () => ({
+            current: {
+              time: '2026-12-28T12:00',
+              wind_speed_10m: 13,
+              wind_direction_10m: 275,
+              wind_gusts_10m: 16,
+              cloud_cover: 20,
+              visibility: 16000,
+              precipitation: 0,
+            },
+            hourly: {
+              time: ['2026-12-28T12:00', '2026-12-28T13:00', '2026-12-28T14:00'],
+              wind_speed_10m: [13, 14, 13],
+              wind_direction_10m: [275, 280, 275],
+              wind_gusts_10m: [16, 17, 16],
+              cloud_cover: [20, 20, 25],
+              visibility: [16000, 16000, 16000],
+              precipitation: [0, 0, 0],
+            },
+          });
+          return { data: latCount > 1 ? Array.from({ length: latCount }, makePayload) : makePayload() };
+        }
+        return originalAxiosGet(url, config);
+      };
+
+      const t0 = performance.now();
+      const res = await fetch(`${baseUrl}/api/brief?lat=37.7749&lng=-122.4194&distance=35&skipAi=1`, {
+        headers: {
+          'x-ai-provider': 'gemini',
+          'x-ai-api-key': 'AIzaSy_SHOULD_NOT_BE_CALLED',
+          'x-ai-model': 'gemini-3.7-flash',
+        },
+      });
+      const elapsedMs = performance.now() - t0;
+
+      assert.equal(res.status, 200);
+      const body = await res.json();
+      assert.equal(body.aiGenerated, false);
+      assert.equal(body.usedModel, 'rule-based');
+      assert.ok(body.siteOfDay && typeof body.siteOfDay === 'string');
+      assert.ok(body.topPick && body.topPick.siteName === body.siteOfDay);
+      assert.ok(Array.isArray(body.rankings) && body.rankings.length >= 1);
+      assert.ok(Array.isArray(body.sitesSummary) && body.sitesSummary.length >= 1);
+      assert.ok(elapsedMs < 200, `Expected instant skipAi=1 brief (<200ms), took ${elapsedMs.toFixed(1)}ms`);
+    } finally {
+      axios.get = originalAxiosGet;
+      cache.flushAll();
+    }
   });
 });
 
@@ -1021,11 +1737,34 @@ describe('Plan C Instant Deterministic Pilot Brief & Plan B Server Free Tier', (
 
     assert.equal(brief.rating, 'NO_GO');
     assert.equal(brief._deterministic, true);
+    assert.ok(brief.reasoning.includes('9 G 20 mph'), `Expected spaced "9 G 20 mph" format, got: ${brief.reasoning}`);
     assert.ok(brief.reasoning.includes('378 ft AGL fog risk'));
     assert.ok(brief.reasoning.includes('Next workable window'));
     assert.ok(brief.reasoning.includes('11am–3pm'));
     assert.ok(brief.safetyNotes.some((n) => n.includes('minimum P3')));
     assert.ok(brief.safetyNotes.some((n) => n.includes('11 mph gust spread')));
+
+    const goBrief = buildDeterministicDayBrief({
+      site: {
+        name: 'Fort Funston',
+        windDirections: { W: 2, SW: 2, NW: 1, E: 0 },
+        windDirectionsKnown: true,
+        siteTypes: { ridgeSoaring: true },
+      },
+      day: {
+        date: '2026-12-28',
+        dayRating: 'GO',
+        avgWindMph: 12,
+        maxGustMph: 16,
+        dominantWindDirs: 'W',
+        flyableDaylightHours: 6,
+        totalDaylightHours: 13,
+        bestWindowStart: '2026-12-28T11:00',
+        bestWindowEnd: '2026-12-28T16:00',
+        bestWindowHours: 5,
+      },
+    });
+    assert.ok(goBrief.headline.includes('12 G 16 mph'), `Expected spaced "12 G 16 mph" in GO headline, got: ${goBrief.headline}`);
   });
 
   it('enforces server-sponsored free tier daily quota and locks model to gemini-3.5-flash-lite', () => {
@@ -1081,5 +1820,630 @@ describe('Plan C Instant Deterministic Pilot Brief & Plan B Server Free Tier', (
       if (prevFlag === undefined) delete process.env.SKYPILOT_ENABLE_TEST_FREE_TIER;
       else process.env.SKYPILOT_ENABLE_TEST_FREE_TIER = prevFlag;
     }
+  });
+});
+
+describe('SkyPilot v12 Shared Weather Models, METAR Observations, Vertical Profile & Consensus', () => {
+  it('resolves all canonical weather models and auto-migrates retired ecmwf_ifs04 to ecmwf_ifs025', () => {
+    assert.equal(WEATHER_MODEL_LIST.length, 5);
+    assert.equal(CONSENSUS_MODELS.length, 4);
+    assert.equal(resolveWeatherModel('auto').openMeteoModel, 'best_match');
+    assert.equal(resolveWeatherModel('hrrr').openMeteoModel, 'gfs_hrrr');
+    assert.equal(resolveWeatherModel('ecmwf').openMeteoModel, 'ecmwf_ifs025');
+    assert.equal(resolveWeatherModel('gfs').openMeteoModel, 'gfs_global');
+    assert.equal(resolveWeatherModel('icon').openMeteoModel, 'icon_seamless');
+
+    // Legacy / raw Open-Meteo aliases including broken ecmwf_ifs04
+    assert.equal(resolveWeatherModel('ecmwf_ifs04').id, 'ecmwf');
+    assert.equal(resolveWeatherModel('ecmwf_ifs04').openMeteoModel, 'ecmwf_ifs025');
+    assert.equal(resolveWeatherModel('gfs_hrrr').id, 'hrrr');
+    assert.equal(resolveWeatherModel('best_match').id, 'auto');
+    assert.equal(resolveWeatherModel('unknown_model').id, 'auto');
+
+    assert.equal(isValidWeatherModel('ecmwf_ifs04'), true);
+    assert.equal(isValidWeatherModel('bogus'), false);
+    assert.deepEqual(WEATHER_MODELS.hrrr.pressureLevels, PRESSURE_LEVELS_FULL);
+    assert.deepEqual(WEATHER_MODELS.ecmwf.pressureLevels, PRESSURE_LEVELS_ECMWF);
+    assert.equal(WEATHER_MODELS.ecmwf.supportsBoundaryLayerHeight, false);
+  });
+
+  it('converts METAR knots to mph cleanly, parses VRB/gusts, filters by 60mi radius, and computes model delta', () => {
+    assert.equal(knotsToMph(10), 11.5);
+    assert.equal(knotsToMph(20), 23);
+    assert.equal(knotsToMph(0), 0);
+    assert.equal(knotsToMph(null), null);
+
+    const nowMs = Date.parse('2026-12-28T20:00:00Z');
+    const vrb = parseMetarStation({
+      icaoId: 'KPAO',
+      name: 'Palo Alto',
+      lat: 37.461,
+      lon: -122.115,
+      elev: 2,
+      wspd: 5,
+      wdir: 'VRB',
+      obsTime: Math.floor(nowMs / 1000) - 900,
+    }, nowMs);
+    assert.equal(vrb.windVariable, true);
+    assert.equal(vrb.windDirCardinal, 'VRB');
+    assert.equal(vrb.windSpeedMph, 6);
+    assert.equal(vrb.ageMinutes, 15);
+    assert.equal(vrb.stationElevFt, 7);
+
+    // Closest station within 60 miles wins; stations > 60 miles are rejected
+    const closest = selectClosestMetar([
+      { icaoId: 'KFAR', lat: 39.5, lon: -122.0, elev: 100, wspd: 8, wdir: 270, obsTime: Math.floor(nowMs / 1000) - 300 },
+      { icaoId: 'KSJC', lat: 37.363, lon: -121.929, elev: 19, wspd: 14, wgst: 18, wdir: 310, obsTime: Math.floor(nowMs / 1000) - 600 },
+      { icaoId: 'KHWD', lat: 37.659, lon: -122.122, elev: 16, wspd: 10, wdir: 290, obsTime: Math.floor(nowMs / 1000) - 600 },
+    ], 37.4567, -121.8567, { nowMs });
+
+    assert.equal(closest.stationId, 'KSJC');
+    assert.ok(closest.distanceMi < 10);
+
+    const report = buildObservationReport(closest, { launchElevFt: 1750, modelWindMph: 10 });
+    assert.equal(report.available, true);
+    assert.equal(report.windSpeedMph, 16); // round(14 * 1.15078)
+    assert.equal(report.windGustMph, 21);  // round(18 * 1.15078)
+    assert.equal(report.elevationDeltaFt, 1750 - closest.stationElevFt);
+    assert.equal(report.modelDeltaMph, 6);
+    assert.equal(report.agreement, 'stronger');
+    assert.ok(report.summary.includes('KSJC 16G21 mph NW'));
+
+    const noneInRange = selectClosestMetar([
+      { icaoId: 'KFAR', lat: 42.0, lon: -122.0, wspd: 8, wdir: 270 },
+    ], 37.4567, -121.8567, { nowMs });
+    assert.equal(noneInRange, null);
+    assert.equal(buildObservationReport(noneInRange).available, false);
+  });
+
+  it('normalizes 9-level full and 4-level sparse vertical profiles cleanly with dewpoint & thermal potential', () => {
+    const fullRaw = {
+      hourly: {
+        time: ['2026-12-28T13:00'],
+        temperature_2m: [22],
+        dew_point_2m: [10],
+        cloud_cover: [15],
+        precipitation: [0],
+        boundary_layer_height: [1500],
+      },
+    };
+    const temps = [21, 19, 17, 15, 13, 9, 5, 1, -3];
+    const alts = [110, 330, 560, 800, 1040, 1520, 2020, 2550, 3100];
+    PRESSURE_LEVELS_FULL.forEach((p, i) => {
+      fullRaw.hourly[`wind_speed_${p}hPa`] = [10 + i * 2];
+      fullRaw.hourly[`wind_direction_${p}hPa`] = [270 + i * 5];
+      fullRaw.hourly[`temperature_${p}hPa`] = [temps[i]];
+      fullRaw.hourly[`relative_humidity_${p}hPa`] = [55 - i * 3];
+      fullRaw.hourly[`geopotential_height_${p}hPa`] = [alts[i]];
+    });
+
+    const fullProfile = normalizeVerticalProfilePayload(fullRaw, WEATHER_MODELS.hrrr, 600);
+    assert.equal(VerticalProfileSchema.safeParse(fullProfile).success, true);
+    assert.equal(fullProfile.available, true);
+    assert.equal(fullProfile.levelCount, 9);
+    assert.equal(fullProfile.hours[0].boundaryLayerHeightFt, 4921);
+    assert.equal(fullProfile.hours[0].lclAglFt, 4800);
+    assert.equal(fullProfile.hours[0].lclAslFt, 5400);
+    assert.equal(fullProfile.hours[0].levels.length, 9);
+    assert.ok(fullProfile.hours[0].levels[0].dewpointC !== null);
+    assert.ok(fullProfile.hours[0].levels[0].thermalPotential >= 50);
+
+    // Sparse ECMWF (only 4 levels populated, no boundary_layer_height)
+    const sparseRaw = {
+      hourly: {
+        time: ['2026-12-28T13:00'],
+        temperature_2m: [18],
+        dew_point_2m: [11],
+        cloud_cover: [30],
+        precipitation: [0],
+        wind_speed_1000hPa: [12],
+        wind_direction_1000hPa: [280],
+        temperature_1000hPa: [17],
+        relative_humidity_1000hPa: [60],
+        geopotential_height_1000hPa: [110],
+        wind_speed_925hPa: [15],
+        wind_direction_925hPa: [285],
+        temperature_925hPa: [12],
+        relative_humidity_925hPa: [55],
+        geopotential_height_925hPa: [780],
+        wind_speed_850hPa: [null],
+        temperature_850hPa: [null],
+        wind_speed_700hPa: [22],
+        wind_direction_700hPa: [300],
+        temperature_700hPa: [-1],
+        relative_humidity_700hPa: [35],
+        geopotential_height_700hPa: [3020],
+      },
+    };
+    const sparseProfile = normalizeVerticalProfilePayload(sparseRaw, WEATHER_MODELS.ecmwf, 200);
+    assert.equal(VerticalProfileSchema.safeParse(sparseProfile).success, true);
+    assert.deepEqual(sparseProfile.pressureLevels, [1000, 925, 700]);
+    assert.equal(sparseProfile.levelCount, 3);
+    assert.equal(sparseProfile.hours[0].boundaryLayerHeightFt, null);
+  });
+
+  it('computes multi-model consensus agreement, spread, and out-of-domain null handling cleanly', () => {
+    const site = {
+      windDirections: { W: 2, NW: 2, SW: 1, E: 0 },
+      windDirectionsKnown: true,
+      siteTypes: { ridgeSoaring: true },
+    };
+
+    // 3/3 agreement in Europe where HRRR returns null
+    const euConsensus = computeModelConsensus([
+      { spec: WEATHER_MODELS.hrrr, time: null, windSpeedMph: null, windGustMph: null, windDirDeg: null, cloudCover: null, precipitation: null },
+      { spec: WEATHER_MODELS.ecmwf, time: '2026-12-28T13:00', windSpeedMph: 13, windGustMph: 16, windDirDeg: 275, cloudCover: 20, precipitation: 0 },
+      { spec: WEATHER_MODELS.gfs, time: '2026-12-28T13:00', windSpeedMph: 14, windGustMph: 17, windDirDeg: 280, cloudCover: 25, precipitation: 0 },
+      { spec: WEATHER_MODELS.icon, time: '2026-12-28T13:00', windSpeedMph: 12, windGustMph: 15, windDirDeg: 270, cloudCover: 15, precipitation: 0 },
+    ], site);
+    assert.equal(ModelConsensusSchema.safeParse(euConsensus).success, true);
+    assert.equal(euConsensus.totalModels, 3);
+    assert.equal(euConsensus.agreeCount, 3);
+    assert.equal(euConsensus.agreementLabel, '3/3 Models Agree');
+    assert.equal(euConsensus.confidence, 'high');
+    assert.equal(euConsensus.modalRating, 'GO');
+
+    // Divergent forecast with gust spread warning
+    const splitConsensus = computeModelConsensus([
+      { spec: WEATHER_MODELS.hrrr, time: '2026-12-28T13:00', windSpeedMph: 12, windGustMph: 15, windDirDeg: 275, cloudCover: 20, precipitation: 0 },
+      { spec: WEATHER_MODELS.ecmwf, time: '2026-12-28T13:00', windSpeedMph: 14, windGustMph: 18, windDirDeg: 280, cloudCover: 20, precipitation: 0 },
+      { spec: WEATHER_MODELS.gfs, time: '2026-12-28T13:00', windSpeedMph: 22, windGustMph: 32, windDirDeg: 95, cloudCover: 40, precipitation: 0 },
+      { spec: WEATHER_MODELS.icon, time: '2026-12-28T13:00', windSpeedMph: 13, windGustMph: 17, windDirDeg: 285, cloudCover: 25, precipitation: 0 },
+    ], site);
+    assert.equal(splitConsensus.totalModels, 4);
+    assert.equal(splitConsensus.agreeCount, 3);
+    assert.equal(splitConsensus.agreementLabel, '3/4 Models Agree');
+    assert.ok(splitConsensus.gustSpreadMph >= 14);
+    assert.ok(splitConsensus.warning?.includes('Gust spread'));
+
+    // Slugify and getSiteById unit assertions
+    assert.equal(slugifySiteId('Interlaken - Beatenberg (Amisbühl)'), 'interlaken-beatenberg-amisbuhl');
+    assert.equal(getSiteById('fort-funston')?.name, 'Fort Funston');
+    assert.equal(getSiteById('nonexistent-site-id'), null);
+  });
+
+  it('matches all 6 Mussel Rock launches, The Stables, and Fort Funston in shared/siteFeeds.js and parses NDBC/Belchertown telemetry', () => {
+    assert.ok(SITE_LIVE_FEEDS['mussel-rock']);
+    assert.ok(SITE_LIVE_FEEDS['fort-funston']);
+
+    // All 6 Mussel Rock sub-launches in the local catalog must resolve to mussel-rock
+    const mrSites = searchCatalogSites('Mussel Rock', { limit: 12 }).results.filter(
+      (s) => s.siteGroup === 'Mussel Rock'
+    );
+    assert.ok(mrSites.length >= 6, `Expected >= 6 Mussel Rock launches, got ${mrSites.length}`);
+    for (const s of mrSites) {
+      const cfg = getSiteLiveFeedConfig(s);
+      assert.equal(cfg?.id, 'mussel-rock', `Expected mussel-rock feed for ${s.name}`);
+      assert.equal(cfg?.cams.length, 4);
+      assert.equal(cfg?.sensors.length, 6);
+    }
+
+    // The Stables matches mussel-rock; Fort Funston matches fort-funston; Ed Levin has no live feed
+    const stables = searchCatalogSites('The Stables', { limit: 3 }).results.find((s) => /stables/i.test(s.name));
+    assert.equal(getSiteLiveFeedConfig(stables)?.id, 'mussel-rock');
+
+    const ff = getSiteById('fort-funston');
+    assert.equal(getSiteLiveFeedConfig(ff)?.id, 'fort-funston');
+    assert.equal(getSiteLiveFeedConfig(ff)?.cams.length, 3);
+
+    const edLevin = searchCatalogSites('Ed Levin 600', { limit: 1 }).results[0];
+    assert.equal(getSiteLiveFeedConfig(edLevin), null);
+
+    // NDBC realtime2 parser: skips MM rows, converts m/s * 2.23694 -> mph, computes ageMinutes
+    const nowMs = Date.UTC(2026, 11, 28, 8, 0, 0);
+    const ndbcParsed = parseNdbcRealtimeText(
+      [
+        '#YY  MM DD hh mm WDIR WSPD GST  WVHT',
+        '#yr  mo dy hr mn degT m/s  m/s     m',
+        '2026 12 28 07 50  MM   MM   MM   1.5',
+        '2026 12 28 07 40 270  6.0  8.5  2.0',
+      ].join('\n'),
+      nowMs
+    );
+    assert.equal(ndbcParsed?.windSpeedMph, 13); // round(6.0 * 2.23694)
+    assert.equal(ndbcParsed?.windGustMph, 19);  // round(8.5 * 2.23694)
+    assert.equal(ndbcParsed?.windDirCardinal, 'W');
+    assert.equal(ndbcParsed?.waveHeightFt, 6.6);
+    assert.equal(ndbcParsed?.ageMinutes, 20);
+    assert.equal(ndbcParsed?.summary, '13 G 19 mph W');
+
+    // Belchertown homepage.json dynamic series parser
+    const belch = parseBelchertownHomepageJson(
+      {
+        generated_timestamp: Math.floor(nowMs / 1000) - 600,
+        chart2: {
+          series: [
+            { name: 'Wind Speed', obsType: 'windSpeed', data: [[nowMs - 900000, 10], [nowMs - 600000, 11.6], [nowMs - 300000, null]] },
+            { name: 'Wind Gust', obsType: 'windGust', data: [[nowMs - 600000, 15.2]] },
+            { name: 'Wind Direction', obsType: 'windDir', data: [[nowMs - 600000, 280]] },
+          ],
+        },
+      },
+      nowMs
+    );
+    assert.equal(belch?.windSpeedMph, 12);
+    assert.equal(belch?.windGustMph, 15);
+    assert.equal(belch?.windDirCardinal, 'W');
+    assert.equal(belch?.ageMinutes, 10);
+    assert.equal(belch?.summary, '12 G 15 mph W');
+  });
+
+  it('produces compact 7-day site-local dailySummary and sevenDayOutlook for Live Voice & Chat tools', async () => {
+    const dates = [
+      '2026-12-28', '2026-12-29', '2026-12-30', '2026-12-31',
+      '2027-01-01', '2027-01-02', '2027-01-03',
+    ];
+    const times = [];
+    const windSpeed10m = [];
+    const windDirection10m = [];
+    const windGusts = [];
+    const windSpeed80m = [];
+    const windDirection80m = [];
+    const windSpeed180m = [];
+    const windDirection180m = [];
+    const temperature = [];
+    const dewPoint = [];
+    const cloudCover = [];
+    const visibility = [];
+    const precipitation = [];
+    const boundaryLayerHeight = [];
+    const cape = [];
+    const shortwaveRadiation = [];
+
+    dates.forEach((d, dayIdx) => {
+      for (let hr = 0; hr < 24; hr++) {
+        times.push(`${d}T${String(hr).padStart(2, '0')}:00`);
+        // Day 0 (Today) & Day 1 (Tomorrow): clean 14G17 mph W (GO for Fort Funston)
+        // Day 2+: off-direction 18G32 mph E (NO_GO)
+        const isGoodDay = dayIdx <= 1;
+        windSpeed10m.push(isGoodDay ? 14 : 18);
+        windGusts.push(isGoodDay ? 17 : 32);
+        windDirection10m.push(isGoodDay ? 275 : 90);
+        windSpeed80m.push(isGoodDay ? 15 : 22);
+        windDirection80m.push(isGoodDay ? 280 : 95);
+        windSpeed180m.push(isGoodDay ? 16 : 26);
+        windDirection180m.push(isGoodDay ? 280 : 100);
+        temperature.push(16 + (hr >= 10 && hr <= 16 ? 4 : 0));
+        dewPoint.push(9);
+        cloudCover.push(20);
+        visibility.push(16000);
+        precipitation.push(0);
+        boundaryLayerHeight.push(1100);
+        cape.push(120);
+        shortwaveRadiation.push(450);
+      }
+    });
+
+    const sample7DayWeather = {
+      current: {
+        time: '2026-12-28T12:00',
+        windSpeed10m: 14,
+        windDirection10m: 275,
+        windGusts: 17,
+        temperature: 20,
+        dewPoint: 9,
+        cloudCover: 20,
+        visibility: 16000,
+        precipitation: 0,
+      },
+      hourly: {
+        times,
+        windSpeed10m,
+        windDirection10m,
+        windGusts,
+        windSpeed80m,
+        windDirection80m,
+        windSpeed180m,
+        windDirection180m,
+        temperature,
+        dewPoint,
+        cloudCover,
+        visibility,
+        precipitation,
+        boundaryLayerHeight,
+        cape,
+        shortwaveRadiation,
+      },
+      units: { windSpeed: 'mph', temperature: '°C', precipitation: 'mm/h' },
+    };
+
+    const llmSummary = summarizeWeatherForLlm(sample7DayWeather);
+    assert.equal(llmSummary.today, '2026-12-28');
+    assert.equal(llmSummary.next18Hours.length, 18);
+    assert.equal(llmSummary.next18Hours[0].time, '2026-12-28T12:00');
+    assert.equal(llmSummary.dailySummary.length, 7);
+    assert.equal(llmSummary.dailySummary[0].dayName, 'Today');
+    assert.equal(llmSummary.dailySummary[1].dayName, 'Tomorrow');
+    assert.equal(llmSummary.dailySummary[0].avgWindMph, 14);
+    assert.equal(llmSummary.dailySummary[0].maxGustMph, 17);
+    assert.equal(llmSummary.dailySummary[0].dominantDir, 'W');
+
+    // Verify analyzeFlyingConditions returns 7-day sevenDayOutlook & current-hour next6Hours
+    cache.flushAll();
+    const originalAxiosGet = axios.get;
+    try {
+      axios.get = async (url, config = {}) => {
+        if (String(url).includes('api.open-meteo.com')) {
+          const latCount = String(config?.params?.latitude || '').split(',').filter(Boolean).length || 1;
+          const rawOne = {
+            current: {
+              time: '2026-12-28T12:00',
+              wind_speed_10m: 14,
+              wind_direction_10m: 275,
+              wind_gusts_10m: 17,
+              temperature_2m: 20,
+              dew_point_2m: 9,
+              cloud_cover: 20,
+              visibility: 16000,
+              precipitation: 0,
+            },
+            hourly: {
+              time: times,
+              wind_speed_10m: windSpeed10m,
+              wind_direction_10m: windDirection10m,
+              wind_gusts_10m: windGusts,
+              wind_speed_80m: windSpeed80m,
+              wind_direction_80m: windDirection80m,
+              wind_speed_180m: windSpeed180m,
+              wind_direction_180m: windDirection180m,
+              temperature_2m: temperature,
+              dew_point_2m: dewPoint,
+              cloud_cover: cloudCover,
+              visibility,
+              precipitation,
+              boundary_layer_height: boundaryLayerHeight,
+              cape,
+              shortwave_radiation: shortwaveRadiation,
+            },
+          };
+          return { data: latCount > 1 ? Array.from({ length: latCount }, () => rawOne) : rawOne };
+        }
+        return originalAxiosGet(url, config);
+      };
+
+      const analysis = await analyzeFlyingConditions({
+        lat: 37.7138,
+        lng: -122.5029,
+        distance: 15,
+        siteName: 'Fort Funston',
+      });
+      assert.ok(analysis.sites.length >= 1);
+      const ff = analysis.sites[0];
+      assert.equal(ff.site.name, 'Fort Funston');
+      assert.equal(ff.next6Hours[0].time, '12:00');
+      assert.equal(ff.sevenDayOutlook.length, 7);
+      assert.equal(ff.sevenDayOutlook[0].date, '2026-12-28');
+      assert.equal(ff.sevenDayOutlook[0].dayName, 'Today');
+      assert.equal(ff.sevenDayOutlook[0].rating, 'GO');
+      assert.equal(ff.sevenDayOutlook[0].bestWindow, '7am-7pm');
+      assert.equal(ff.sevenDayOutlook[1].dayName, 'Tomorrow');
+      assert.equal(ff.sevenDayOutlook[1].rating, 'GO');
+      assert.equal(ff.sevenDayOutlook[2].rating, 'NO_GO');
+    } finally {
+      axios.get = originalAxiosGet;
+      cache.flushAll();
+    }
+  });
+
+  it('supports up-to-14-day horizons, weather model switching, confidence tiers, and unified lookup_site_conditions with mandatory sources[]', async () => {
+    // Verify canonical maxForecastDays & confidence tiers
+    assert.equal(WEATHER_MODELS.auto.maxForecastDays, 14);
+    assert.equal(WEATHER_MODELS.hrrr.maxForecastDays, 2);
+    assert.equal(WEATHER_MODELS.ecmwf.maxForecastDays, 10);
+    assert.equal(WEATHER_MODELS.gfs.maxForecastDays, 14);
+    assert.equal(WEATHER_MODELS.icon.maxForecastDays, 7);
+    assert.equal(getConfidenceTierForDayIndex(0, 'auto'), 'HRRR 3km High-Res (0–48h)');
+    assert.equal(getConfidenceTierForDayIndex(4, 'auto'), 'Medium-Range (Days 3–7)');
+    assert.equal(getConfidenceTierForDayIndex(10, 'gfs'), 'Extended Trend (Days 8–14)');
+    assert.ok(formatModelSourceLabel('ecmwf').includes('ECMWF'));
+
+    // Unknown site returns clean not-found contract with catalog source
+    const unknown = await lookupSiteConditions({ siteName: 'Nonexistent Quantum Ridge Launch XYZ' });
+    assert.equal(unknown.found, false);
+    assert.deepEqual(unknown.sources, ['SkyPilot Site Catalog']);
+
+    // Build deterministic 14-day Open-Meteo generator
+    const buildOpenMeteoResponse = (daysCount) => {
+      const times = [];
+      const ws = [];
+      const wd = [];
+      const wg = [];
+      const cc = [];
+      const prec = [];
+      const temps = [];
+      const startUtc = Date.UTC(2026, 11, 28, 0, 0, 0);
+      for (let d = 0; d < daysCount; d++) {
+        const dateStr = new Date(startUtc + d * 86_400_000).toISOString().slice(0, 10);
+        for (let hr = 0; hr < 24; hr++) {
+          times.push(`${dateStr}T${String(hr).padStart(2, '0')}:00`);
+          ws.push(13);
+          wd.push(280);
+          wg.push(16);
+          cc.push(15);
+          prec.push(0);
+          temps.push(17);
+        }
+      }
+      return {
+        current: {
+          time: '2026-12-28T12:00',
+          wind_speed_10m: 13,
+          wind_direction_10m: 280,
+          wind_gusts_10m: 16,
+          temperature_2m: 17,
+          dew_point_2m: 10,
+          cloud_cover: 15,
+          visibility: 16000,
+          precipitation: 0,
+        },
+        hourly: {
+          time: times,
+          wind_speed_10m: ws,
+          wind_direction_10m: wd,
+          wind_gusts_10m: wg,
+          wind_speed_80m: ws.map((v) => v + 2),
+          wind_direction_80m: wd,
+          wind_speed_180m: ws.map((v) => v + 3),
+          wind_direction_180m: wd,
+          temperature_2m: temps,
+          dew_point_2m: temps.map((t) => t - 7),
+          cloud_cover: cc,
+          visibility: cc.map(() => 16000),
+          precipitation: prec,
+          boundary_layer_height: cc.map(() => 1000),
+          cape: cc.map(() => 100),
+          shortwave_radiation: cc.map(() => 400),
+        },
+      };
+    };
+
+    cache.flushAll();
+    clearVerticalAndConsensusCachesForTests();
+    clearObservationsCacheForTests();
+    clearSiteFeedsCacheForTests();
+
+    const originalAxiosGet = axios.get;
+    const originalFetch = globalThis.fetch;
+    const requestedModels = [];
+
+    try {
+      axios.get = async (url, config = {}) => {
+        if (String(url).includes('api.open-meteo.com')) {
+          const requestedModel = config?.params?.models || 'best_match';
+          const daysCount = Number(config?.params?.forecast_days) || 2;
+          requestedModels.push({ model: requestedModel, forecastDays: daysCount });
+          const raw = buildOpenMeteoResponse(daysCount);
+          const latCount = String(config?.params?.latitude || '').split(',').filter(Boolean).length || 1;
+          return { data: latCount > 1 ? Array.from({ length: latCount }, () => raw) : raw };
+        }
+        return originalAxiosGet(url, config);
+      };
+
+      globalThis.fetch = async (url, init) => {
+        const strUrl = String(url);
+        if (strUrl.includes('aviationweather.gov/api/data/metar')) {
+          return new Response(JSON.stringify([
+            {
+              icaoId: 'KSFO',
+              name: 'San Francisco Intl',
+              lat: 37.619,
+              lon: -122.375,
+              elev: 4,
+              wdir: 280,
+              wspd: 12,
+              wgst: 16,
+              reportTime: new Date(Date.now() - 10 * 60 * 1000).toISOString(),
+            },
+          ]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        }
+        if (strUrl.includes('ndbc.noaa.gov/data/realtime2/46026.txt')) {
+          return new Response(
+            '#YY  MM DD hh mm WDIR WSPD GST  WVHT\n#yr  mo dy hr mn degT m/s  m/s     m\n2026 12 28 11 50 280  6.2  8.0  1.8\n',
+            { status: 200, headers: { 'Content-Type': 'text/plain' } }
+          );
+        }
+        if (strUrl.includes('pws.pacificasharppark.com')) {
+          return new Response(JSON.stringify({
+            generated_timestamp: Math.floor(Date.now() / 1000) - 300,
+            chart2: {
+              series: [
+                { obsType: 'windSpeed', data: [[Date.now() - 300000, 12.1]] },
+                { obsType: 'windGust', data: [[Date.now() - 300000, 15.4]] },
+                { obsType: 'windDir', data: [[Date.now() - 300000, 280]] },
+              ],
+            },
+          }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        }
+        return originalFetch(url, init);
+      };
+
+      // 1. Named lookup ("Mussel Rock") on GFS for 14 days with METAR + consensus + dossier + live feeds
+      const gfsResult = await lookupSiteConditions({
+        siteName: 'Mussel Rock',
+        model: 'gfs',
+        forecastDays: 14,
+        includeConsensus: true,
+        includeMetar: true,
+        targetDate: '2027-01-20', // beyond 14-day horizon
+      });
+      assert.equal(gfsResult.found, true);
+      assert.match(gfsResult.site.name, /Mussel Rock/i);
+      assert.ok(Array.isArray(gfsResult.alternateMatches) && gfsResult.alternateMatches.length >= 1);
+      assert.equal(gfsResult.model, 'gfs');
+      assert.equal(gfsResult.modelMaxDays, 14);
+      assert.equal(gfsResult.outlook.length, 14);
+      assert.equal(gfsResult.outlook[0].confidenceTier, 'Short-Range High-Confidence (0–48h)');
+      assert.equal(gfsResult.outlook[4].confidenceTier, 'Medium-Range (Days 3–7)');
+      assert.equal(gfsResult.outlook[13].confidenceTier, 'Extended Trend (Days 8–14)');
+      assert.equal(gfsResult.targetDateMatch?.beyondHorizon, true);
+      assert.equal(gfsResult.metar?.available, true);
+      assert.equal(gfsResult.metar?.stationId, 'KSFO');
+      assert.equal(gfsResult.consensus?.available, true);
+      assert.equal(gfsResult.liveFeeds?.available, true);
+      assert.ok(gfsResult.sources.some((s) => s.includes('GFS')));
+      assert.ok(gfsResult.sources.some((s) => s.includes('NOAA METAR (KSFO')));
+      assert.ok(gfsResult.sources.some((s) => s.includes('Multi-Model Consensus')));
+      assert.ok(gfsResult.sources.some((s) => s.includes('SkyPilot Site Dossier')));
+      assert.ok(gfsResult.sources.some((s) => s.includes('Local Live Feeds')));
+      assert.ok(requestedModels.some((r) => r.model === 'gfs_global' && r.forecastDays === 14));
+
+      // 2. HRRR 2-day cap honesty when requesting 14 days
+      const hrrrResult = await lookupSiteConditions({
+        siteName: 'Mussel Rock',
+        model: 'hrrr',
+        forecastDays: 14,
+        includeConsensus: false,
+        includeMetar: false,
+      });
+      assert.equal(hrrrResult.found, true);
+      assert.equal(hrrrResult.model, 'hrrr');
+      assert.equal(hrrrResult.modelMaxDays, 2);
+      assert.equal(hrrrResult.outlook.length, 2);
+      assert.ok(hrrrResult.horizonNote?.includes('2 days'));
+      assert.ok(requestedModels.some((r) => r.model === 'gfs_hrrr' && r.forecastDays === 2));
+
+      // 3. ECMWF 10-day model switch via getWeatherForLlm
+      const llmEcmwf = await getWeatherForLlm({
+        lat: 37.6669,
+        lng: -122.4939,
+        model: 'ecmwf',
+        forecastDays: 14,
+      });
+      assert.equal(llmEcmwf.model, 'ecmwf');
+      assert.equal(llmEcmwf.modelMaxDays, 10);
+      assert.equal(llmEcmwf.dailySummary.length, 10);
+      assert.ok(llmEcmwf.horizonNote?.includes('10 days'));
+      assert.ok(llmEcmwf.sources[0].includes('ECMWF'));
+      assert.ok(requestedModels.some((r) => r.model === 'ecmwf_ifs025' && r.forecastDays === 10));
+    } finally {
+      axios.get = originalAxiosGet;
+      globalThis.fetch = originalFetch;
+      cache.flushAll();
+      clearVerticalAndConsensusCachesForTests();
+      clearObservationsCacheForTests();
+      clearSiteFeedsCacheForTests();
+    }
+  });
+
+  it('maintains canonical shared/changelog.js version parity and semver unseen-release logic', () => {
+    assert.equal(CURRENT_VERSION, '12.0.0');
+    assert.ok(Array.isArray(CHANGELOG) && CHANGELOG.length >= 3);
+    assert.equal(CHANGELOG[0].version, CURRENT_VERSION);
+    assert.equal(CHANGELOG[0].codename, 'Stratosphere Cockpit');
+    assert.equal(CHANGELOG[0].changes.length, 5);
+    assert.equal(getLatestRelease().version, CURRENT_VERSION);
+    assert.equal(getReleaseByVersion('11.0.0')?.codename, 'Key-Only Smart AI');
+    assert.equal(getReleaseByVersion('v10.0.0')?.codename, 'Local-First 2,366 Launches');
+    assert.equal(getReleaseByVersion('99.0.0'), null);
+
+    assert.equal(compareSemver('12.0.0', '11.0.0'), 1);
+    assert.equal(compareSemver('12.0.0', '12.0.0'), 0);
+    assert.equal(compareSemver('12.0.0', '12.1.0'), -1);
+
+    assert.equal(hasUnseenRelease('11.0.0'), true);
+    assert.equal(hasUnseenRelease('12.0.0'), false);
+    assert.equal(hasUnseenRelease('12.1.0'), false);
+    assert.equal(hasUnseenRelease(null), true);
+    assert.equal(hasUnseenRelease(''), true);
   });
 });

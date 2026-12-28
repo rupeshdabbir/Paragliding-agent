@@ -1,26 +1,30 @@
 import express from 'express';
 import { getSites } from '../tools/getSites.js';
 import { getBatchWeather, getWeather } from '../tools/getWeather.js';
-import { getRegionalComparativeVerdict } from '../services/aiVerdict.js';
+import { getRegionalComparativeVerdict, buildRuleBasedRegionalBrief } from '../services/aiVerdict.js';
 import { resolveRequestAiCredentials, consumeFreeTierQuota } from '../services/freeTier.js';
 import { parseCoordinates, parseBoundedNumber, parseAIRequestHeaders, parsePilotProfileHeader } from '../utils/validation.js';
 
 const router = express.Router();
 
 /**
- * GET /api/brief?lat=&lng=&radius=
+ * GET /api/brief?lat=&lng=&radius=&distance=&skipAi=1
  * Returns a ranked "Morning Brief" of nearby paragliding sites.
+ * Supports `?skipAi=1` for instant (<400ms) deterministic brief rendering before
+ * optional background LLM enhancement.
  */
 router.get('/', async (req, res) => {
-    const { lat, lng, radius = 80, favorites } = req.query;
+    const { lat, lng, radius, distance, favorites, skipAi = '0' } = req.query;
     const coords = parseCoordinates(lat, lng);
     if (coords.error) return res.status(400).json({ error: coords.error });
 
     const fLat = coords.lat;
     const fLng = coords.lng;
-    const fRadius = parseBoundedNumber(radius, 80, { min: 5, max: 300 });
+    const fRadius = parseBoundedNumber(radius ?? distance, 80, { min: 5, max: 300 });
+    const shouldSkipAi = skipAi === '1' || skipAi === 'true';
 
     try {
+        const t0 = Date.now();
         let favSites = [];
         try {
             if (favorites) {
@@ -56,9 +60,13 @@ router.get('/', async (req, res) => {
             return res.json({
                 regionHeadline: 'No paragliding sites found in your area.',
                 siteOfDay: null,
+                topPick: null,
                 rankings: [],
                 overallSafetyNote: 'Try broadening your search radius.',
                 sitesSummary: [],
+                usedModel: 'rule-based',
+                aiGenerated: false,
+                aiPowered: false,
             });
         }
 
@@ -74,6 +82,7 @@ router.get('/', async (req, res) => {
             const fallbackWeather = await getWeather({ lat: fLat, lng: fLng });
             perSiteWeather = topSites.map(() => fallbackWeather);
         }
+        const weatherMs = Date.now() - t0;
 
         const validSitesData = topSites
             .map((site, idx) => {
@@ -82,10 +91,19 @@ router.get('/', async (req, res) => {
             })
             .filter(Boolean);
 
+        // Fast Stage 1 path (`?skipAi=1`): return sites, weather, topPick, and 0ms deterministic
+        // regional brief immediately without waiting on any LLM call.
+        if (shouldSkipAi) {
+            const deterministicBrief = buildRuleBasedRegionalBrief(validSitesData);
+            res.setHeader('Server-Timing', `weather;dur=${weatherMs}`);
+            return res.json(deterministicBrief);
+        }
+
         const headerAuth = parseAIRequestHeaders(req);
         const auth = resolveRequestAiCredentials(req, headerAuth);
         const pilotProfile = parsePilotProfileHeader(req);
 
+        const tLlm = Date.now();
         const brief = await getRegionalComparativeVerdict(
             validSitesData,
             auth.apiKey,
@@ -93,11 +111,16 @@ router.get('/', async (req, res) => {
             auth.provider,
             auth.preferredModel
         );
+        const llmMs = Date.now() - tLlm;
         if (auth.sponsored && brief?.aiPowered && !brief._isCached) {
             consumeFreeTierQuota(req);
         }
 
-        res.json(brief);
+        res.setHeader('Server-Timing', `weather;dur=${weatherMs}, llm;dur=${llmMs}`);
+        res.json({
+            ...brief,
+            aiStatus: brief?.aiStatus || { busy: false, retries: 0, fallbackUsed: false, message: null },
+        });
     } catch (err) {
         console.error('[brief] Route error:', err.message);
         res.status(500).json({ error: err.message });

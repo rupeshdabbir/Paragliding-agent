@@ -4,9 +4,11 @@ import { dirname, join } from 'path';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
-// Load .env from root project directory first, then server directory (server takes precedence)
+// Load root .env, then root .env.local (override), then optional server/.env (override)
+// so both server/ and client/ can share a single gitignored root `.env.local`.
 dotenv.config({ path: join(__dirname, '..', '.env') });
-dotenv.config({ path: join(__dirname, '.env') }); // override with server-specific vars if present
+dotenv.config({ path: join(__dirname, '..', '.env.local'), override: true });
+dotenv.config({ path: join(__dirname, '.env'), override: true });
 
 import express from 'express';
 import cors from 'cors';
@@ -20,6 +22,7 @@ import briefRouter from './routes/brief.js';
 import validateRouter from './routes/validate.js';
 import modelsRouter from './routes/models.js';
 import liveRouter from './routes/live.js';
+import observationsRouter from './routes/observations.js';
 import { requestTelemetryMiddleware, logTelemetry } from './utils/telemetry.js';
 import { getCatalogStats } from './services/siteCatalog.js';
 import { getFreeTierConfig } from './services/freeTier.js';
@@ -46,10 +49,10 @@ app.use(cors({
 }));
 app.use(express.json({ limit: '500kb' }));
 
-// Rate limiting (Global)
+// Rate limiting (Global — strict 100/10m in production, generous 1000/10m in local dev/test)
 const limiter = rateLimit({
     windowMs: 10 * 60 * 1000, // 10 minutes
-    max: 100, // limit each IP to 100 requests per windowMs
+    max: process.env.NODE_ENV === 'production' ? 100 : 1000,
     message: { error: 'Too many requests from this IP, please try again after 10 minutes' }
 });
 app.use(limiter);
@@ -67,6 +70,7 @@ app.use('/api/brief', briefRouter);
 app.use('/api/validate', validateRouter);
 app.use('/api/models', modelsRouter);
 app.use('/api/live', liveRouter);
+app.use('/api/observations', observationsRouter);
 
 // Edge IP geolocation hint (0ms on Vercel production, zero stale localStorage)
 app.get('/api/location', (req, res) => {

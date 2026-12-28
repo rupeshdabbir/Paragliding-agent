@@ -7,8 +7,21 @@ import {
     getProviderLabel,
     getModelMeta,
 } from '../utils/aiHeaders.jsx';
+import { CURRENT_VERSION, hasUnseenRelease } from '../../../shared/changelog.js';
+import { toast } from '../components/UpdateToast.jsx';
+
+const LAST_SEEN_VERSION_KEY = 'skypilot_last_seen_version';
+const TOUR_COMPLETED_KEY = 'skypilot_tour_completed';
 
 const AppConfigContext = createContext(null);
+
+function readLastSeenVersion() {
+    try {
+        return localStorage.getItem(LAST_SEEN_VERSION_KEY) || null;
+    } catch {
+        return null;
+    }
+}
 
 function readAiSnapshot() {
     const provider = getAIProvider();
@@ -44,6 +57,9 @@ export function AppConfigProvider({ children }) {
     const [favorites, setFavorites] = useState(readFavorites);
     const [settingsOpen, setSettingsOpen] = useState(false);
     const [profileOpen, setProfileOpen] = useState(false);
+    const [lastSeenVersion, setLastSeenVersion] = useState(readLastSeenVersion);
+    const [whatsNewOpen, setWhatsNewOpen] = useState(false);
+    const [tourOpen, setTourOpen] = useState(false);
 
     useEffect(() => {
         try {
@@ -72,6 +88,41 @@ export function AppConfigProvider({ children }) {
         return () => controller.abort();
     }, []);
 
+    const markChangelogSeen = useCallback(() => {
+        toast.dismiss('skypilot-whats-new-toast');
+        try {
+            localStorage.setItem(LAST_SEEN_VERSION_KEY, CURRENT_VERSION);
+        } catch {
+            // Ignore storage errors
+        }
+        setLastSeenVersion(CURRENT_VERSION);
+    }, []);
+
+    const openWhatsNew = useCallback(() => {
+        toast.dismiss('skypilot-whats-new-toast');
+        markChangelogSeen();
+        setWhatsNewOpen(true);
+    }, [markChangelogSeen]);
+
+    const closeWhatsNew = useCallback(() => setWhatsNewOpen(false), []);
+
+    const startTour = useCallback(() => {
+        toast.dismiss('skypilot-whats-new-toast');
+        setWhatsNewOpen(false);
+        setSettingsOpen(false);
+        setProfileOpen(false);
+        setTourOpen(true);
+    }, []);
+
+    const closeTour = useCallback(() => {
+        try {
+            localStorage.setItem(TOUR_COMPLETED_KEY, 'true');
+        } catch {
+            // Ignore storage errors
+        }
+        setTourOpen(false);
+    }, []);
+
     useEffect(() => {
         const syncAi = () => {
             setAiState(readAiSnapshot());
@@ -82,22 +133,31 @@ export function AppConfigProvider({ children }) {
             if (!e?.key || e.key === 'skypilot_favorites') {
                 setFavorites(readFavorites());
             }
+            if (!e?.key || e.key === LAST_SEEN_VERSION_KEY) {
+                setLastSeenVersion(readLastSeenVersion());
+            }
         };
         const handleOpenSettings = () => setSettingsOpen(true);
         const handleOpenProfile = () => setProfileOpen(true);
+        const handleOpenWhatsNew = () => openWhatsNew();
+        const handleStartTour = () => startTour();
 
         window.addEventListener('ai-config-changed', syncAi);
         window.addEventListener('storage', syncStorage);
         window.addEventListener('open-settings', handleOpenSettings);
         window.addEventListener('open-pilot-profile', handleOpenProfile);
+        window.addEventListener('open-whats-new', handleOpenWhatsNew);
+        window.addEventListener('start-cockpit-tour', handleStartTour);
 
         return () => {
             window.removeEventListener('ai-config-changed', syncAi);
             window.removeEventListener('storage', syncStorage);
             window.removeEventListener('open-settings', handleOpenSettings);
             window.removeEventListener('open-pilot-profile', handleOpenProfile);
+            window.removeEventListener('open-whats-new', handleOpenWhatsNew);
+            window.removeEventListener('start-cockpit-tour', handleStartTour);
         };
-    }, []);
+    }, [openWhatsNew, startTour]);
 
     const toggleFavorite = useCallback((site) => {
         if (!site) return;
@@ -120,6 +180,8 @@ export function AppConfigProvider({ children }) {
     const openProfile = useCallback(() => setProfileOpen(true), []);
     const closeProfile = useCallback(() => setProfileOpen(false), []);
 
+    const hasUnseenChangelog = hasUnseenRelease(lastSeenVersion);
+
     const value = useMemo(
         () => ({
             ...aiState,
@@ -135,8 +197,39 @@ export function AppConfigProvider({ children }) {
             profileOpen,
             openProfile,
             closeProfile,
+            lastSeenVersion,
+            hasUnseenChangelog,
+            whatsNewOpen,
+            openWhatsNew,
+            closeWhatsNew,
+            markChangelogSeen,
+            tourOpen,
+            startTour,
+            closeTour,
         }),
-        [aiState, serverFreeTier, configVersion, favorites, toggleFavorite, isFavorite, settingsOpen, openSettings, closeSettings, profileOpen, openProfile, closeProfile]
+        [
+            aiState,
+            serverFreeTier,
+            configVersion,
+            favorites,
+            toggleFavorite,
+            isFavorite,
+            settingsOpen,
+            openSettings,
+            closeSettings,
+            profileOpen,
+            openProfile,
+            closeProfile,
+            lastSeenVersion,
+            hasUnseenChangelog,
+            whatsNewOpen,
+            openWhatsNew,
+            closeWhatsNew,
+            markChangelogSeen,
+            tourOpen,
+            startTour,
+            closeTour,
+        ]
     );
 
     return (

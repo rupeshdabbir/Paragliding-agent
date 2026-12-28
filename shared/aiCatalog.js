@@ -540,6 +540,7 @@ export function isSafeModelId(modelId) {
  */
 export const DEPRECATED_MODEL_ALIASES = {
     'gemini-4-helium': 'gemini-3.5-flash-lite',
+    'gemini-3.7-flash': 'gemini-3.5-flash-lite',
     'Qwen3-4B-q4f16_1-MLC': 'gemini-nano',
     'Qwen3-8B-q4f16_1-MLC': 'gemini-nano',
 };

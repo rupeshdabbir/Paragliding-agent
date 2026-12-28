@@ -15,6 +15,7 @@ const TOOL_STATUS_LABELS = {
     get_paragliding_sites: 'Scanning nearby launch sites…',
     get_weather_forecast: 'Reading multi-altitude winds & soaring data…',
     analyze_flying_conditions: 'Evaluating launch alignment, gusts & shear…',
+    lookup_site_conditions: 'Checking site, models & live METAR…',
 };
 
 const STORAGE_VOICE_KEY = 'skypilot_live_voice';
@@ -600,7 +601,7 @@ export function useGeminiLive({ location = null, history = [], onTranscriptCommi
             if (controller.signal.aborted) return;
             await cleanupResources({ commitTranscripts: true, revokeToken: true });
             setError({
-                message: err?.message || 'Could not start Gemini Live Voice session.',
+                message: err?.message || 'Could not start SkyPilot Co-Pilot voice session.',
                 needsGeminiKey: Boolean(err?.needsGeminiKey),
                 quotaExceeded: Boolean(err?.quotaExceeded),
                 isMicError: Boolean(err?.isMicError),

@@ -199,3 +199,215 @@ export interface ChatSseErrorEvent {
   usedModel?: string;
   reqId?: string;
 }
+
+export type WeatherModelId = 'auto' | 'hrrr' | 'ecmwf' | 'gfs' | 'icon';
+
+export interface WeatherModelSpec {
+  id: WeatherModelId;
+  openMeteoModel: string;
+  label: string;
+  shortLabel: string;
+  resolution: string;
+  horizon: string;
+  horizonDays: number;
+  maxForecastDays: number;
+  region: string;
+  sourceLabel?: string;
+  description: string;
+  pressureLevels: number[];
+  supportsBoundaryLayerHeight: boolean;
+  inConsensus: boolean;
+}
+
+export interface ObservationReport {
+  available: boolean;
+  reason?: string;
+  stationId?: string;
+  stationName?: string;
+  lat?: number;
+  lon?: number;
+  distanceMi?: number;
+  stationElevFt?: number | null;
+  launchElevFt?: number | null;
+  elevationDeltaFt?: number | null;
+  observedAt?: string | null;
+  ageMinutes?: number | null;
+  windSpeedMph?: number | null;
+  windGustMph?: number | null;
+  windSpeedKt?: number | null;
+  windGustKt?: number | null;
+  windDirDeg?: number | null;
+  windDirCardinal?: string | null;
+  windVariable?: boolean;
+  tempC?: number | null;
+  tempF?: number | null;
+  dewpointC?: number | null;
+  dewpointF?: number | null;
+  visibilityMi?: number | null;
+  altimeterHpa?: number | null;
+  flightCategory?: string | null;
+  rawMetar?: string | null;
+  modelWindMph?: number | null;
+  modelDeltaMph?: number | null;
+  agreement?: 'matches' | 'stronger' | 'lighter' | null;
+  summary?: string;
+}
+
+export interface VerticalProfileLevel {
+  pressureHpa: number;
+  altitudeM: number | null;
+  altitudeFt: number | null;
+  windSpeedMph: number | null;
+  windDirDeg: number | null;
+  windDirCardinal: string | null;
+  tempC: number | null;
+  tempF: number | null;
+  dewpointC: number | null;
+  dewpointF: number | null;
+  relativeHumidity: number | null;
+  thermalPotential: number | null;
+}
+
+export interface VerticalProfileHour {
+  time: string;
+  surfaceTempC: number | null;
+  surfaceTempF: number | null;
+  surfaceDewpointC: number | null;
+  surfaceDewpointF: number | null;
+  cloudCover: number | null;
+  precipitation: number | null;
+  boundaryLayerHeightM: number | null;
+  boundaryLayerHeightFt: number | null;
+  lclAglFt: number | null;
+  lclAslFt: number | null;
+  levels: VerticalProfileLevel[];
+}
+
+export interface VerticalProfile {
+  available: boolean;
+  modelId: WeatherModelId;
+  openMeteoModel: string;
+  supportsBoundaryLayerHeight: boolean;
+  pressureLevels: number[];
+  levelCount: number;
+  hours: VerticalProfileHour[];
+  units: {
+    windSpeed: 'mph';
+    altitude: 'ft';
+    temp: '°C';
+    pressure: 'hPa';
+  };
+}
+
+export interface ConsensusModelSummary {
+  id: WeatherModelId;
+  label: string;
+  resolution: string;
+  openMeteoModel: string;
+  available: boolean;
+  windSpeedMph: number | null;
+  windGustMph: number | null;
+  windDirDeg: number | null;
+  windDirCardinal: string | null;
+  cloudCover: number | null;
+  precipitation: number | null;
+  rating: FlyabilityRating | null;
+  agrees: boolean;
+}
+
+export interface ModelConsensus {
+  available: boolean;
+  targetHour: string | null;
+  totalModels: number;
+  agreeCount: number;
+  agreementLabel: string;
+  confidence: 'high' | 'medium' | 'low';
+  avgWindMph: number | null;
+  avgGustMph: number | null;
+  windSpreadMph: number | null;
+  gustSpreadMph: number | null;
+  dirSpreadDeg: number | null;
+  dominantDirCardinal: string | null;
+  modalRating: FlyabilityRating | null;
+  warning: string | null;
+  summary: string;
+  models: ConsensusModelSummary[];
+}
+
+export interface SiteLiveCam {
+  id: string;
+  label: string;
+  sublabel: string;
+  type: 'youtube' | 'image';
+  embedUrl?: string;
+  imageUrl?: string;
+  watchUrl: string;
+}
+
+export interface SiteSensorLiveReading {
+  windSpeedMph: number | null;
+  windGustMph: number | null;
+  windDirDeg: number | null;
+  windDirCardinal: string | null;
+  waveHeightFt?: number | null;
+  observedAt: string | null;
+  ageMinutes: number | null;
+  summary: string | null;
+}
+
+export interface SiteLiveSensor {
+  id: string;
+  name: string;
+  role: string;
+  provider: 'belchertown' | 'ndbc' | 'tempest' | 'wunderground' | string;
+  url: string;
+  liveSource?: string;
+  note?: string;
+  live?: SiteSensorLiveReading | null;
+}
+
+export interface SitePilotFeed {
+  provider: 'telegram' | string;
+  channelName: string;
+  status: 'live' | 'coming_soon' | string;
+  description: string;
+}
+
+export interface SiteLiveFeedConfig {
+  id: string;
+  hubName: string;
+  hubUrl: string;
+  hubCredit: string;
+  cams: SiteLiveCam[];
+  sensors: SiteLiveSensor[];
+  pilotFeed: SitePilotFeed | null;
+}
+
+export interface SiteLiveFeedResponse extends Partial<SiteLiveFeedConfig> {
+  available: boolean;
+  fetchedAt?: string;
+}
+
+export interface ChangelogAction {
+  label: string;
+  to?: string;
+  event?: string;
+}
+
+export interface ChangelogItem {
+  id: string;
+  category: string;
+  icon: string;
+  title: string;
+  description: string;
+  action?: ChangelogAction;
+}
+
+export interface ChangelogRelease {
+  version: string;
+  codename: string;
+  date: string;
+  badge: string;
+  headline: string;
+  changes: ChangelogItem[];
+}

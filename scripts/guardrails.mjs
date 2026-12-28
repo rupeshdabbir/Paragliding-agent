@@ -11,6 +11,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AI_MODELS, AI_PROVIDERS, PROVIDER_MODELS } from '../shared/aiCatalog.js';
 import { formatSupportedWindDirections } from '../shared/pilotProfile.js';
+import { CURRENT_VERSION, CHANGELOG } from '../shared/changelog.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -166,7 +167,7 @@ function rel(filePath) {
     }
 })();
 
-// 6. Monorepo Version Parity
+// 6. Monorepo & Changelog Version Parity
 (() => {
     const check = 'Version Parity';
     const rootPkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf-8'));
@@ -177,6 +178,18 @@ function rel(filePath) {
         fail(
             check,
             `Version mismatch: root=${rootPkg.version}, server=${serverPkg.version}, client=${clientPkg.version}`
+        );
+    }
+    if (CURRENT_VERSION !== rootPkg.version) {
+        fail(
+            check,
+            `shared/changelog.js CURRENT_VERSION (${CURRENT_VERSION}) does not match root package.json version (${rootPkg.version})`
+        );
+    }
+    if (!Array.isArray(CHANGELOG) || CHANGELOG.length === 0 || CHANGELOG[0]?.version !== rootPkg.version) {
+        fail(
+            check,
+            `shared/changelog.js CHANGELOG[0].version (${CHANGELOG?.[0]?.version}) does not match root package.json version (${rootPkg.version})`
         );
     }
 })();
@@ -253,6 +266,45 @@ function rel(filePath) {
     }
 })();
 
+// 11. v12 Design System & Anti-Slop Guard
+(() => {
+    const check = 'v12 Design System & Anti-Slop';
+
+    // Ensure dead Open-Meteo model `ecmwf_ifs04` (which returns all nulls) never reappears in runtime code.
+    // Legacy alias normalization in shared/weatherModels.js and assertions in server/test/ are intentionally excluded.
+    const runtimeDirs = [
+        path.join(ROOT, 'client/src'),
+        path.join(ROOT, 'server/routes'),
+        path.join(ROOT, 'server/tools'),
+        path.join(ROOT, 'server/services'),
+    ];
+    for (const dir of runtimeDirs) {
+        for (const file of walkFiles(dir, ['.js', '.jsx', '.ts', '.tsx'])) {
+            const src = fs.readFileSync(file, 'utf-8');
+            // Strip comments so explanatory comments never false-positive while catching any code/string literal usage
+            const codeOnly = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
+            if (codeOnly.includes('ecmwf_ifs04')) {
+                fail(check, `${rel(file)} references broken model "ecmwf_ifs04" — use "ecmwf_ifs025" via shared/weatherModels.js`);
+            }
+        }
+    }
+
+    // Verify Tailwind v4 + Stratosphere Dusk / Alpine Horizon tokens & self-hosted fonts in client/src/index.css
+    const cssPath = path.join(ROOT, 'client/src/index.css');
+    const cssSrc = fs.readFileSync(cssPath, 'utf-8');
+    if (!cssSrc.includes('@import "tailwindcss";')) {
+        fail(check, 'client/src/index.css must include @import "tailwindcss"; for Tailwind v4');
+    }
+    if (/^\s*@import\s+url\(/m.test(cssSrc)) {
+        fail(check, 'client/src/index.css must not use @import url(...) for external fonts — fonts are self-hosted via @fontsource-variable/*');
+    }
+    for (const requiredToken of ['--bg-canvas', '--ai-grad', '--th-stable']) {
+        if (!cssSrc.includes(`${requiredToken}:`)) {
+            fail(check, `client/src/index.css is missing required v12 token "${requiredToken}"`);
+        }
+    }
+})();
+
 // Print summary
 if (warnings.length > 0) {
     console.warn(warnings.join('\n'));
@@ -265,4 +317,4 @@ if (failures.length > 0) {
     process.exit(1);
 }
 
-console.log('✅ All 10 SkyPilot Guardrail checks passed!');
+console.log('✅ All 11 SkyPilot Guardrail checks passed!');

@@ -1,6 +1,29 @@
-import { useRef, useEffect } from 'react';
-import { LocateFixed, Send, Square, Trash2, Wind, Sparkles, Key, User, AudioLines } from 'lucide-react';
-import ChatMessage, { ThinkingIndicator } from './ChatMessage.jsx';
+import { useRef, useEffect, useState, useMemo } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { motion } from 'motion/react';
+import {
+    LocateFixed,
+    Send,
+    Square,
+    Trash2,
+    Sparkles,
+    Key,
+    AudioLines,
+    Copy,
+    Check,
+    ChevronDown,
+    ArrowLeft,
+    ArrowRight,
+    AlertTriangle,
+    Mic,
+    MessageSquare,
+    CheckCircle2,
+    Loader2,
+    RotateCcw,
+} from 'lucide-react';
+import { toast } from './UpdateToast.jsx';
+import SkyPilotLogo from './SkyPilotLogo.jsx';
+import { getModelMeta, getAIProvider } from '../utils/aiHeaders.jsx';
 
 const DRAWER_PROMPTS = [
     { text: 'Can I fly here today?', icon: '🪂' },
@@ -18,28 +41,588 @@ const PAGE_PROMPTS = [
     { text: 'Is it safe to fly in thermals today?', icon: '☀️', category: 'Safety' },
 ];
 
+const TOOL_TRACE_LABELS = {
+    get_paragliding_sites: 'Scanned launch catalog',
+    get_weather_forecast: 'Fetched multi-altitude forecast',
+    analyze_flying_conditions: 'Evaluated wind, gusts & shear',
+    lookup_site_conditions: 'Checked site, models & live METAR',
+    get_live_observations: 'Checked live NOAA METAR',
+};
+
+function slugifySiteId(site) {
+    if (site?.id) return String(site.id);
+    return String(site?.name || 'spot')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/(^-|-$)/g, '');
+}
+
+function getRatingBadgeMeta(rating) {
+    const norm = String(rating || '').toUpperCase();
+    if (norm === 'GO') return { label: 'GO', className: 'badge-go' };
+    if (norm === 'MARGINAL' || norm === 'MARG') return { label: 'MARG', className: 'badge-marg' };
+    return { label: 'NO-GO', className: 'badge-nogo' };
+}
+
+function extractFlightCards(toolResults = []) {
+    const cards = [];
+    const seen = new Set();
+
+    for (const tr of toolResults) {
+        if (tr.tool === 'analyze_flying_conditions' && Array.isArray(tr.result?.sites)) {
+            for (const item of tr.result.sites) {
+                const site = item?.site;
+                if (!site?.name) continue;
+                const key = slugifySiteId(site);
+                if (seen.has(key)) continue;
+                seen.add(key);
+
+                const cur = item.weather?.current || {};
+                const windMph = item.analysis?.windSpeed ?? cur.windSpeed10m ?? site.currentWindMph;
+                const gustMph = item.analysis?.windGusts ?? cur.windGusts ?? site.currentGustMph;
+                const windDir = item.analysis?.windDirCardinal ?? cur.windDirCardinal ?? site.currentWindDir ?? '';
+                const bestWindow = item.analysis?.bestWindow || item.bestWindow || null;
+                const summaryNote =
+                    item.analysis?.rating === 'NO_GO'
+                        ? item.analysis?.issues?.[0]
+                        : item.analysis?.positives?.[0] || item.analysis?.issues?.[0];
+
+                cards.push({
+                    id: key,
+                    site,
+                    rating: item.analysis?.rating || site.rating || 'MARGINAL',
+                    windMph: Number.isFinite(Number(windMph)) ? Math.round(Number(windMph)) : null,
+                    gustMph: Number.isFinite(Number(gustMph)) ? Math.round(Number(gustMph)) : null,
+                    windDir,
+                    bestWindow,
+                    summaryNote,
+                });
+            }
+        } else if (tr.tool === 'lookup_site_conditions' && tr.result?.site?.name) {
+            const site = tr.result.site;
+            const key = slugifySiteId(site);
+            if (!seen.has(key)) {
+                seen.add(key);
+                const cur = tr.result.currentConditions || {};
+                const windMph = cur.windSpeedMph ?? cur.windSpeed10m ?? site.currentWindMph;
+                const gustMph = cur.windGustsMph ?? cur.windGusts ?? site.currentGustMph;
+                const windDir = cur.windDirCardinal ?? site.currentWindDir ?? '';
+                const firstDay = Array.isArray(tr.result.outlook) ? tr.result.outlook[0] : null;
+                cards.push({
+                    id: key,
+                    site,
+                    rating: tr.result.rating || firstDay?.rating || site.rating || null,
+                    windMph: Number.isFinite(Number(windMph)) ? Math.round(Number(windMph)) : null,
+                    gustMph: Number.isFinite(Number(gustMph)) ? Math.round(Number(gustMph)) : null,
+                    windDir,
+                    bestWindow: firstDay?.bestWindow || null,
+                    summaryNote: tr.result.modelLabel
+                        ? `${tr.result.modelLabel}${tr.result.observation?.stationId ? ` · METAR ${tr.result.observation.stationId}` : ''}`
+                        : (site.region || null),
+                });
+            }
+        } else if (tr.tool === 'get_paragliding_sites' && Array.isArray(tr.result?.sites)) {
+            for (const site of tr.result.sites.slice(0, 4)) {
+                if (!site?.name) continue;
+                const key = slugifySiteId(site);
+                if (seen.has(key)) continue;
+                seen.add(key);
+
+                cards.push({
+                    id: key,
+                    site,
+                    rating: site.rating || null,
+                    windMph: Number.isFinite(Number(site.currentWindMph)) ? Math.round(Number(site.currentWindMph)) : null,
+                    gustMph: Number.isFinite(Number(site.currentGustMph)) ? Math.round(Number(site.currentGustMph)) : null,
+                    windDir: site.currentWindDir || '',
+                    bestWindow: null,
+                    summaryNote: site.region || (site.altitude ? `${Math.round(site.altitude).toLocaleString()} ft ASL` : null),
+                });
+            }
+        }
+    }
+
+    return cards.slice(0, 4);
+}
+
+function InlineFlightCard({ card, onOpenSpot }) {
+    const badge = card.rating ? getRatingBadgeMeta(card.rating) : null;
+    const windStr =
+        card.windMph != null
+            ? `${card.windDir ? `${card.windDir} ` : ''}${card.windMph}${card.gustMph != null ? ` G ${card.gustMph}` : ''} mph`
+            : null;
+
+    return (
+        <div className="sp-elevated sp-card-hover rounded-xl p-3 flex flex-col justify-between gap-2">
+            <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                    <div
+                        className="text-[13.5px] font-semibold font-display truncate"
+                        style={{ color: 'var(--text-primary)' }}
+                    >
+                        {card.site.name}
+                    </div>
+                    {(card.site.region || card.site.altitude > 0) && (
+                        <div className="text-[11px] truncate" style={{ color: 'var(--text-muted)' }}>
+                            {[
+                                card.site.region,
+                                card.site.altitude > 0 ? `${Math.round(card.site.altitude).toLocaleString()} ft` : null,
+                            ]
+                                .filter(Boolean)
+                                .join(' · ')}
+                        </div>
+                    )}
+                </div>
+                {badge && (
+                    <span className={`${badge.className} text-[10.5px] font-semibold px-2 py-0.5 rounded-full shrink-0 font-mono-tab`}>
+                        {badge.label}
+                    </span>
+                )}
+            </div>
+
+            {(windStr || card.bestWindow) && (
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11.5px] font-mono-tab" style={{ color: 'var(--text-secondary)' }}>
+                    {windStr && <span>{windStr}</span>}
+                    {card.bestWindow && (
+                        <span style={{ color: 'var(--text-muted)' }}>· {card.bestWindow}</span>
+                    )}
+                </div>
+            )}
+
+            {card.summaryNote && (
+                <div className="text-[11.5px] line-clamp-2 leading-snug" style={{ color: 'var(--text-secondary)' }}>
+                    {card.summaryNote}
+                </div>
+            )}
+
+            <div className="pt-1 flex items-center justify-between">
+                <button
+                    type="button"
+                    onClick={() => onOpenSpot(card.id, card.site)}
+                    className="press inline-flex items-center gap-1 text-xs font-semibold"
+                    style={{ color: 'var(--accent)' }}
+                >
+                    <span>Open Cockpit</span>
+                    <ArrowRight size={12} />
+                </button>
+            </div>
+        </div>
+    );
+}
+
+function ToolTraceDisclosure({ toolResults = [] }) {
+    if (!toolResults.length) return null;
+
+    const summaryLabels = toolResults.map((t) => TOOL_TRACE_LABELS[t.tool] || t.tool);
+    const headline =
+        toolResults.length === 1
+            ? summaryLabels[0]
+            : `Checked ${toolResults.length} telemetry tools`;
+
+    return (
+        <details className="group">
+            <summary
+                className="list-none inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11.5px] font-mono-tab cursor-pointer sp-elevated select-none"
+                style={{ color: 'var(--text-secondary)' }}
+            >
+                <CheckCircle2 size={12} style={{ color: 'var(--go)' }} className="shrink-0" />
+                <span className="truncate max-w-[280px] sm:max-w-[420px]">{headline}</span>
+                <ChevronDown
+                    size={12}
+                    className="shrink-0 opacity-65 transition-transform duration-200 group-open:rotate-180"
+                />
+            </summary>
+            <div
+                className="mt-1.5 p-2.5 rounded-xl text-[11.5px] font-mono-tab space-y-1 sp-elevated expand-in"
+                style={{ color: 'var(--text-secondary)' }}
+            >
+                {toolResults.map((t, idx) => {
+                    const count = Array.isArray(t.result?.sites)
+                        ? ` (${t.result.sites.length} sites)`
+                        : t.result?.current?.windSpeed10m != null
+                            ? ` (${Math.round(t.result.current.windSpeed10m)} mph)`
+                            : '';
+                    return (
+                        <div key={`${t.tool}-${idx}`} className="flex items-center gap-1.5">
+                            <span style={{ color: 'var(--go)' }}>•</span>
+                            <span style={{ color: 'var(--text-primary)' }}>{t.tool}</span>
+                            <span style={{ color: 'var(--text-muted)' }}>
+                                — {TOOL_TRACE_LABELS[t.tool] || 'completed'}
+                                {count}
+                            </span>
+                        </div>
+                    );
+                })}
+            </div>
+        </details>
+    );
+}
+
+function LiveThinkingPill({ step }) {
+    const stepText = step || 'Checking live telemetry…';
+    const isBusyStatus = /busy|503|retrying|high demand|switching|backup/i.test(stepText);
+
+    return (
+        <div className="flex items-center gap-2 expand-in" role="status" aria-live="polite">
+            <div
+                className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-mono-tab sp-elevated"
+                style={{
+                    background: isBusyStatus ? 'var(--marg-soft)' : 'var(--bg-elevated)',
+                    color: isBusyStatus ? 'var(--marg)' : 'var(--text-secondary)',
+                    borderColor: isBusyStatus ? 'var(--marg-border)' : 'var(--accent-border)',
+                }}
+            >
+                <Loader2
+                    size={12}
+                    className="animate-spin shrink-0"
+                    style={{ color: isBusyStatus ? 'var(--marg)' : 'var(--accent)' }}
+                />
+                <span className="truncate max-w-[300px] sm:max-w-[460px]">
+                    {stepText}
+                </span>
+            </div>
+        </div>
+    );
+}
+
+function formatInlineMarkdown(text) {
+    const parts = text.split(/(\*\*[^*]+\*\*)/g);
+    return parts.map((part, i) => {
+        if (part.startsWith('**') && part.endsWith('**')) {
+            return (
+                <strong key={i} style={{ color: 'var(--text-primary)', fontWeight: 600 }}>
+                    {part.slice(2, -2)}
+                </strong>
+            );
+        }
+        return part.split(/(`[^`]+`)/g).map((p, j) => {
+            if (p.startsWith('`') && p.endsWith('`')) {
+                return (
+                    <code
+                        key={j}
+                        className="font-mono-tab text-[0.85em] px-1.5 py-0.5 rounded"
+                        style={{
+                            background: 'var(--accent-soft)',
+                            color: 'var(--accent)',
+                        }}
+                    >
+                        {p.slice(1, -1)}
+                    </code>
+                );
+            }
+            return p;
+        });
+    });
+}
+
+function MarkdownBody({ content = '' }) {
+    return (
+        <div className="text-[14px] leading-relaxed space-y-1.5" style={{ color: 'var(--text-primary)' }}>
+            {String(content)
+                .split('\n')
+                .map((line, i) => {
+                    if (line.startsWith('# ')) {
+                        return (
+                            <h1 key={i} className="text-base font-semibold font-display pt-1">
+                                {line.slice(2)}
+                            </h1>
+                        );
+                    }
+                    if (line.startsWith('## ')) {
+                        return (
+                            <h2 key={i} className="text-[15px] font-semibold font-display pt-1">
+                                {line.slice(3)}
+                            </h2>
+                        );
+                    }
+                    if (line.startsWith('### ')) {
+                        return (
+                            <h3
+                                key={i}
+                                className="text-[13.5px] font-semibold font-display pt-0.5"
+                                style={{ color: 'var(--text-secondary)' }}
+                            >
+                                {line.slice(4)}
+                            </h3>
+                        );
+                    }
+                    if (line.startsWith('- ') || line.startsWith('* ')) {
+                        return (
+                            <div key={i} className="flex items-start gap-2">
+                                <span style={{ color: 'var(--accent)' }} className="mt-0.5 shrink-0">
+                                    •
+                                </span>
+                                <span>{formatInlineMarkdown(line.slice(2))}</span>
+                            </div>
+                        );
+                    }
+                    if (line.startsWith('✅') || line.startsWith('⚠️') || line.startsWith('🚫')) {
+                        return (
+                            <div
+                                key={i}
+                                className="px-2.5 py-1.5 rounded-lg text-[13.5px]"
+                                style={{ background: 'var(--bg-subtle)' }}
+                            >
+                                {formatInlineMarkdown(line)}
+                            </div>
+                        );
+                    }
+                    if (line.trim() === '') return <div key={i} className="h-1" />;
+                    return <p key={i}>{formatInlineMarkdown(line)}</p>;
+                })}
+        </div>
+    );
+}
+
+function AffectMessageItem({ message, onOpenSpot, onEnterLive, onRetry }) {
+    const [copied, setCopied] = useState(false);
+    const isUser = message.role === 'user';
+    const toolResults = message.toolResults || [];
+    const flightCards = useMemo(
+        () => (isUser ? [] : extractFlightCards(toolResults)),
+        [isUser, toolResults]
+    );
+    const isBusyError = Boolean(message.isError && (message.providerBusy || message.errorCode === '503'));
+    const canRetry = Boolean(
+        message.isError
+        && message.retryPrompt
+        && typeof onRetry === 'function'
+        && ['503', 'timeout', 'network', '429', 'unknown'].includes(message.errorCode || 'unknown')
+    );
+
+    const handleCopy = async () => {
+        try {
+            await navigator.clipboard.writeText(String(message.content || ''));
+            setCopied(true);
+            toast.success('Brief copied to clipboard');
+            window.setTimeout(() => setCopied(false), 1800);
+        } catch {
+            toast.error('Could not copy message');
+        }
+    };
+
+    if (isUser) {
+        return (
+            <div className="flex justify-end expand-in">
+                <div className="max-w-[85%] sm:max-w-[75%] space-y-1">
+                    <div
+                        className="rounded-2xl rounded-br-md px-4 py-2.5 text-[14px] leading-relaxed"
+                        style={{
+                            background: 'var(--accent-solid)',
+                            color: '#ffffff',
+                        }}
+                    >
+                        {message.content}
+                    </div>
+                    {message.timestamp && (
+                        <div className="text-[10.5px] font-mono-tab text-right px-1" style={{ color: 'var(--text-muted)' }}>
+                            {new Date(message.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                            {message.isVoiceTurn ? ' · 🎙 Voice' : ''}
+                        </div>
+                    )}
+                </div>
+            </div>
+        );
+    }
+
+    return (
+        <div className="group flex flex-col gap-2 max-w-full sm:max-w-[92%] expand-in">
+            {/* Collapsible Tool Execution Trace Pill */}
+            {toolResults.length > 0 && <ToolTraceDisclosure toolResults={toolResults} />}
+
+            {/* Assistant Content */}
+            <div
+                className="relative overflow-hidden rounded-2xl rounded-bl-md px-4 py-3.5"
+                style={{
+                    background: isBusyError
+                        ? 'var(--marg-soft)'
+                        : message.isError
+                            ? 'var(--nogo-soft)'
+                            : 'var(--bg-surface)',
+                    border: `1px solid ${
+                        isBusyError
+                            ? 'var(--marg-border)'
+                            : message.isError
+                                ? 'var(--nogo-border)'
+                                : 'var(--border-hairline)'
+                    }`,
+                }}
+            >
+                {!message.isError && (
+                    <span
+                        aria-hidden="true"
+                        className="absolute left-0 top-0 bottom-0 w-[3px]"
+                        style={{ background: 'var(--ai-grad)' }}
+                    />
+                )}
+                {message.isError ? (
+                    <div className="flex items-start justify-between gap-3 flex-wrap sm:flex-nowrap">
+                        <div className="flex items-start gap-3 min-w-0">
+                            <div
+                                className="w-8 h-8 rounded-xl shrink-0 flex items-center justify-center"
+                                style={{
+                                    background: isBusyError ? 'var(--marg-soft)' : 'var(--nogo-soft)',
+                                    color: isBusyError ? 'var(--marg)' : 'var(--nogo)',
+                                    border: `1px solid ${isBusyError ? 'var(--marg-border)' : 'var(--nogo-border)'}`,
+                                }}
+                            >
+                                <AlertTriangle size={15} />
+                            </div>
+                            <div className="min-w-0">
+                                <div
+                                    className="text-xs font-semibold mb-1"
+                                    style={{ color: isBusyError ? 'var(--marg)' : 'var(--nogo)' }}
+                                >
+                                    {isBusyError
+                                        ? 'AI Temporarily Busy (High Demand)'
+                                        : message.errorCode === '429'
+                                            ? 'Rate Limited'
+                                            : message.errorCode === 'auth'
+                                                ? 'API Key Error'
+                                                : message.errorCode === 'network'
+                                                    ? 'Network Error'
+                                                    : 'Something went wrong'}
+                                </div>
+                                <p className="text-[13.5px] leading-relaxed" style={{ color: 'var(--text-primary)' }}>
+                                    {message.content}
+                                </p>
+                            </div>
+                        </div>
+
+                        {canRetry && (
+                            <button
+                                type="button"
+                                onClick={() => onRetry(message)}
+                                className="press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold shrink-0 self-start"
+                                style={{
+                                    background: 'var(--bg-surface)',
+                                    border: `1px solid ${isBusyError ? 'var(--marg-border)' : 'var(--border-strong)'}`,
+                                    color: 'var(--text-primary)',
+                                }}
+                            >
+                                <RotateCcw size={12} />
+                                <span>Retry</span>
+                            </button>
+                        )}
+                    </div>
+                ) : (
+                    <div className="pl-1 space-y-2">
+                        <div className="flex items-center gap-1.5 text-[11px] font-mono-tab">
+                            <span className="font-semibold" style={{ color: 'var(--accent)' }}>
+                                ✦ SkyPilot AI
+                            </span>
+                            {message.usedModel && (
+                                <>
+                                    <span style={{ color: 'var(--border-strong)' }}>·</span>
+                                    <span style={{ color: 'var(--text-muted)' }}>
+                                        {getModelMeta(getAIProvider(), message.usedModel)?.shortLabel || message.usedModel}
+                                    </span>
+                                </>
+                            )}
+                        </div>
+                        <MarkdownBody content={message.content} />
+                    </div>
+                )}
+            </div>
+
+            {/* Generative UI Inline Flight Cards */}
+            {flightCards.length > 0 && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-0.5">
+                    {flightCards.map((card) => (
+                        <InlineFlightCard key={card.id} card={card} onOpenSpot={onOpenSpot} />
+                    ))}
+                </div>
+            )}
+
+            {/* Metadata + Hover Action Bar */}
+            <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                <div className="flex items-center gap-2 text-[10.5px] font-mono-tab" style={{ color: 'var(--text-muted)' }}>
+                    {message.timestamp && (
+                        <span>
+                            {new Date(message.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                        </span>
+                    )}
+                    {message.isVoiceTurn && (
+                        <span className="badge-accent px-1.5 py-0.5 rounded-full text-[10px]">
+                            🎙 Voice
+                        </span>
+                    )}
+                    {message.usedModel && (
+                        <span
+                            className="px-1.5 py-0.5 rounded text-[10px]"
+                            style={{
+                                background: 'var(--bg-subtle)',
+                                border: '1px solid var(--border-hairline)',
+                            }}
+                        >
+                            {message.usedModel}
+                        </span>
+                    )}
+                </div>
+
+                {!message.isError && (
+                    <div className="flex items-center gap-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-within:opacity-100 transition-opacity duration-150">
+                        <button
+                            type="button"
+                            onClick={handleCopy}
+                            className="press inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px]"
+                            style={{
+                                background: 'var(--bg-subtle)',
+                                border: '1px solid var(--border-hairline)',
+                                color: 'var(--text-secondary)',
+                            }}
+                            title="Copy response"
+                        >
+                            {copied ? <Check size={11} style={{ color: 'var(--go)' }} /> : <Copy size={11} />}
+                            <span>{copied ? 'Copied' : 'Copy'}</span>
+                        </button>
+                        {onEnterLive && (
+                            <button
+                                type="button"
+                                onClick={onEnterLive}
+                                className="press inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px]"
+                                style={{
+                                    background: 'var(--accent-soft)',
+                                    border: '1px solid var(--accent-border)',
+                                    color: 'var(--accent)',
+                                }}
+                                title="Continue briefing in Live Voice"
+                            >
+                                <Mic size={11} />
+                                <span>Voice</span>
+                            </button>
+                        )}
+                    </div>
+                )}
+            </div>
+        </div>
+    );
+}
+
 /**
- * Shared Chat conversation surface used by BOTH `ChatDrawer` (map side drawer)
- * and `pages/Chat.jsx` (standalone `/chat` route) so streaming, Stop controls,
- * Wake-AI gating, and prompts never drift across surfaces.
+ * Shared SkyPilot v12 Chat Co-Pilot surface (`affectUI` ergonomics).
+ * Used by BOTH `ChatDrawer` (map side drawer) and `/chat` (`ChatPage` / `Chat`).
  */
 export default function ChatPanel({
     variant = 'drawer', // 'drawer' | 'page'
-    messages,
-    loading,
-    thinkingStep,
-    input,
+    messages = [],
+    loading = false,
+    thinkingStep = '',
+    input = '',
     setInput,
     onSend,
+    onRetry = null,
     onStop,
     onClear,
-    hasKey,
+    hasKey = false,
     onOpenSettings,
-    shareLocation,
+    shareLocation = false,
     onToggleLocation,
     locationLoading = false,
     effectiveLocation = null,
     contextSite = null,
+    backLabel = null,
+    onBack = null,
     isMobile = false,
     autoFocus = false,
     // Page-variant optional extras
@@ -51,8 +634,10 @@ export default function ChatPanel({
     liveMode = false,
     liveActive = false,
     onEnterLive = null,
+    onExitLive = null,
     liveStageNode = null,
 }) {
+    const navigate = useNavigate();
     const isPage = variant === 'page';
     const isEmpty = messages.length === 0;
     const messagesEndRef = useRef(null);
@@ -63,324 +648,478 @@ export default function ChatPanel({
     }, [messages, loading]);
 
     useEffect(() => {
-        if (autoFocus) {
-            const t = setTimeout(() => inputRef.current?.focus(), 260);
-            return () => clearTimeout(t);
+        if (autoFocus && !liveMode) {
+            const t = window.setTimeout(() => inputRef.current?.focus(), 220);
+            return () => window.clearTimeout(t);
         }
-    }, [autoFocus]);
+        return undefined;
+    }, [autoFocus, liveMode]);
 
     const handleKeyDown = (e) => {
         if (e.key === 'Enter' && !e.shiftKey) {
             e.preventDefault();
-            onSend();
+            onSend?.();
         }
     };
 
-    const prompts = isPage ? PAGE_PROMPTS : DRAWER_PROMPTS;
+    const handleOpenSpot = (spotId, site) => {
+        navigate(`/spot/${encodeURIComponent(spotId)}`, { state: { site } });
+    };
 
-    // Render full-bleed Gemini Live Muse cockpit when live voice mode is active
-    if (liveMode && liveStageNode) {
+    const prompts = isPage ? PAGE_PROMPTS : DRAWER_PROMPTS;
+    const showModeHeader = Boolean(isPage && onEnterLive);
+
+    // Drawer live voice renders full-bleed inside drawer; page mode keeps the sleek Text | Live Voice segmented toggle above
+    if (liveMode && liveStageNode && !showModeHeader) {
         return liveStageNode;
     }
 
     return (
-        <>
-            {/* Messages viewport */}
-            <div style={{
-                flex: 1,
-                overflowY: 'auto',
-                padding: isPage ? '24px 0' : '24px 20px',
-                display: 'flex',
-                flexDirection: 'column',
-                position: 'relative',
-            }}>
-                {loading && (
-                    <div style={{
-                        position: 'absolute', top: 0, left: 0, right: 0, height: 2,
-                        background: 'var(--color-border-subtle)', overflow: 'hidden', zIndex: 10,
-                    }}>
-                        <div style={{
-                            position: 'absolute', top: 0, left: 0, height: '100%', width: '35%',
-                            background: 'linear-gradient(90deg, transparent, var(--color-sky), rgba(0,200,255,0.5), transparent)',
-                            animation: 'shimmer-slide 1.6s ease-in-out infinite',
-                        }} />
-                    </div>
-                )}
-
-                {!hasKey && (
-                    <div style={{
-                        position: 'absolute', inset: 0,
-                        background: 'var(--color-surface-overlay)', backdropFilter: 'blur(12px)',
-                        display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
-                        zIndex: 100, padding: 30, textAlign: 'center',
-                    }}>
-                        <div style={{
-                            width: 64, height: 64, borderRadius: 20, marginBottom: 20,
-                            background: 'linear-gradient(145deg, var(--color-hero-icon-from), var(--color-hero-icon-to))',
-                            border: '1px solid var(--color-border-glow)',
-                            display: 'flex', alignItems: 'center', justifyContent: 'center',
-                            boxShadow: '0 8px 40px rgba(0,200,255,0.2)',
-                            animation: 'float-gentle 5s ease-in-out infinite',
-                        }}>
-                            <Sparkles size={32} color="var(--color-sky)" strokeWidth={1.8} />
+        <div
+            className={`flex flex-col flex-1 min-h-0 relative ${
+                isPage ? 'max-w-[980px] w-full mx-auto px-3 sm:px-5 pt-3 pb-4 gap-3' : ''
+            }`}
+        >
+            {/* v12 Page Header with Optional Back-to-Spot Pill + Framer Motion `layoutId` Text | Live Voice Segmented Toggle */}
+            {showModeHeader && (
+                <div className="w-full flex flex-wrap items-center justify-between gap-3 shrink-0">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                        {onBack && backLabel && (
+                            <button
+                                type="button"
+                                onClick={onBack}
+                                className="press sp-elevated inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-medium shrink-0"
+                                style={{ color: 'var(--text-primary)' }}
+                            >
+                                <ArrowLeft size={13} style={{ color: 'var(--accent)' }} />
+                                <span className="truncate max-w-[160px] sm:max-w-[220px]">
+                                    Back to {backLabel}
+                                </span>
+                            </button>
+                        )}
+                        <SkyPilotLogo size={36} />
+                        <div className="min-w-0">
+                            <h1 className="text-base sm:text-lg font-semibold font-display truncate">
+                                SkyPilot AI Co-Pilot
+                            </h1>
+                            <div className="text-xs truncate" style={{ color: 'var(--text-secondary)' }}>
+                                {contextSite?.name
+                                    ? `Briefing ${contextSite.name} · Tool traces & Live Voice`
+                                    : 'Live telemetry traces, Flight Cards & 60 FPS Live Voice'}
+                            </div>
                         </div>
-                        <h3 style={{ fontFamily: 'var(--font-heading)', fontSize: '1.4rem', fontWeight: 800, color: 'var(--color-text-heading)', margin: '0 0 12px 0' }}>
-                            Wake SkyPilot
-                        </h3>
-                        <p style={{ fontSize: '0.9rem', color: 'var(--color-text-muted)', lineHeight: 1.6, marginBottom: 26, maxWidth: 320 }}>
-                            Connect a Cloud API key (Gemini offers a free tier) or choose free Local Browser AI to unlock live streaming flight advice.
-                        </p>
-                        <button
-                            type="button"
-                            onClick={onOpenSettings}
-                            style={{
-                                padding: '14px 24px', borderRadius: 100, border: 'none',
-                                background: 'var(--color-sky-gradient)', color: '#fff',
-                                fontSize: '0.95rem', fontWeight: 700, cursor: 'pointer',
-                                display: 'flex', alignItems: 'center', gap: 8,
-                                boxShadow: '0 6px 20px rgba(0,200,255,0.3)',
-                            }}
-                        >
-                            <Key size={16} /> Open AI Model Studio
-                        </button>
                     </div>
-                )}
 
-                <div style={isPage ? { maxWidth: 760, width: '100%', margin: '0 auto', padding: '0 16px', flex: 1, display: 'flex', flexDirection: 'column' } : { flex: 1, display: 'flex', flexDirection: 'column' }}>
-                    {isEmpty ? (
-                        <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', animation: 'fade-up 0.5s ease', paddingTop: isPage ? 20 : 0 }}>
-                            <div style={{
-                                width: isPage ? 72 : 60, height: isPage ? 72 : 60, borderRadius: isPage ? 22 : 18, marginBottom: isPage ? 24 : 18,
-                                background: 'linear-gradient(145deg, var(--color-hero-icon-from), var(--color-hero-icon-to))',
-                                border: '1px solid var(--color-border-glow)',
-                                display: 'flex', alignItems: 'center', justifyContent: 'center',
-                                boxShadow: '0 8px 40px rgba(0,200,255,0.2)',
-                                animation: 'float-gentle 5s ease-in-out infinite',
-                            }}>
-                                <Wind size={isPage ? 34 : 28} color="var(--color-sky)" strokeWidth={1.8} />
-                            </div>
-                            <div style={{
-                                fontFamily: 'var(--font-heading)', fontWeight: 800,
-                                fontSize: isPage ? 'clamp(1.6rem, 5vw, 2.1rem)' : '1.25rem',
-                                color: 'var(--color-text-heading)', marginBottom: 8, textAlign: 'center',
-                            }}>
-                                {contextSite ? `Flying at ${contextSite.name}` : isPage ? 'Your AI Flight Advisor' : 'SkyPilot AI'}
-                            </div>
-                            <p style={{
-                                fontSize: isPage ? '0.94rem' : '0.82rem', color: 'var(--color-text-muted)',
-                                textAlign: 'center', marginBottom: onEnterLive ? 16 : (isPage ? 32 : 24), lineHeight: 1.6, maxWidth: isPage ? 420 : 340,
-                            }}>
-                                {contextSite
-                                    ? 'Ask me about conditions, kiting, best windows, wind shear, thermals, or safety at this site.'
-                                    : 'Ask me about flying conditions, nearby sites, wind at altitude, or the best time to fly.'}
-                            </p>
-                            {onEnterLive && (
+                    <div
+                        role="tablist"
+                        aria-label="Co-pilot mode"
+                        className="relative inline-flex items-center p-[3px] rounded-xl"
+                        style={{
+                            background: 'var(--bg-subtle)',
+                            border: '1px solid var(--border-hairline)',
+                        }}
+                    >
+                        {[
+                            { id: 'text', label: 'Text Co-Pilot', icon: MessageSquare, active: !liveMode },
+                            { id: 'voice', label: 'Live Voice', icon: Mic, active: liveMode },
+                        ].map((tab) => {
+                            const Icon = tab.icon;
+                            return (
                                 <button
+                                    key={tab.id}
                                     type="button"
-                                    className="live-hero-cta"
-                                    onClick={onEnterLive}
-                                >
-                                    <AudioLines size={16} />
-                                    <span>Talk Live with SkyPilot</span>
-                                </button>
-                            )}
-                            <div className={isPage ? 'prompt-chip-grid' : undefined} style={isPage ? { width: '100%', maxWidth: 520 } : { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-                                {prompts.map((p) => (
-                                    <button
-                                        key={p.text}
-                                        type="button"
-                                        onClick={() => { setInput(p.text); inputRef.current?.focus(); }}
-                                        style={{
-                                            background: 'var(--color-glass-subtle-bg)', border: '1px solid var(--color-border-subtle)',
-                                            borderRadius: 12, padding: '10px 12px',
-                                            display: 'flex', flexDirection: isPage ? 'row' : 'column', alignItems: isPage ? 'center' : 'flex-start', gap: isPage ? 10 : 5,
-                                            cursor: 'pointer', textAlign: 'left', transition: 'all 0.2s ease',
-                                        }}
-                                    >
-                                        <span style={{ fontSize: '1.05rem', flexShrink: 0 }}>{p.icon}</span>
-                                        <div>
-                                            <div style={{ fontSize: isPage ? '0.82rem' : '0.75rem', color: 'var(--color-text-secondary)', fontWeight: 500, lineHeight: 1.3 }}>{p.text}</div>
-                                            {p.category && <div style={{ fontSize: '0.68rem', color: 'var(--color-text-dim)', marginTop: 2 }}>{p.category}</div>}
-                                        </div>
-                                    </button>
-                                ))}
-                            </div>
-                        </div>
-                    ) : (
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: isPage ? 20 : 16 }}>
-                            {messages.map((msg, i) => <ChatMessage key={msg.id || i} message={msg} />)}
-                            {loading && <ThinkingIndicator step={thinkingStep} />}
-                            <div ref={messagesEndRef} />
-                        </div>
-                    )}
-                </div>
-            </div>
-
-            {/* Composer bar */}
-            <div style={{
-                padding: isPage ? '14px 16px' : '12px 16px',
-                borderTop: '1px solid var(--color-border-subtle)',
-                flexShrink: 0,
-                background: isPage ? 'var(--color-surface-overlay)' : 'transparent',
-                backdropFilter: isPage ? 'blur(24px)' : 'none',
-                paddingBottom: (isMobile || isPage) ? 'max(12px, env(safe-area-inset-bottom))' : '12px',
-                opacity: hasKey ? 1 : 0.4,
-                pointerEvents: hasKey ? 'auto' : 'none',
-                filter: hasKey ? 'none' : 'grayscale(100%)',
-            }}>
-                <div style={isPage ? { maxWidth: 760, margin: '0 auto' } : undefined}>
-                    <div style={{ display: 'flex', gap: 8, marginBottom: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-                        <button
-                            type="button"
-                            onClick={onToggleLocation}
-                            style={{
-                                display: 'flex', alignItems: 'center', gap: 6,
-                                padding: '4px 10px', borderRadius: 100,
-                                background: shareLocation && effectiveLocation ? 'var(--color-sky-dim)' : 'var(--color-surface-3)',
-                                border: `1px solid ${shareLocation && effectiveLocation ? 'var(--color-border-glow)' : 'var(--color-border-base)'}`,
-                                color: shareLocation && effectiveLocation ? 'var(--color-sky)' : 'var(--color-text-dim)',
-                                fontSize: '0.73rem', cursor: 'pointer', fontWeight: 500, transition: 'all 0.2s ease',
-                            }}
-                        >
-                            {locationLoading
-                                ? <div style={{ width: 11, height: 11, border: '2px solid var(--color-sky)', borderTopColor: 'transparent', borderRadius: '50%', animation: 'spin 0.8s linear infinite' }} />
-                                : <LocateFixed size={11} />}
-                            {effectiveLocation && shareLocation
-                                ? contextSite
-                                    ? `📍 ${contextSite.name}`
-                                    : `${effectiveLocation.lat.toFixed(3)}, ${effectiveLocation.lng.toFixed(3)}`
-                                : 'Share location with AI'}
-                        </button>
-
-                        {isPage && messages.length > 0 && onClear && (
-                            <button
-                                type="button"
-                                onClick={onClear}
-                                style={{
-                                    display: 'flex', alignItems: 'center', gap: 5,
-                                    padding: '4px 10px', borderRadius: 100,
-                                    background: 'transparent', border: '1px solid var(--color-border-base)',
-                                    color: 'var(--color-text-dim)', fontSize: '0.73rem', cursor: 'pointer',
-                                }}
-                            >
-                                <Trash2 size={11} /> Clear
-                            </button>
-                        )}
-
-                        {isPage && onOpenProfile && (
-                            <button
-                                type="button"
-                                onClick={onOpenProfile}
-                                style={{
-                                    display: 'flex', alignItems: 'center', gap: 5,
-                                    padding: '4px 10px', borderRadius: 100,
-                                    background: hasProfile ? 'var(--color-surface-3)' : 'transparent',
-                                    border: `1px solid ${hasProfile ? 'var(--color-border-base)' : 'var(--color-border-subtle)'}`,
-                                    color: hasProfile ? 'var(--color-text-secondary)' : 'var(--color-text-dim)',
-                                    fontSize: '0.73rem', cursor: 'pointer',
-                                }}
-                            >
-                                <User size={11} />
-                                {hasProfile ? profileSummary : 'Set Pilot Profile'}
-                            </button>
-                        )}
-
-                        {isPage && activeEngineLabel && (
-                            <button
-                                type="button"
-                                onClick={onOpenSettings}
-                                style={{
-                                    marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 5,
-                                    fontSize: '0.7rem', color: 'var(--color-text-dim)',
-                                    background: 'transparent', border: 'none', cursor: 'pointer', padding: '2px 6px',
-                                }}
-                            >
-                                <Sparkles size={10} /> Powered by {activeEngineLabel}
-                            </button>
-                        )}
-                    </div>
-
-                    <div style={{ display: 'flex', gap: 8, alignItems: 'flex-end' }}>
-                        <textarea
-                            ref={inputRef}
-                            value={input}
-                            onChange={(e) => setInput(e.target.value)}
-                            onKeyDown={handleKeyDown}
-                            placeholder="Ask about conditions, sites, or weather..."
-                            rows={1}
-                            style={{
-                                flex: 1, background: 'var(--color-input-bg)',
-                                border: '1px solid var(--color-border-base)',
-                                borderRadius: 13, padding: '11px 14px',
-                                color: 'var(--color-text-primary)', fontFamily: 'var(--font-body)', fontSize: '0.88rem',
-                                resize: 'none', outline: 'none', lineHeight: 1.5,
-                                maxHeight: 100, overflowY: 'auto', transition: 'border-color 0.2s ease',
-                            }}
-                        />
-                        {loading ? (
-                            <button
-                                type="button"
-                                onClick={onStop}
-                                title="Stop streaming"
-                                aria-label="Stop streaming"
-                                style={{
-                                    width: 42, height: 42, borderRadius: 11,
-                                    border: '1px solid var(--color-rating-nogo-border)',
-                                    background: 'var(--color-rating-nogo-bg)',
-                                    color: 'var(--color-no-go)',
-                                    cursor: 'pointer',
-                                    display: 'flex', alignItems: 'center', justifyContent: 'center',
-                                    flexShrink: 0,
-                                }}
-                            >
-                                <Square size={14} fill="currentColor" />
-                            </button>
-                        ) : (
-                            <>
-                                {onEnterLive && (
-                                    <button
-                                        type="button"
-                                        onClick={onEnterLive}
-                                        title="Switch to SkyPilot Live Voice"
-                                        aria-label="Start SkyPilot Live Voice"
-                                        style={{
-                                            width: 42, height: 42, borderRadius: 11,
-                                            border: `1px solid ${liveActive ? 'var(--color-rating-go-border)' : 'var(--color-border-glow)'}`,
-                                            background: liveActive ? 'var(--color-rating-go-bg)' : 'var(--color-sky-dim)',
-                                            color: liveActive ? 'var(--color-go)' : 'var(--color-sky)',
-                                            cursor: 'pointer',
-                                            display: 'flex', alignItems: 'center', justifyContent: 'center',
-                                            flexShrink: 0,
-                                            transition: 'all 0.18s ease',
-                                        }}
-                                    >
-                                        <AudioLines size={17} />
-                                    </button>
-                                )}
-                                <button
-                                    type="button"
-                                    onClick={onSend}
-                                    disabled={!input.trim()}
+                                    role="tab"
+                                    aria-selected={tab.active}
+                                    onClick={() => {
+                                        if (tab.id === 'voice') onEnterLive?.();
+                                        else onExitLive?.();
+                                    }}
+                                    className="press relative z-10 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[9px] text-xs whitespace-nowrap"
                                     style={{
-                                        width: 42, height: 42, borderRadius: 11, border: 'none',
-                                        background: input.trim() ? 'var(--color-sky-gradient)' : 'var(--color-surface-3)',
-                                        color: input.trim() ? '#fff' : 'var(--color-text-dim)',
-                                        cursor: input.trim() ? 'pointer' : 'not-allowed',
-                                        display: 'flex', alignItems: 'center', justifyContent: 'center',
-                                        flexShrink: 0,
-                                        boxShadow: input.trim() ? '0 3px 14px rgba(0,200,255,0.3)' : 'none',
+                                        color: tab.active ? 'var(--text-primary)' : 'var(--text-secondary)',
+                                        fontWeight: tab.active ? 600 : 500,
                                     }}
                                 >
-                                    <Send size={16} />
+                                    {tab.active && (
+                                        <motion.span
+                                            layoutId="chat-mode-segmented-pill"
+                                            transition={{ type: 'spring', stiffness: 420, damping: 32, mass: 0.8 }}
+                                            className="absolute inset-0 rounded-[9px] -z-10"
+                                            style={{
+                                                background: 'var(--bg-surface)',
+                                                border: '1px solid var(--border-hairline)',
+                                                boxShadow: '0 2px 6px rgba(0, 0, 0, 0.14)',
+                                            }}
+                                        />
+                                    )}
+                                    <Icon size={13} style={{ color: tab.active ? 'var(--accent)' : 'currentColor' }} />
+                                    <span>{tab.label}</span>
+                                    {tab.id === 'voice' && liveActive && (
+                                        <span
+                                            className="w-1.5 h-1.5 rounded-full live-dot"
+                                            style={{ background: 'var(--go)' }}
+                                        />
+                                    )}
                                 </button>
-                            </>
-                        )}
+                            );
+                        })}
                     </div>
-                    <p style={{ fontSize: '0.65rem', color: 'var(--color-text-faint)', marginTop: 7, textAlign: 'center' }}>
-                        Enter to send · Shift+Enter for new line
-                    </p>
                 </div>
-            </div>
-        </>
+            )}
+
+            {/* Page-variant Live Voice Stage mounted seamlessly inside bounded cockpit card */}
+            {liveMode && liveStageNode ? (
+                <div className="flex-1 min-h-0 sp-card rounded-2xl overflow-hidden flex flex-col">
+                    {liveStageNode}
+                </div>
+            ) : (
+                <div
+                    className={`flex flex-col flex-1 min-h-0 relative ${
+                        isPage ? 'sp-card rounded-2xl overflow-hidden' : ''
+                    }`}
+                >
+                    {/* Subtle Top Context Strip inside Page Cockpit Card */}
+                    {isPage && (
+                        <div
+                            className="shrink-0 px-4 py-2 border-b flex flex-wrap items-center justify-between gap-2 text-xs"
+                            style={{
+                                borderColor: 'var(--border-hairline)',
+                                background: 'var(--bg-elevated)',
+                            }}
+                        >
+                            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 min-w-0">
+                                <span
+                                    className="inline-flex items-center gap-1.5 font-medium truncate"
+                                    style={{ color: 'var(--text-primary)' }}
+                                >
+                                    <span
+                                        className="w-1.5 h-1.5 rounded-full shrink-0"
+                                        style={{ background: loading ? 'var(--accent)' : 'var(--go)' }}
+                                    />
+                                    <span className="truncate max-w-[200px] sm:max-w-[260px]">
+                                        {contextSite?.name
+                                            ? contextSite.name
+                                            : effectiveLocation && shareLocation
+                                                ? `${effectiveLocation.lat.toFixed(2)}, ${effectiveLocation.lng.toFixed(2)}`
+                                                : 'SF Bay Area'}
+                                    </span>
+                                </span>
+
+                                <span style={{ color: 'var(--border-strong)' }}>·</span>
+
+                                <button
+                                    type="button"
+                                    onClick={onOpenProfile || onOpenSettings}
+                                    className="press font-mono-tab text-[11.5px] hover:underline truncate max-w-[180px]"
+                                    style={{ color: 'var(--text-secondary)' }}
+                                >
+                                    {hasProfile ? profileSummary : 'P3 · EN-B'}
+                                </button>
+
+                                <span className="hidden sm:inline" style={{ color: 'var(--border-strong)' }}>·</span>
+
+                                <button
+                                    type="button"
+                                    onClick={onOpenSettings}
+                                    className="press hidden sm:inline-flex items-center gap-1 font-mono-tab text-[11px]"
+                                    style={{ color: 'var(--text-muted)' }}
+                                >
+                                    <Sparkles size={10} style={{ color: 'var(--accent)' }} />
+                                    <span>{activeEngineLabel || 'Auto-routed AI'}</span>
+                                </button>
+                            </div>
+
+                            {messages.length > 0 && onClear && (
+                                <button
+                                    type="button"
+                                    onClick={onClear}
+                                    className="press inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium shrink-0"
+                                    style={{
+                                        background: 'var(--bg-surface)',
+                                        border: '1px solid var(--border-hairline)',
+                                        color: 'var(--text-secondary)',
+                                    }}
+                                >
+                                    <Trash2 size={11} />
+                                    <span>Clear thread</span>
+                                </button>
+                            )}
+                        </div>
+                    )}
+
+                    {/* Messages Viewport */}
+                    <div
+                        className={`flex-1 overflow-y-auto relative ${isPage ? 'px-4 sm:px-6 py-5' : 'px-4 py-5'}`}
+                    >
+                        {loading && (
+                            <div
+                                className="absolute top-0 left-0 right-0 h-[2px] overflow-hidden z-10"
+                                style={{ background: 'var(--border-hairline)' }}
+                            >
+                                <div
+                                    style={{
+                                        position: 'absolute',
+                                        top: 0,
+                                        left: 0,
+                                        height: '100%',
+                                        width: '35%',
+                                        background: 'var(--ai-grad)',
+                                        animation: 'shimmer-slide 1.4s ease-in-out infinite',
+                                    }}
+                                />
+                            </div>
+                        )}
+
+                        {!hasKey && (
+                            <div
+                                className="absolute inset-0 z-30 flex flex-col items-center justify-center p-6 text-center"
+                                style={{
+                                    background: 'var(--bg-glass)',
+                                    backdropFilter: 'blur(14px)',
+                                    WebkitBackdropFilter: 'blur(14px)',
+                                }}
+                            >
+                                <div className="w-14 h-14 rounded-2xl mb-4 flex items-center justify-center badge-accent">
+                                    <Sparkles size={26} />
+                                </div>
+                                <h3 className="font-display text-xl font-semibold mb-2">
+                                    Wake SkyPilot AI
+                                </h3>
+                                <p
+                                    className="text-sm leading-relaxed mb-6 max-w-xs"
+                                    style={{ color: 'var(--text-secondary)' }}
+                                >
+                                    Connect a free Gemini key, bring your own Claude/GPT/Grok key, or activate Chrome Gemini Nano.
+                                </p>
+                                <button
+                                    type="button"
+                                    onClick={onOpenSettings}
+                                    className="press inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-semibold"
+                                    style={{
+                                        background: 'var(--accent-solid)',
+                                        color: '#ffffff',
+                                    }}
+                                >
+                                    <Key size={15} />
+                                    <span>Open AI Settings</span>
+                                </button>
+                            </div>
+                        )}
+
+                        <div className="flex flex-col flex-1 min-h-full w-full">
+                            {isEmpty ? (
+                                <div className="flex-1 flex flex-col items-center justify-center py-6 screen-enter">
+                                    <div className="mb-4">
+                                        <SkyPilotLogo size={56} animated />
+                                    </div>
+                                    <div className="font-display font-semibold text-xl sm:text-2xl text-center mb-1.5">
+                                        {contextSite
+                                            ? `Flying at ${contextSite.name}`
+                                            : isPage
+                                                ? 'Your AI Flight Advisor'
+                                                : 'SkyPilot AI'}
+                                    </div>
+                                    <p
+                                        className="text-xs sm:text-sm text-center max-w-md mb-5 leading-relaxed"
+                                        style={{ color: 'var(--text-secondary)' }}
+                                    >
+                                        {contextSite
+                                            ? 'Ask about launch alignment, kiting windows, vertical shear, thermals, or safer nearby sites.'
+                                            : 'Ask about flyable windows, multi-model consensus, vertical wind shear, or live METAR deltas.'}
+                                    </p>
+
+                                    {onEnterLive && (
+                                        <button
+                                            type="button"
+                                            className="press ai-pill-brand inline-flex items-center gap-2 px-4 py-2.5 rounded-full text-xs font-semibold mb-5 shadow-md"
+                                            onClick={onEnterLive}
+                                        >
+                                            <AudioLines size={15} />
+                                            <span>Talk Live with SkyPilot</span>
+                                        </button>
+                                    )}
+
+                                    <div
+                                        className={`grid gap-2 w-full ${
+                                            isPage ? 'grid-cols-1 sm:grid-cols-2 max-w-xl' : 'grid-cols-2'
+                                        }`}
+                                    >
+                                        {prompts.map((p) => (
+                                            <button
+                                                key={p.text}
+                                                type="button"
+                                                onClick={() => {
+                                                    setInput?.(p.text);
+                                                    inputRef.current?.focus();
+                                                }}
+                                                className="press sp-elevated sp-card-hover rounded-xl px-3 py-2.5 flex items-center gap-2.5 text-left"
+                                            >
+                                                <span className="text-base shrink-0">{p.icon}</span>
+                                                <div className="min-w-0">
+                                                    <div
+                                                        className="text-xs font-medium leading-snug"
+                                                        style={{ color: 'var(--text-primary)' }}
+                                                    >
+                                                        {p.text}
+                                                    </div>
+                                                    {p.category && (
+                                                        <div
+                                                            className="text-[10.5px] mt-0.5"
+                                                            style={{ color: 'var(--text-muted)' }}
+                                                        >
+                                                            {p.category}
+                                                        </div>
+                                                    )}
+                                                </div>
+                                            </button>
+                                        ))}
+                                    </div>
+                                </div>
+                            ) : (
+                                <div className="flex flex-col gap-4 pb-2">
+                                    {messages.map((msg, i) => (
+                                        <AffectMessageItem
+                                            key={msg.id || i}
+                                            message={msg}
+                                            onOpenSpot={handleOpenSpot}
+                                            onEnterLive={onEnterLive}
+                                            onRetry={onRetry}
+                                        />
+                                    ))}
+                                    {loading && <LiveThinkingPill step={thinkingStep} />}
+                                    <div ref={messagesEndRef} />
+                                </div>
+                            )}
+                        </div>
+                    </div>
+
+                    {/* Calm Mobile-Anti-Zoom Prompt Composer */}
+                    <div
+                        className="shrink-0 border-t px-3.5 sm:px-5 pt-2.5"
+                        style={{
+                            borderColor: 'var(--border-hairline)',
+                            background: isPage ? 'var(--bg-elevated)' : 'var(--bg-surface)',
+                            paddingBottom: isMobile ? 'max(12px, env(safe-area-inset-bottom))' : '12px',
+                            opacity: hasKey ? 1 : 0.45,
+                            pointerEvents: hasKey ? 'auto' : 'none',
+                        }}
+                    >
+                        <div className="w-full">
+                            {/* Context & Utility Chips Row */}
+                            <div className="flex flex-wrap items-center gap-1.5 mb-2">
+                                <button
+                                    type="button"
+                                    onClick={onToggleLocation}
+                                    className="press inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11.5px] font-medium"
+                                    style={{
+                                        background: shareLocation && effectiveLocation ? 'var(--accent-soft)' : 'var(--bg-subtle)',
+                                        border: `1px solid ${shareLocation && effectiveLocation ? 'var(--accent-border)' : 'var(--border-hairline)'}`,
+                                        color: shareLocation && effectiveLocation ? 'var(--accent)' : 'var(--text-secondary)',
+                                    }}
+                                >
+                                    {locationLoading ? (
+                                        <Loader2 size={11} className="animate-spin" />
+                                    ) : (
+                                        <LocateFixed size={11} />
+                                    )}
+                                    <span>
+                                        {effectiveLocation && shareLocation
+                                            ? contextSite
+                                                ? contextSite.name
+                                                : `${effectiveLocation.lat.toFixed(3)}, ${effectiveLocation.lng.toFixed(3)}`
+                                            : 'Share location'}
+                                    </span>
+                                </button>
+
+                                {!isPage && messages.length > 0 && onClear && (
+                                    <button
+                                        type="button"
+                                        onClick={onClear}
+                                        className="press inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11.5px]"
+                                        style={{
+                                            background: 'transparent',
+                                            border: '1px solid var(--border-hairline)',
+                                            color: 'var(--text-muted)',
+                                        }}
+                                    >
+                                        <Trash2 size={11} />
+                                        <span>Clear</span>
+                                    </button>
+                                )}
+
+                                {isPage && (
+                                    <span
+                                        className="ml-auto hidden sm:inline text-[11px] font-mono-tab"
+                                        style={{ color: 'var(--text-muted)' }}
+                                    >
+                                        Enter to send · Shift+Enter newline
+                                    </span>
+                                )}
+                            </div>
+
+                            {/* Input + Action Buttons */}
+                            <div className="flex items-end gap-2">
+                                <textarea
+                                    ref={inputRef}
+                                    value={input}
+                                    onChange={(e) => setInput?.(e.target.value)}
+                                    onKeyDown={handleKeyDown}
+                                    placeholder="Ask about conditions, sites, or weather..."
+                                    rows={1}
+                                    className="flex-1 rounded-xl px-3.5 py-2.5 text-[16px] sm:text-[14px] leading-snug outline-none resize-none max-h-28 overflow-y-auto"
+                                    style={{
+                                        background: 'var(--bg-surface)',
+                                        border: '1px solid var(--border-hairline)',
+                                        color: 'var(--text-primary)',
+                                        fontFamily: 'var(--font-body)',
+                                    }}
+                                />
+
+                                {loading ? (
+                                    <button
+                                        type="button"
+                                        onClick={onStop}
+                                        title="Stop streaming"
+                                        aria-label="Stop streaming"
+                                        className="press w-10 h-10 rounded-xl shrink-0 flex items-center justify-center badge-nogo"
+                                    >
+                                        <Square size={14} fill="currentColor" />
+                                    </button>
+                                ) : (
+                                    <>
+                                        {onEnterLive && (
+                                            <button
+                                                type="button"
+                                                onClick={onEnterLive}
+                                                title="Switch to SkyPilot Live Voice"
+                                                aria-label="Start SkyPilot Live Voice"
+                                                className={`press w-10 h-10 rounded-xl shrink-0 flex items-center justify-center ${
+                                                    liveActive ? 'badge-go' : 'badge-accent'
+                                                }`}
+                                            >
+                                                <AudioLines size={17} />
+                                            </button>
+                                        )}
+                                        <button
+                                            type="button"
+                                            onClick={onSend}
+                                            disabled={!input.trim()}
+                                            aria-label="Send message"
+                                            className="press w-10 h-10 rounded-xl shrink-0 flex items-center justify-center disabled:opacity-40 disabled:cursor-not-allowed"
+                                            style={{
+                                                background: input.trim() ? 'var(--accent-solid)' : 'var(--bg-subtle)',
+                                                color: input.trim() ? '#ffffff' : 'var(--text-muted)',
+                                            }}
+                                        >
+                                            <Send size={15} />
+                                        </button>
+                                    </>
+                                )}
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            )}
+        </div>
     );
 }

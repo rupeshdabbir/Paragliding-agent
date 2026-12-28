@@ -10,6 +10,7 @@ export default function RadiusFilterControl({
     counts,
     onClose,
     variant = 'popover', // 'popover' | 'modal'
+    placement = 'bottom', // 'bottom' | 'top' (for popover direction)
 }) {
     const isModal = variant === 'modal';
 
@@ -97,7 +98,13 @@ export default function RadiusFilterControl({
     }
 
     return (
-        <div style={{ position: 'absolute', top: 48, right: 0, zIndex: 10000 }}>
+        <div
+            style={
+                placement === 'top'
+                    ? { position: 'absolute', bottom: 48, right: 0, zIndex: 10000 }
+                    : { position: 'absolute', top: 48, right: 0, zIndex: 10000 }
+            }
+        >
             {inner}
         </div>
     );

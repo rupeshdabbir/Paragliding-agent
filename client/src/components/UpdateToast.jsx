@@ -1,92 +1,154 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { Toaster, toast } from 'sonner';
 import { RefreshCw, X, ArrowUpCircle } from 'lucide-react';
 
-export default function UpdateToast({ needRefresh, updateServiceWorker }) {
-    const [dismissed, setDismissed] = useState(false);
+const UPDATE_TOAST_ID = 'skypilot-pwa-update';
 
-    if (!needRefresh || dismissed) return null;
+let registeredUpdateChecker = null;
+
+/**
+ * Called by `main.jsx` when the PWA ServiceWorkerRegistration is available.
+ */
+export function registerUpdateChecker(checkerFn) {
+    registeredUpdateChecker = typeof checkerFn === 'function' ? checkerFn : null;
+}
+
+/**
+ * Trigger a manual PWA update check (e.g. from Settings → Display & Updates).
+ * Returns `{ status: 'checked' | 'unsupported' | 'error', hasWaiting?: boolean }`.
+ */
+export async function checkForPwaUpdate({ showFeedback = true } = {}) {
+    if (!registeredUpdateChecker) {
+        if (showFeedback) {
+            toast('SkyPilot is running the latest build.', {
+                description: 'Live PWA updates activate automatically in production builds.',
+            });
+        }
+        return { status: 'unsupported' };
+    }
+
+    const result = await registeredUpdateChecker();
+    if (showFeedback) {
+        if (result?.status === 'error') {
+            toast.error('Could not reach update server', {
+                description: 'Check your connection and try again.',
+            });
+        } else if (!result?.hasWaiting) {
+            toast.success('SkyPilot is up to date', {
+                description: 'Automatic checks also run on tab focus, wake, and every 3 min.',
+            });
+        }
+    }
+    return result;
+}
+
+export { toast };
+
+function useDocumentTheme() {
+    const [theme, setTheme] = useState(
+        () => document.documentElement.getAttribute('data-theme') || 'dark'
+    );
+
+    useEffect(() => {
+        const root = document.documentElement;
+        const sync = () => setTheme(root.getAttribute('data-theme') || 'dark');
+        sync();
+        const observer = new MutationObserver(sync);
+        observer.observe(root, { attributes: true, attributeFilter: ['data-theme'] });
+        return () => observer.disconnect();
+    }, []);
+
+    return theme;
+}
+
+export default function UpdateToast({ needRefresh, updateServiceWorker }) {
+    const theme = useDocumentTheme();
+
+    useEffect(() => {
+        if (!needRefresh) return;
+
+        toast.custom(
+            (t) => (
+                <div
+                    role="status"
+                    aria-live="polite"
+                    className="sp-glass flex items-center gap-3 rounded-2xl p-3.5 text-xs w-[min(360px,calc(100vw-32px))]"
+                    style={{
+                        borderColor: 'var(--accent-border)',
+                        color: 'var(--text-primary)',
+                    }}
+                >
+                    <div
+                        className="w-9 h-9 rounded-xl shrink-0 flex items-center justify-center badge-accent"
+                        aria-hidden="true"
+                    >
+                        <ArrowUpCircle size={18} strokeWidth={2.2} />
+                    </div>
+
+                    <div className="flex-1 min-w-0">
+                        <div className="font-semibold font-display text-[13px] leading-tight">
+                            SkyPilot Update Ready
+                        </div>
+                        <div
+                            className="text-[11.5px] mt-0.5 leading-snug"
+                            style={{ color: 'var(--text-secondary)' }}
+                        >
+                            Detected live — tap to load the latest build.
+                        </div>
+                    </div>
+
+                    <button
+                        type="button"
+                        onClick={() => {
+                            toast.dismiss(t);
+                            updateServiceWorker(true);
+                        }}
+                        className="press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold shrink-0"
+                        style={{
+                            background: 'var(--accent-solid)',
+                            color: '#ffffff',
+                        }}
+                    >
+                        <RefreshCw size={12} strokeWidth={2.4} />
+                        Update
+                    </button>
+
+                    <button
+                        type="button"
+                        onClick={() => toast.dismiss(t)}
+                        aria-label="Dismiss update notification"
+                        className="press w-7 h-7 rounded-lg shrink-0 flex items-center justify-center"
+                        style={{
+                            background: 'var(--bg-subtle)',
+                            border: '1px solid var(--border-hairline)',
+                            color: 'var(--text-muted)',
+                        }}
+                    >
+                        <X size={13} strokeWidth={2.4} />
+                    </button>
+                </div>
+            ),
+            {
+                id: UPDATE_TOAST_ID,
+                duration: Infinity,
+            }
+        );
+    }, [needRefresh, updateServiceWorker]);
 
     return (
-        <div
-            style={{
-                position: 'fixed',
-                bottom: 24,
-                right: 20,
-                zIndex: 9999,
-                display: 'flex',
-                alignItems: 'center',
-                gap: 12,
-                padding: '12px 16px',
-                background: 'var(--color-surface-overlay)',
-                backdropFilter: 'blur(20px)',
-                WebkitBackdropFilter: 'blur(20px)',
-                border: '1px solid var(--color-border-glow)',
-                borderRadius: 14,
-                boxShadow: '0 8px 32px rgba(0,136,204,0.2), 0 2px 8px rgba(0,0,0,0.4)',
-                maxWidth: 310,
-                animation: 'slide-up-toast 0.3s cubic-bezier(0.34, 1.56, 0.64, 1) forwards',
+        <Toaster
+            position="bottom-right"
+            theme={theme === 'light' ? 'light' : 'dark'}
+            gap={10}
+            toastOptions={{
+                style: {
+                    background: 'var(--bg-surface)',
+                    color: 'var(--text-primary)',
+                    border: '1px solid var(--border-hairline)',
+                    boxShadow: 'var(--shadow-float)',
+                    fontFamily: 'var(--font-body)',
+                },
             }}
-        >
-            {/* Icon */}
-            <div style={{
-                width: 36, height: 36, borderRadius: 10, flexShrink: 0,
-                background: 'var(--color-sky-gradient)',
-                boxShadow: '0 4px 12px var(--color-sky-glow)',
-                display: 'flex', alignItems: 'center', justifyContent: 'center',
-            }}>
-                <ArrowUpCircle size={18} color="#fff" strokeWidth={2.5} />
-            </div>
-
-            {/* Text */}
-            <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{
-                    fontSize: '0.78rem', fontWeight: 700,
-                    color: 'var(--color-text-heading)', marginBottom: 2,
-                }}>
-                    Update Available
-                </div>
-                <div style={{ fontSize: '0.72rem', color: 'var(--color-text-muted)', lineHeight: 1.4 }}>
-                    A new version of SkyPilot is ready.
-                </div>
-            </div>
-
-            {/* Refresh button */}
-            <button
-                onClick={() => updateServiceWorker(true)}
-                title="Update now"
-                style={{
-                    display: 'flex', alignItems: 'center', gap: 5,
-                    padding: '6px 12px', borderRadius: 8, flexShrink: 0,
-                    background: 'var(--color-sky-gradient)',
-                    border: 'none', cursor: 'pointer',
-                    color: '#fff', fontSize: '0.73rem', fontWeight: 700,
-                    boxShadow: '0 2px 8px var(--color-sky-glow)',
-                    transition: 'opacity 0.15s ease',
-                }}
-                onMouseEnter={e => e.currentTarget.style.opacity = '0.85'}
-                onMouseLeave={e => e.currentTarget.style.opacity = '1'}
-            >
-                <RefreshCw size={13} strokeWidth={2.5} />
-                Update
-            </button>
-
-            {/* Dismiss */}
-            <button
-                onClick={() => setDismissed(true)}
-                title="Dismiss"
-                style={{
-                    width: 26, height: 26, borderRadius: '50%', flexShrink: 0,
-                    background: 'var(--color-surface-3)',
-                    border: '1px solid var(--color-border-base)',
-                    color: 'var(--color-text-muted)',
-                    display: 'flex', alignItems: 'center', justifyContent: 'center',
-                    cursor: 'pointer', transition: 'all 0.15s ease',
-                }}
-                onMouseEnter={e => { e.currentTarget.style.background = 'var(--color-glass-subtle-bg)'; e.currentTarget.style.color = 'var(--color-text-primary)'; }}
-                onMouseLeave={e => { e.currentTarget.style.background = 'var(--color-surface-3)'; e.currentTarget.style.color = 'var(--color-text-muted)'; }}
-            >
-                <X size={12} strokeWidth={2.5} />
-            </button>
-        </div>
+        />
     );
 }

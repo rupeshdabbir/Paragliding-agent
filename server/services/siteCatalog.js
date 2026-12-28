@@ -38,6 +38,20 @@ export function hasVerifiedWindDirections(dirs) {
 }
 
 /**
+ * Convert a site ID or site name into a normalized URL-safe slug for shareable `/spot/:id` links.
+ * @param {string | number | null | undefined} value
+ * @returns {string}
+ */
+export function slugifySiteId(value = '') {
+    return String(value || '')
+        .normalize('NFKD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '');
+}
+
+/**
  * Normalize a free-text query or site name into searchable tokens.
  * Strips trailing "ft" from numeric altitude tokens so "Ed Levin 600ft" matches "Ed Levin · 600, CA".
  * @param {string} text
@@ -68,6 +82,10 @@ export function tokenizeQuery(text = '') {
 let INDEXED_CATALOG = [];
 /** @type {Map<string, any>} */
 let SITE_BY_ID = new Map();
+/** @type {Map<string, any>} */
+let SITE_BY_ID_LOWER = new Map();
+/** @type {Map<string, any>} */
+let SITE_BY_SLUG = new Map();
 let CATALOG_META = {
     generatedAt: null,
     attribution: '',
@@ -100,6 +118,8 @@ function buildIndex(rawSites = [], meta = {}) {
     /** @type {IndexedCatalogEntry[]} */
     const entries = [];
     const byId = new Map();
+    const byIdLower = new Map();
+    const bySlug = new Map();
     let windVerifiedCount = 0;
 
     for (const raw of rawSites) {
@@ -107,12 +127,21 @@ function buildIndex(rawSites = [], meta = {}) {
         const windDirectionsKnown = raw.windDirectionsKnown ?? hasVerifiedWindDirections(raw.windDirections);
         if (windDirectionsKnown) windVerifiedCount++;
 
+        const nameSlug = slugifySiteId(raw.name);
+        const canonicalId = raw.id ? String(raw.id) : (nameSlug || `site_${raw.lat.toFixed(4)}_${raw.lng.toFixed(4)}`);
+
         const site = {
             ...raw,
+            id: canonicalId,
             source: raw.source || 'curated',
             windDirectionsKnown,
         };
-        if (site.id) byId.set(site.id, site);
+        byId.set(canonicalId, site);
+        byIdLower.set(canonicalId.toLowerCase(), site);
+
+        const idSlug = slugifySiteId(canonicalId);
+        if (idSlug && !bySlug.has(idSlug)) bySlug.set(idSlug, site);
+        if (nameSlug && !bySlug.has(nameSlug)) bySlug.set(nameSlug, site);
 
         const nameLower = String(site.name).toLowerCase();
         const groupLower = String(site.siteGroup || '').toLowerCase();
@@ -133,6 +162,8 @@ function buildIndex(rawSites = [], meta = {}) {
 
     INDEXED_CATALOG = entries;
     SITE_BY_ID = byId;
+    SITE_BY_ID_LOWER = byIdLower;
+    SITE_BY_SLUG = bySlug;
     CATALOG_META = {
         generatedAt: meta.generatedAt || null,
         attribution: meta.attribution || '',
@@ -183,6 +214,26 @@ export function getCatalogStats() {
 }
 
 /**
+ * O(1) lookup of a launch record in the local catalog by exact `id`, case-insensitive `id`,
+ * or normalized URL slug (e.g. `pgs_37.4567_-121.8567` or `fort-funston`).
+ * @param {string | number | null | undefined} id
+ */
+export function getSiteById(id) {
+    if (id === null || id === undefined) return null;
+    const raw = String(id).trim();
+    if (!raw) return null;
+
+    if (SITE_BY_ID.has(raw)) return SITE_BY_ID.get(raw);
+    const lower = raw.toLowerCase();
+    if (SITE_BY_ID_LOWER.has(lower)) return SITE_BY_ID_LOWER.get(lower);
+
+    const slug = slugifySiteId(raw);
+    if (slug && SITE_BY_SLUG.has(slug)) return SITE_BY_SLUG.get(slug);
+
+    return null;
+}
+
+/**
  * Look up a launch record in the local catalog by exact `id`, or by closest coordinates within `maxDistKm`.
  * @param {string | null | undefined} id
  * @param {number | null | undefined} lat
@@ -190,7 +241,8 @@ export function getCatalogStats() {
  * @param {number} [maxDistKm=0.35]
  */
 export function findCatalogSiteByIdOrCoords(id, lat, lng, maxDistKm = 0.35) {
-    if (id && SITE_BY_ID.has(id)) return SITE_BY_ID.get(id);
+    const byId = getSiteById(id);
+    if (byId) return byId;
     if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
 
     let best = null;

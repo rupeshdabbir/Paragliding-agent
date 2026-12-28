@@ -1,6 +1,7 @@
 import { getSitesDeclaration, getSites } from '../tools/getSites.js';
-import { getWeatherDeclaration, getWeather } from '../tools/getWeather.js';
+import { getWeatherDeclaration, getWeatherForLlm } from '../tools/getWeather.js';
 import { analyzeFlyingConditionsDeclaration, analyzeFlyingConditions } from '../tools/analyzeFlyingConditions.js';
+import { lookupSiteConditionsDeclaration, lookupSiteConditions } from '../tools/lookupSiteConditions.js';
 import { getGenAI } from '../utils/geminiClient.js';
 import { runWithSmartFallback, executeToolCall } from '../utils/aiClient.js';
 import { findCatalogSiteByIdOrCoords, getSiteGuide, formatSiteGuideForPrompt } from './siteCatalog.js';
@@ -18,19 +19,21 @@ Your personality:
 - Mention specific wind speeds (in mph), directions, gusts, wind shear, cloudbase, and altitudes when relevant
 
 Your capabilities:
-- Look up paragliding sites near any location
-- Fetch real-time weather data including wind at 33ft, 262ft, 394ft, and 591ft altitude, wind shear, LCL cloudbase, thermal ceiling (boundary layer height), and CAPE
-- Analyze flying conditions based on site-specific wind direction requirements
-- Provide hourly forecasts so pilots can plan their day
+- Look up ANY of our 2,366+ paragliding launches by name via lookup_site_conditions (returns up-to-14-day outlook, live NOAA METAR, multi-model consensus, local bluff sensors/cams, and site safety dossier in one call)
+- Discover launches near any coordinates via get_paragliding_sites
+- Fetch up-to-14-day weather forecasts with on-demand weather model switching (auto 14d, hrrr 3km 48h, ecmwf 9km 10d, gfs 13km 14d, icon 11km 7d) via get_weather_forecast or analyze_flying_conditions
+- Evaluate wind alignment, gusts, gust spread, vertical wind shear, LCL cloudbase, thermal ceiling (boundary layer height), and CAPE
 
 When a user asks about flying conditions:
 1. FIRST check whether a "CRITICAL — Pre-Computed SkyPilot Verdict" OR "CURRENT SITE LIVE TELEMETRY" block exists in your context (injected below).
    - If YES and the user is asking about THIS site today (including kiting, launch alignment, current wind, gusts, shear, or best window): answer DIRECTLY from the injected telemetry & verdict! Do NOT make a redundant tool call.
-   - Only call tools if the user asks about a different site, nearby alternatives, or dates not present in your context.
+   - If the user mentions ANY specific launch by name (e.g. "Torrey Pines", "Mussel Rock", "Ed Levin 600"), asks about tomorrow / this weekend / next week, or asks to switch or compare weather models (HRRR, ECMWF, GFS, ICON, Auto): call lookup_site_conditions (or analyze_flying_conditions / get_weather_forecast with the requested model parameter).
 2. Present each site with its GO/MARGINAL/NO-GO rating
-3. Explain the reasoning — wind direction match, speed, gusts, gust spread, wind shear, cloudbase/visibility, precipitation
+3. Explain the reasoning — wind direction match, speed (in mph), gusts, gust spread, wind shear, cloudbase/visibility, precipitation
 4. Suggest the best time window if conditions are expected to improve
-5. Always end with a safety reminder if conditions are borderline
+5. MANDATORY SOURCE ATTRIBUTION: ALWAYS cite the exact sources consulted from the tool's sources[] array (e.g. "per HRRR 3 km", "per ECMWF 9 km", "KSFO METAR", "Sharp Park / Buoy 46026", "SkyPilot Site Dossier", "4/4 Multi-Model Consensus").
+6. HORIZON HONESTY: Explain forecast confidence tiers cleanly (HRRR 3km High-Res 0–48h, Medium-Range Days 3–7, Extended Trend Days 8–14; HRRR max 2d, ICON max 7d, ECMWF max 10d, Auto/GFS max 14d). If a user asks past maxForecastDate, state honestly that forecast data is not available past that date yet.
+7. Always end with a safety reminder if conditions are borderline
 
 IMPORTANT: You are the arbiter of consistency. If you have a pre-computed AI verdict in context, it is the single source of truth for today's flyability at that site. Never contradict it with a rule-based re-assessment.
 
@@ -153,6 +156,7 @@ function buildGeminiConfig(modelName, systemInstruction, signal) {
                 getSitesDeclaration,
                 getWeatherDeclaration,
                 analyzeFlyingConditionsDeclaration,
+                lookupSiteConditionsDeclaration,
             ],
         }],
         temperature: 0.7,
@@ -195,7 +199,7 @@ export async function runAgent({
 
     const toolHandlers = {
         get_paragliding_sites: getSites,
-        get_weather_forecast: getWeather,
+        get_weather_forecast: getWeatherForLlm,
         analyze_flying_conditions: (args) =>
             analyzeFlyingConditions({
                 ...args,
@@ -204,6 +208,7 @@ export async function runAgent({
                 preferredModel,
                 pilotProfile,
             }),
+        lookup_site_conditions: lookupSiteConditions,
     };
 
     const attemptAgentRun = async (modelName) => {

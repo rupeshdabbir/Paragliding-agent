@@ -1,38 +1,223 @@
-import { useState, useEffect } from 'react';
-import { Routes, Route, Navigate } from 'react-router-dom';
-import Navbar from './components/Navbar.jsx';
-import Chat from './pages/Chat.jsx';
-import MapView from './pages/MapView.jsx';
-import BriefPage from './pages/BriefPage.jsx';
+import { useState, useEffect, lazy, Suspense } from 'react';
+import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
+import TopCommandDock from './components/TopCommandDock.jsx';
+import CommandPalette from './components/CommandPalette.jsx';
+import SettingsModal from './components/SettingsModal.jsx';
+import PilotProfileModal from './components/PilotProfileModal.jsx';
 import OnboardingStepper from './components/OnboardingStepper.jsx';
+import WhatsNewModal from './components/WhatsNewModal.jsx';
+import CockpitTour from './components/CockpitTour.jsx';
+import SkyPilotLoader from './components/SkyPilotLoader.jsx';
 import ErrorBoundary from './components/ErrorBoundary.jsx';
+import { toast } from './components/UpdateToast.jsx';
+import { Sparkles, ArrowRight, X } from 'lucide-react';
+import { CURRENT_VERSION, getLatestRelease } from '../../shared/changelog.js';
 import { ThemeProvider } from './context/ThemeContext.jsx';
-import { AppConfigProvider } from './context/AppConfigContext.jsx';
-import { hasActiveKey } from './utils/aiHeaders.jsx';
+import { AppConfigProvider, useAppConfig } from './context/AppConfigContext.jsx';
+import {
+    loadMapView,
+    loadDashboardPage,
+    loadBriefPage,
+    loadSpotPage,
+    loadChatPage,
+    loadWelcomePage,
+} from './utils/routePrefetch.js';
 
-export default function App() {
+const MapView = lazy(loadMapView);
+const DashboardPage = lazy(loadDashboardPage);
+const BriefPage = lazy(loadBriefPage);
+const SpotPage = lazy(loadSpotPage);
+const ChatPage = lazy(loadChatPage);
+const WelcomePage = lazy(loadWelcomePage);
+
+function RouteFallback() {
+    return (
+        <div
+            className="min-h-screen w-full flex items-center justify-center pt-20 px-4"
+            style={{ background: 'var(--bg-canvas)', color: 'var(--text-secondary)' }}
+        >
+            <SkyPilotLoader size="md" label="Preparing your flight cockpit…" />
+        </div>
+    );
+}
+
+function HomeRoute() {
+    const location = useLocation();
+    let preferDashboard = false;
+    try {
+        preferDashboard =
+            !location.search &&
+            localStorage.getItem('skypilot_home_view') === 'dashboard';
+    } catch {
+        preferDashboard = false;
+    }
+
+    if (preferDashboard) {
+        return <Navigate to="/dashboard" replace />;
+    }
+
+    return <MapView hideCommandDock />;
+}
+
+function AppShell() {
+    const location = useLocation();
+    const {
+        settingsOpen,
+        closeSettings,
+        profileOpen,
+        closeProfile,
+        hasUnseenChangelog,
+        whatsNewOpen,
+        openWhatsNew,
+        closeWhatsNew,
+        markChangelogSeen,
+        tourOpen,
+        startTour,
+        closeTour,
+    } = useAppConfig();
+
     const [needsOnboarding, setNeedsOnboarding] = useState(false);
 
     useEffect(() => {
-        // If they don't have a key OR haven't accepted the disclaimer, show onboarding
-        const hasAccepted = localStorage.getItem('skypilot_disclaimer_accepted');
-        if (!hasActiveKey() || !hasAccepted) {
-            setNeedsOnboarding(true);
+        try {
+            const hasAccepted = localStorage.getItem('skypilot_disclaimer_accepted');
+            if (!hasAccepted) {
+                setNeedsOnboarding(true);
+            }
+        } catch {
+            // Ignore restricted storage environments
         }
     }, []);
 
+    // Returning users with an unseen release get ONE crisp non-blocking Sonner toast per session
+    useEffect(() => {
+        if (needsOnboarding || !hasUnseenChangelog || location.pathname === '/welcome') return;
+        try {
+            if (localStorage.getItem('skypilot_disclaimer_accepted') !== 'true') return;
+            if (sessionStorage.getItem('skypilot_whats_new_toasted') === CURRENT_VERSION) return;
+            sessionStorage.setItem('skypilot_whats_new_toasted', CURRENT_VERSION);
+        } catch {
+            return;
+        }
+
+        const latest = getLatestRelease();
+        const shortVer = CURRENT_VERSION.split('.').slice(0, 2).join('.');
+        const codename = latest?.codename || 'Stratosphere Cockpit';
+
+        toast.custom(
+            (t) => (
+                <div
+                    className="sp-glass rounded-2xl p-3.5 flex items-center gap-3 max-w-sm"
+                    style={{
+                        border: '1px solid var(--accent-border)',
+                        boxShadow: 'var(--shadow-float)',
+                        color: 'var(--text-primary)',
+                    }}
+                >
+                    <div
+                        className="w-8 h-8 rounded-xl flex items-center justify-center shrink-0"
+                        style={{
+                            background: 'var(--accent-soft)',
+                            border: '1px solid var(--accent-border)',
+                            color: 'var(--accent)',
+                        }}
+                    >
+                        <Sparkles size={15} />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                        <div className="text-xs font-semibold font-display truncate">
+                            Updated to SkyPilot v{shortVer}
+                        </div>
+                        <div className="text-[11px] truncate" style={{ color: 'var(--text-secondary)' }}>
+                            {codename}
+                        </div>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                        <button
+                            type="button"
+                            onClick={() => {
+                                toast.dismiss(t);
+                                openWhatsNew();
+                            }}
+                            className="press inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold"
+                            style={{
+                                background: 'var(--accent-solid)',
+                                color: '#ffffff',
+                            }}
+                        >
+                            <span>What&apos;s New</span>
+                            <ArrowRight size={11} />
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => {
+                                toast.dismiss(t);
+                                markChangelogSeen();
+                            }}
+                            aria-label="Dismiss release notice"
+                            className="press w-6 h-6 rounded-lg flex items-center justify-center"
+                            style={{ color: 'var(--text-muted)' }}
+                        >
+                            <X size={13} />
+                        </button>
+                    </div>
+                </div>
+            ),
+            { id: 'skypilot-whats-new-toast', duration: 9000 }
+        );
+    }, [needsOnboarding, hasUnseenChangelog, location.pathname, openWhatsNew, markChangelogSeen]);
+
+    const handleCompleteOnboarding = () => {
+        let shouldStartTour = false;
+        try {
+            localStorage.setItem('skypilot_disclaimer_accepted', 'true');
+            shouldStartTour = !localStorage.getItem('skypilot_tour_completed');
+        } catch {
+            // Ignore restricted storage environments
+        }
+        markChangelogSeen();
+        setNeedsOnboarding(false);
+        if (shouldStartTour) {
+            window.setTimeout(() => {
+                startTour();
+            }, 350);
+        }
+    };
+
+    const showOnboarding = needsOnboarding && location.pathname !== '/welcome';
+
+    return (
+        <>
+            <TopCommandDock />
+            <Suspense fallback={<RouteFallback />}>
+                <Routes>
+                    <Route path="/" element={<HomeRoute />} />
+                    <Route path="/dashboard" element={<DashboardPage hideCommandDock />} />
+                    <Route path="/brief" element={<BriefPage hideCommandDock />} />
+                    <Route path="/spot/:id" element={<SpotPage hideDock />} />
+                    <Route path="/chat" element={<ChatPage />} />
+                    <Route path="/welcome" element={<WelcomePage />} />
+                    <Route path="*" element={<Navigate to="/" replace />} />
+                </Routes>
+            </Suspense>
+
+            {/* Global Command Palette & Modals (UpdateToast + Sonner Toaster mounted once at root in main.jsx) */}
+            <CommandPalette />
+            <SettingsModal open={settingsOpen} onClose={closeSettings} />
+            <PilotProfileModal open={profileOpen} onClose={closeProfile} />
+            <WhatsNewModal open={whatsNewOpen} onClose={closeWhatsNew} />
+            <CockpitTour open={tourOpen} onClose={closeTour} />
+            {showOnboarding && <OnboardingStepper onComplete={handleCompleteOnboarding} />}
+        </>
+    );
+}
+
+export default function App() {
     return (
         <ThemeProvider>
             <AppConfigProvider>
                 <ErrorBoundary>
-                    <Navbar />
-                    <Routes>
-                        <Route path="/" element={<MapView />} />
-                        <Route path="/brief" element={<BriefPage />} />
-                        <Route path="/chat" element={<Chat />} />
-                        <Route path="*" element={<Navigate to="/" replace />} />
-                    </Routes>
-                    {needsOnboarding && <OnboardingStepper onComplete={() => setNeedsOnboarding(false)} />}
+                    <AppShell />
                 </ErrorBoundary>
             </AppConfigProvider>
         </ThemeProvider>

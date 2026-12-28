@@ -1,8 +1,9 @@
 import express from 'express';
 import { GoogleGenAI } from '@google/genai';
 import { getSitesDeclaration, getSites } from '../tools/getSites.js';
-import { getWeatherDeclaration, getWeather } from '../tools/getWeather.js';
+import { getWeatherDeclaration, getWeatherForLlm } from '../tools/getWeather.js';
 import { analyzeFlyingConditionsDeclaration, analyzeFlyingConditions } from '../tools/analyzeFlyingConditions.js';
+import { lookupSiteConditionsDeclaration, lookupSiteConditions } from '../tools/lookupSiteConditions.js';
 import { executeToolCall } from '../utils/aiClient.js';
 import { SYSTEM_PROMPT, buildContextStr } from '../services/gemini.js';
 import { resolveLiveCredentials, consumeLiveDemoQuota } from '../services/freeTier.js';
@@ -16,6 +17,91 @@ import {
 
 const router = express.Router();
 
+const ALLOWED_VOICE_IDS = new Set(LIVE_VOICES.map((v) => v.id));
+const VOICE_STYLE_MAP = new Map(LIVE_VOICES.map((v) => [v.id, v.style]));
+const VOICE_PREVIEW_TIMEOUT_MS = 8000;
+const VOICE_PREVIEW_MODELS = ['gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-tts'];
+
+/** Permanent per-process cache so each of the 6 voices is synthesized at most once. */
+const voicePreviewCache = new Map();
+
+/**
+ * Extract `{ data, mimeType }` from a Gemini v1beta Interactions TTS response.
+ * Checks `output_audio`, `outputs`, and `steps[].content[]` (`model_output`).
+ */
+export function extractInteractionAudio(interaction) {
+    if (!interaction || typeof interaction !== 'object') return null;
+
+    if (interaction.output_audio?.data) {
+        return {
+            data: interaction.output_audio.data,
+            mimeType: interaction.output_audio.mime_type || interaction.output_audio.mimeType || '',
+        };
+    }
+
+    if (Array.isArray(interaction.outputs)) {
+        const audioOut = interaction.outputs.find((o) => o?.type === 'audio' && o?.data);
+        if (audioOut) {
+            return {
+                data: audioOut.data,
+                mimeType: audioOut.mime_type || audioOut.mimeType || '',
+            };
+        }
+    }
+
+    if (Array.isArray(interaction.steps)) {
+        for (const step of interaction.steps) {
+            if (step?.type !== 'model_output' && !Array.isArray(step?.content)) continue;
+            const contents = Array.isArray(step.content) ? step.content : [];
+            const audioBlock = contents.find((c) => c?.type === 'audio' && c?.data);
+            if (audioBlock) {
+                return {
+                    data: audioBlock.data,
+                    mimeType: audioBlock.mime_type || audioBlock.mimeType || '',
+                };
+            }
+        }
+    }
+
+    return null;
+}
+
+/**
+ * Wrap raw little-endian 16-bit PCM audio in a standard 44-byte RIFF/WAVE header
+ * so browser `<audio>` elements play Gemini TTS audio natively.
+ * @param {Buffer} pcmBuffer
+ * @param {number} [sampleRate=24000]
+ * @param {number} [numChannels=1]
+ * @param {number} [bitsPerSample=16]
+ * @returns {Buffer}
+ */
+export function wrapPcm16AsWav(pcmBuffer, sampleRate = 24000, numChannels = 1, bitsPerSample = 16) {
+    const dataSize = pcmBuffer.length;
+    const byteRate = (sampleRate * numChannels * bitsPerSample) / 8;
+    const blockAlign = (numChannels * bitsPerSample) / 8;
+    const header = Buffer.alloc(44);
+
+    header.write('RIFF', 0);
+    header.writeUInt32LE(36 + dataSize, 4);
+    header.write('WAVE', 8);
+    header.write('fmt ', 12);
+    header.writeUInt32LE(16, 16); // PCM subchunk size
+    header.writeUInt16LE(1, 20);  // AudioFormat = 1 (PCM)
+    header.writeUInt16LE(numChannels, 22);
+    header.writeUInt32LE(sampleRate, 24);
+    header.writeUInt32LE(byteRate, 28);
+    header.writeUInt16LE(blockAlign, 32);
+    header.writeUInt16LE(bitsPerSample, 34);
+    header.write('data', 36);
+    header.writeUInt32LE(dataSize, 40);
+
+    return Buffer.concat([header, pcmBuffer]);
+}
+
+function buildVoiceSampleText(voice) {
+    return `Hi, I'm ${voice}, your SkyPilot co-pilot. Winds are west-southwest at 11 with smooth ridge lift.`;
+}
+
 const VOICE_COACH_ADDENDUM = `
 
 VOICE CONVERSATION RULES (CRITICAL — YOU ARE SPEAKING ALOUD TO A PILOT):
@@ -23,12 +109,21 @@ VOICE CONVERSATION RULES (CRITICAL — YOU ARE SPEAKING ALOUD TO A PILOT):
 - Keep normal replies to 2-4 crisp spoken sentences unless the pilot asks for a deep dive.
 - NEVER read markdown formatting, asterisks, hashtags, bullet characters, URLs, or raw JSON aloud.
 - Always state wind speeds in miles per hour ("12 to 16 miles per hour from the west-southwest"), never km/h.
+- MANDATORY SOURCE CITATION: In every briefing or answer, explicitly cite the exact sources returned in the tool's sources[] array — e.g. weather model & resolution ("per HRRR 3 kilometer", "per ECMWF 9 kilometer", "per Auto HRRR plus GFS"), live NOAA METAR ICAO station ("KSFO METAR"), multi-model consensus ("4 of 4 models agree"), local live sensors ("Sharp Park Beach", "Farallones Buoy 46026"), and site dossier hazards.
+- ANY LAUNCH BY NAME: Whenever the pilot mentions a specific launch name (e.g. "Torrey Pines", "Mussel Rock", "Ed Levin 600", "Fort Funston"), call lookup_site_conditions right away — it resolves any of our 2,366 sites and returns weather, METAR, consensus, local live sensors, and dossier in one call.
+- ON-DEMAND MODEL SWITCHING: Whenever the pilot asks to check, switch to, or compare HRRR, ECMWF, GFS, ICON, or Auto, call lookup_site_conditions / analyze_flying_conditions / get_weather_forecast with that exact model parameter and report the difference clearly.
+- UP-TO-14-DAY HORIZON HONESTY: SkyPilot covers up to 14 days depending on model — HRRR 3km covers 48 hours (2 days), ICON covers 7 days, ECMWF covers 10 days, and Auto or GFS cover 14 days (with HRRR 3km for 0-48h, Medium-Range for Days 3-7, and Extended Trend for Days 8-14). NEVER claim you only have 6 hours of data; and if the pilot asks beyond maxForecastDate, state honestly that forecast data is not available past that date yet.
 - Lead immediately with the bottom-line call ("It's a solid GO", "Marginal — watch the gusts", or "No-go today") followed by the single biggest reason (wind direction vs launch face, gust spread, shear, or cloudbase).
 - If the pilot asks about another launch site, another day, or nearby alternatives not in your current site context, call the appropriate tool right away and summarize the real numbers cleanly.
 - If the pilot interrupts you, stop gracefully and answer their new question immediately.`;
 
 function buildLiveTools() {
-    return [getSitesDeclaration, getWeatherDeclaration, analyzeFlyingConditionsDeclaration].map((decl) => ({
+    return [
+        getSitesDeclaration,
+        getWeatherDeclaration,
+        analyzeFlyingConditionsDeclaration,
+        lookupSiteConditionsDeclaration,
+    ].map((decl) => ({
         type: 'function',
         name: decl.name,
         description: decl.description,
@@ -226,12 +321,13 @@ router.post('/tool', async (req, res) => {
 
         const toolHandlers = {
             get_paragliding_sites: getSites,
-            get_weather_forecast: getWeather,
+            get_weather_forecast: getWeatherForLlm,
             analyze_flying_conditions: (toolArgs) =>
                 analyzeFlyingConditions({
                     ...toolArgs,
                     pilotProfile,
                 }),
+            lookup_site_conditions: lookupSiteConditions,
         };
 
         const { ok, payload } = await executeToolCall({
@@ -248,6 +344,186 @@ router.post('/tool', async (req, res) => {
     } catch (err) {
         console.error('[live/tool] Error:', err.message);
         return res.status(500).json({ ok: false, error: err.message });
+    }
+});
+
+/**
+ * POST /api/live/voice-preview
+ * Synthesizes and permanently caches (in-memory) a short aviation audio sample
+ * for any of the 6 whitelisted SkyPilot co-pilot voices via Gemini TTS.
+ * Always returns `200 { ok: false, fallback: true, voice, sampleText }` on missing
+ * key, timeout (4s), or TTS unavailability (never 500) so the UI falls back cleanly.
+ */
+router.post('/voice-preview', async (req, res) => {
+    try {
+        const rawVoice = req.body?.voice;
+        const voice = rawVoice === undefined || rawVoice === null || String(rawVoice).trim() === ''
+            ? 'Fola'
+            : String(rawVoice).trim();
+
+        if (!ALLOWED_VOICE_IDS.has(voice)) {
+            return res.status(400).json({
+                ok: false,
+                error: `Unsupported voice "${voice}". Choose one of: ${[...ALLOWED_VOICE_IDS].join(', ')}`,
+                allowedVoices: [...ALLOWED_VOICE_IDS],
+            });
+        }
+
+        const sampleText = buildVoiceSampleText(voice);
+
+        // Return cached WAV immediately (0ms, zero repeat TTS calls)
+        if (voicePreviewCache.has(voice)) {
+            const cached = voicePreviewCache.get(voice);
+            res.setHeader('Cache-Control', 'public, max-age=86400');
+            return res.json({
+                ok: true,
+                voice,
+                mimeType: cached.mimeType,
+                audioBase64: cached.audioBase64,
+                sampleText: cached.sampleText,
+                cached: true,
+            });
+        }
+
+        const apiKey = extractGeminiKeyFromHeaders(req) || (process.env.GEMINI_API_KEY || '').trim();
+        if (!apiKey) {
+            return res.json({
+                ok: false,
+                fallback: true,
+                voice,
+                sampleText,
+            });
+        }
+
+        const ai = new GoogleGenAI({
+            apiKey,
+            apiVersion: 'v1beta',
+            httpOptions: { apiVersion: 'v1beta', timeout: VOICE_PREVIEW_TIMEOUT_MS },
+        });
+        const voiceStyle = VOICE_STYLE_MAP.get(voice) || 'Warm and crisp aviation co-pilot';
+
+        let audioExtracted = null;
+        let usedTtsModel = null;
+        let lastErr = null;
+
+        for (const ttsModel of VOICE_PREVIEW_MODELS) {
+            try {
+                const ttsPromise = ai.interactions.create({
+                    model: ttsModel,
+                    store: false,
+                    api_version: 'v1beta',
+                    input: [
+                        {
+                            type: 'user_input',
+                            content: [
+                                {
+                                    type: 'text',
+                                    text: sampleText,
+                                    annotations: [
+                                        {
+                                            type: 'speech_metadata',
+                                            style: voiceStyle,
+                                        },
+                                    ],
+                                },
+                            ],
+                        },
+                    ],
+                    response_format: { type: 'audio' },
+                    generation_config: {
+                        speech_config: [{ voice }],
+                    },
+                });
+
+                let timer;
+                const interaction = await Promise.race([
+                    ttsPromise,
+                    new Promise((_, reject) => {
+                        timer = setTimeout(() => reject(new Error(`Voice preview (${ttsModel}) timed out`)), VOICE_PREVIEW_TIMEOUT_MS);
+                    }),
+                ]).finally(() => clearTimeout(timer));
+
+                const extracted = extractInteractionAudio(interaction);
+                if (extracted?.data) {
+                    audioExtracted = extracted;
+                    usedTtsModel = ttsModel;
+                    break;
+                }
+            } catch (modelErr) {
+                lastErr = modelErr;
+                logTelemetry('live_voice_preview_model_retry', {
+                    reqId: req.reqId,
+                    voice,
+                    model: ttsModel,
+                    error: String(modelErr?.message || 'TTS model error').slice(0, 140),
+                }, 'warn');
+            }
+        }
+
+        if (!audioExtracted?.data) {
+            if (lastErr) throw lastErr;
+            return res.json({ ok: false, fallback: true, voice, sampleText });
+        }
+
+        const rawMime = String(audioExtracted.mimeType || 'audio/L16;rate=24000');
+        const rawBytes = Buffer.from(audioExtracted.data, 'base64');
+        const startsWithRiff = rawBytes.length >= 4 && rawBytes.subarray(0, 4).toString('ascii') === 'RIFF';
+
+        let finalMime = rawMime;
+        let finalBytes = rawBytes;
+
+        if (startsWithRiff) {
+            finalMime = 'audio/wav';
+        } else if (/audio\/(wav|wave|mpeg|mp3|ogg|mp4|webm|aac)/i.test(rawMime)) {
+            finalMime = rawMime.split(';')[0].trim();
+        } else {
+            // Raw PCM (`audio/L16;rate=24000` / `audio/pcm`) -> wrap in 44-byte RIFF/WAVE header
+            const rateMatch = rawMime.match(/rate=(\d+)/i);
+            const sampleRate = rateMatch ? parseInt(rateMatch[1], 10) : 24000;
+            finalBytes = wrapPcm16AsWav(rawBytes, Number.isFinite(sampleRate) ? sampleRate : 24000);
+            finalMime = 'audio/wav';
+        }
+
+        const entry = {
+            mimeType: finalMime,
+            audioBase64: finalBytes.toString('base64'),
+            sampleText,
+            model: usedTtsModel,
+        };
+        voicePreviewCache.set(voice, entry);
+
+        logTelemetry('live_voice_preview_synthesized', {
+            reqId: req.reqId,
+            voice,
+            model: usedTtsModel,
+            mimeType: entry.mimeType,
+            bytes: finalBytes.length,
+        });
+
+        res.setHeader('Cache-Control', 'public, max-age=86400');
+        return res.json({
+            ok: true,
+            voice,
+            mimeType: entry.mimeType,
+            audioBase64: entry.audioBase64,
+            sampleText,
+            cached: false,
+        });
+    } catch (err) {
+        const safeVoice = ALLOWED_VOICE_IDS.has(String(req.body?.voice || '').trim())
+            ? String(req.body.voice).trim()
+            : 'Fola';
+        logTelemetry('live_voice_preview_fallback', {
+            reqId: req.reqId,
+            voice: safeVoice,
+            error: String(err?.message || 'TTS unavailable').slice(0, 140),
+        }, 'warn');
+        return res.json({
+            ok: false,
+            fallback: true,
+            voice: safeVoice,
+            sampleText: buildVoiceSampleText(safeVoice),
+        });
     }
 });
 

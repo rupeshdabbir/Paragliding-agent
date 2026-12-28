@@ -81,7 +81,7 @@ export const LiveSessionRequestSchema = z.object({
 });
 
 export const LiveToolRequestSchema = z.object({
-    name: z.enum(['get_paragliding_sites', 'get_weather_forecast', 'analyze_flying_conditions']),
+    name: z.enum(['get_paragliding_sites', 'get_weather_forecast', 'analyze_flying_conditions', 'lookup_site_conditions']),
     args: z.record(z.string(), z.any()).catch({}).default({}),
 });
 
@@ -171,3 +171,102 @@ export function parseRegionalBriefJson(rawJson) {
     }
     return { success: true, data: result.data };
 }
+
+export const ObservationReportSchema = z.object({
+    available: z.boolean(),
+    reason: z.string().optional(),
+    stationId: z.string().optional(),
+    stationName: z.string().optional(),
+    lat: z.number().optional(),
+    lon: z.number().optional(),
+    distanceMi: z.number().optional(),
+    stationElevFt: z.number().nullable().optional(),
+    launchElevFt: z.number().nullable().optional(),
+    elevationDeltaFt: z.number().nullable().optional(),
+    observedAt: z.string().nullable().optional(),
+    ageMinutes: z.number().nullable().optional(),
+    windSpeedMph: z.number().nullable().optional(),
+    windGustMph: z.number().nullable().optional(),
+    windDirDeg: z.number().nullable().optional(),
+    windDirCardinal: z.string().nullable().optional(),
+    windVariable: z.boolean().optional(),
+    modelWindMph: z.number().nullable().optional(),
+    modelDeltaMph: z.number().nullable().optional(),
+    agreement: z.enum(['matches', 'stronger', 'lighter']).nullable().optional(),
+    summary: z.string().optional(),
+}).passthrough();
+
+export const VerticalProfileLevelSchema = z.object({
+    pressureHpa: z.number(),
+    altitudeM: z.number().nullable(),
+    altitudeFt: z.number().nullable(),
+    windSpeedMph: z.number().nullable(),
+    windDirDeg: z.number().nullable(),
+    windDirCardinal: z.string().nullable(),
+    tempC: z.number().nullable(),
+    tempF: z.number().nullable(),
+    dewpointC: z.number().nullable(),
+    dewpointF: z.number().nullable(),
+    relativeHumidity: z.number().nullable(),
+    thermalPotential: z.number().nullable(),
+}).passthrough();
+
+export const VerticalProfileHourSchema = z.object({
+    time: z.string(),
+    surfaceTempC: z.number().nullable(),
+    surfaceTempF: z.number().nullable(),
+    surfaceDewpointC: z.number().nullable(),
+    surfaceDewpointF: z.number().nullable(),
+    cloudCover: z.number().nullable(),
+    precipitation: z.number().nullable(),
+    boundaryLayerHeightM: z.number().nullable(),
+    boundaryLayerHeightFt: z.number().nullable(),
+    lclAglFt: z.number().nullable(),
+    lclAslFt: z.number().nullable(),
+    levels: z.array(VerticalProfileLevelSchema),
+}).passthrough();
+
+export const VerticalProfileSchema = z.object({
+    available: z.boolean(),
+    modelId: z.enum(['auto', 'hrrr', 'ecmwf', 'gfs', 'icon']),
+    openMeteoModel: z.string(),
+    supportsBoundaryLayerHeight: z.boolean(),
+    pressureLevels: z.array(z.number()),
+    levelCount: z.number().int().min(0),
+    hours: z.array(VerticalProfileHourSchema),
+}).passthrough();
+
+export const ConsensusModelSummarySchema = z.object({
+    id: z.enum(['auto', 'hrrr', 'ecmwf', 'gfs', 'icon']),
+    label: z.string(),
+    resolution: z.string(),
+    openMeteoModel: z.string(),
+    available: z.boolean(),
+    windSpeedMph: z.number().nullable(),
+    windGustMph: z.number().nullable(),
+    windDirDeg: z.number().nullable(),
+    windDirCardinal: z.string().nullable(),
+    cloudCover: z.number().nullable(),
+    precipitation: z.number().nullable(),
+    rating: z.enum(['GO', 'MARGINAL', 'NO_GO']).nullable(),
+    agrees: z.boolean(),
+}).passthrough();
+
+export const ModelConsensusSchema = z.object({
+    available: z.boolean(),
+    targetHour: z.string().nullable(),
+    totalModels: z.number().int().min(0),
+    agreeCount: z.number().int().min(0),
+    agreementLabel: z.string(),
+    confidence: z.enum(['high', 'medium', 'low']),
+    avgWindMph: z.number().nullable(),
+    avgGustMph: z.number().nullable(),
+    windSpreadMph: z.number().nullable(),
+    gustSpreadMph: z.number().nullable(),
+    dirSpreadDeg: z.number().nullable(),
+    dominantDirCardinal: z.string().nullable(),
+    modalRating: z.enum(['GO', 'MARGINAL', 'NO_GO']).nullable(),
+    warning: z.string().nullable(),
+    summary: z.string(),
+    models: z.array(ConsensusModelSummarySchema),
+}).passthrough();

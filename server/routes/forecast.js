@@ -1,6 +1,7 @@
 import express from 'express';
 import { getSites } from '../tools/getSites.js';
-import { getExtendedWeather } from '../tools/getWeather.js';
+import { getExtendedWeather, getVerticalProfile, getModelConsensus } from '../tools/getWeather.js';
+import { resolveWeatherModel } from '../../shared/weatherModels.js';
 import {
     degreesToCardinal,
     getSiteWindScore,
@@ -32,11 +33,16 @@ router.get('/', async (req, res) => {
         siteDesc,
         windDirs,
         siteTypes,
-        models = 'best_match',
+        model,
+        models,
         skipAi = '0',
+        includeConsensus = '1',
+        includeProfile = '1',
     } = req.query;
     const coords = parseCoordinates(lat, lng);
     if (coords.error) return res.status(400).json({ error: coords.error });
+
+    const modelSpec = resolveWeatherModel(model || models || 'auto');
 
     const fLat = coords.lat;
     const fLng = coords.lng;
@@ -71,14 +77,40 @@ router.get('/', async (req, res) => {
             };
         }
 
-        const [sites, rawWeather] = await Promise.all([
+        const shouldFetchProfile = includeProfile !== '0' && includeProfile !== 'false';
+        const shouldFetchConsensus = includeConsensus !== '0' && includeConsensus !== 'false';
+
+        // Pre-resolve catalog site synchronously (<1ms) so vertical profile & consensus know launch elevation/aspect immediately
+        const preCatalogSite = findCatalogSiteByIdOrCoords(req.query.siteId, fLat, fLng);
+        const launchElevHint = clientSite?.altitude || preCatalogSite?.altitude || 0;
+
+        const [sites, rawWeather, verticalProfile, consensus] = await Promise.all([
             clientSite
                 ? Promise.resolve([clientSite])
-                : getSites({ lat: fLat, lng: fLng, distance: 10, limit: 3 }).catch(err => {
-                    console.warn('[forecast] getSites fallback triggered:', err.message);
-                    return [];
-                }),
-            getExtendedWeather(weatherLat, weatherLng, models),
+                : preCatalogSite
+                    ? Promise.resolve([preCatalogSite])
+                    : getSites({ lat: fLat, lng: fLng, distance: 10, limit: 3 }).catch(err => {
+                        console.warn('[forecast] getSites fallback triggered:', err.message);
+                        return [];
+                    }),
+            getExtendedWeather(weatherLat, weatherLng, modelSpec.id),
+            shouldFetchProfile
+                ? getVerticalProfile(weatherLat, weatherLng, modelSpec.id, {
+                    forecastDays: Math.min(5, modelSpec.horizonDays || 7),
+                    launchElevFt: launchElevHint,
+                }).catch((err) => {
+                    console.warn('[forecast] getVerticalProfile fallback triggered:', err.message);
+                    return null;
+                })
+                : Promise.resolve(null),
+            shouldFetchConsensus
+                ? getModelConsensus(weatherLat, weatherLng, null, {
+                    site: clientSite || preCatalogSite || null,
+                }).catch((err) => {
+                    console.warn('[forecast] getModelConsensus fallback triggered:', err.message);
+                    return null;
+                })
+                : Promise.resolve(null),
         ]);
         const weatherMs = Date.now() - t0;
 
@@ -99,13 +131,29 @@ router.get('/', async (req, res) => {
         const windDirections = site?.windDirections || {};
         const windDirectionsKnown = site?.windDirectionsKnown !== false && Object.values(windDirections).some((v) => Number(v) >= 1);
 
-        const hourlyAnalysis = rawWeather.hourly.times.map((time, i) => {
-            const windDir = rawWeather.hourly.windDirection10m[i] ?? 0;
-            const windSpeed = rawWeather.hourly.windSpeed10m[i] ?? 0;
-            const windGusts = rawWeather.hourly.windGusts[i] ?? 0;
-            const cloudCover = rawWeather.hourly.cloudCover[i] ?? 0;
-            const visibility = rawWeather.hourly.visibility[i] ?? 10000;
-            const precipitation = rawWeather.hourly.precipitation[i] ?? 0;
+        const hourlyAnalysis = [];
+        const rawTimes = rawWeather.hourly.times || [];
+        for (let i = 0; i < rawTimes.length; i++) {
+            const time = rawTimes[i];
+            const rawSpeed = rawWeather.hourly.windSpeed10m?.[i];
+            const rawDir = rawWeather.hourly.windDirection10m?.[i];
+            // Skip trailing hours beyond model horizon where Open-Meteo returns null wind
+            if (rawSpeed == null && rawDir == null) continue;
+
+            const windDir = rawDir ?? 0;
+            const windSpeed = rawSpeed ?? 0;
+            const windGusts = rawWeather.hourly.windGusts?.[i] ?? windSpeed;
+            const cloudCover = rawWeather.hourly.cloudCover?.[i] ?? 0;
+            const visibility = rawWeather.hourly.visibility?.[i] ?? 10000;
+            const precipitation = rawWeather.hourly.precipitation?.[i] ?? 0;
+            const tempC = rawWeather.hourly.temperature?.[i] ?? null;
+            const dewPointC = rawWeather.hourly.dewPoint?.[i] ?? null;
+            const tempF = tempC != null && Number.isFinite(Number(tempC))
+                ? Math.round((Number(tempC) * 9 / 5 + 32) * 10) / 10
+                : null;
+            const dewpointF = dewPointC != null && Number.isFinite(Number(dewPointC))
+                ? Math.round((Number(dewPointC) * 9 / 5 + 32) * 10) / 10
+                : null;
 
             const windScore = getSiteWindScore(windDirections, windDir);
             const windCheck = isWindSpeedFlyable(windSpeed, windGusts, site?.siteTypes);
@@ -118,8 +166,8 @@ router.get('/', async (req, res) => {
                 dir180m: rawWeather.hourly.windDirection180m?.[i],
             });
             const cloudbase = computeCloudbaseFt(
-                rawWeather.hourly.temperature?.[i],
-                rawWeather.hourly.dewPoint?.[i],
+                tempC,
+                dewPointC,
                 site?.altitude || 0
             );
             const thermal = computeThermalQuality({
@@ -139,9 +187,27 @@ router.get('/', async (req, res) => {
                 windDirectionsKnown,
             });
 
-            return {
+            const cardinal = degreesToCardinal(windDir);
+            const precipMm = Number((precipitation || 0).toFixed(2));
+
+            hourlyAnalysis.push({
                 time,
                 hour: parseInt(time.slice(11, 13), 10),
+                // Canonical Windy-style meteogram telemetry fields (mph / °F / ft)
+                wind: Math.round(windSpeed * 10) / 10,
+                gust: Math.round(windGusts * 10) / 10,
+                dir: windDir,
+                dirCardinal: cardinal,
+                tempC,
+                tempF,
+                dewpointC: dewPointC,
+                dewpointF,
+                precipMm,
+                flyability: conditions.rating,
+                lclFt: cloudbase.cloudbaseAglFt,
+                lclAslFt: cloudbase.cloudbaseAslFt,
+                blhFt: thermal.thermalTopAglFt,
+                // Full existing forecast fields preserved for backward compatibility
                 windSpeed10m: windSpeed,
                 windSpeed80m: rawWeather.hourly.windSpeed80m?.[i],
                 windSpeed120m: rawWeather.hourly.windSpeed120m?.[i],
@@ -149,13 +215,13 @@ router.get('/', async (req, res) => {
                 windDirection: windDir,
                 windDirection80m: rawWeather.hourly.windDirection80m?.[i],
                 windDirection180m: rawWeather.hourly.windDirection180m?.[i],
-                windDirectionCardinal: degreesToCardinal(windDir),
+                windDirectionCardinal: cardinal,
                 windGusts,
                 cloudCover,
                 visibility,
                 precipitation,
-                temperature: rawWeather.hourly.temperature?.[i],
-                dewPoint: rawWeather.hourly.dewPoint?.[i],
+                temperature: tempC,
+                dewPoint: dewPointC,
                 humidity: rawWeather.hourly.humidity?.[i],
                 pressure: rawWeather.hourly.pressure?.[i],
                 weatherCode: rawWeather.hourly.weatherCode?.[i],
@@ -173,8 +239,8 @@ router.get('/', async (req, res) => {
                 rating: conditions.rating,
                 issues: conditions.issues,
                 positives: conditions.positives,
-            };
-        });
+            });
+        }
 
         const dayGroups = {};
         hourlyAnalysis.forEach(h => {
@@ -307,6 +373,7 @@ router.get('/', async (req, res) => {
             days[0]?.date ||
             new Date().toISOString().slice(0, 10);
         const aiVerdict = aiVerdicts?.[today] || null;
+        const aiStatus = aiVerdict?._aiStatus || { busy: false, retries: 0, fallbackUsed: false, message: null };
 
         res.setHeader('Server-Timing', `weather;dur=${weatherMs}${llmMs ? `, llm;dur=${llmMs}` : ''}`);
         res.json({
@@ -340,12 +407,19 @@ router.get('/', async (req, res) => {
                 siteTypes: site.siteTypes,
             } : null,
             siteGuide: siteGuide || null,
+            modelId: modelSpec.id,
+            openMeteoModel: modelSpec.openMeteoModel,
+            modelMeta: modelSpec,
             current: rawWeather.current,
             today,
+            hourly: hourlyAnalysis,
             days,
+            verticalProfile: verticalProfile || null,
+            consensus: consensus || null,
             units: rawWeather.units,
             aiVerdict,
             aiVerdicts,
+            aiStatus,
         });
     } catch (err) {
         console.error('[forecast]', err.message);
@@ -410,8 +484,9 @@ router.post('/verdict', async (req, res) => {
             aiVerdict._freeTier = true;
         }
 
+        const aiStatus = aiVerdict?._aiStatus || { busy: false, retries: 0, fallbackUsed: false, message: null };
         res.setHeader('Server-Timing', `llm;dur=${Date.now() - t0}`);
-        res.json({ aiVerdict, aiVerdicts, freeTier: freeTierMeta });
+        res.json({ aiVerdict, aiVerdicts, aiStatus, freeTier: freeTierMeta });
     } catch (err) {
         console.error('[forecast/verdict]', err.message);
         res.status(500).json({ error: err.message });
