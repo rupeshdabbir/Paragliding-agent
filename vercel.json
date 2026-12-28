@@ -43,6 +43,18 @@
             "destination": "/client/paraglider.svg"
         },
         {
+            "source": "/skypilot-loading.gif",
+            "destination": "/client/skypilot-loading.gif"
+        },
+        {
+            "source": "/favicon.svg",
+            "destination": "/client/favicon.svg"
+        },
+        {
+            "source": "/apple-touch-icon.png",
+            "destination": "/client/apple-touch-icon.png"
+        },
+        {
             "source": "/pwa-(.*).png",
             "destination": "/client/pwa-$1.png"
         },

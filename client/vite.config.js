@@ -17,6 +17,12 @@ export default defineConfig({
         VitePWA({
             registerType: 'prompt',
             injectRegister: 'auto',
+            includeAssets: [
+                'favicon.svg',
+                'apple-touch-icon.png',
+                'paraglider.svg',
+                'skypilot-loading.gif',
+            ],
             workbox: {
                 cleanupOutdatedCaches: true,
                 clientsClaim: true,
