@@ -15,6 +15,8 @@ import {
     getSiteWindScore,
     isWindSpeedFlyable,
     scoreFlyingConditions,
+    describeWeatherCode,
+    buildRainWarning,
 } from '../utils/windUtils.js';
 
 const METERS_TO_FEET = 3.28084;
@@ -52,6 +54,7 @@ const HOURLY_VARS = [
     'cloud_cover',
     'visibility',
     'precipitation',
+    'precipitation_probability',
     'relative_humidity_2m',
     'surface_pressure',
     'weather_code',
@@ -68,12 +71,12 @@ const CURRENT_VARS = [
     'relative_humidity_2m', 'surface_pressure', 'weather_code',
 ];
 
-// Lean 5-variable subset for fast home-map pin coloring & consensus checks
+// Lean variable subset for fast home-map pin coloring & consensus checks (includes WMO weather_code & precip probability)
 const LEAN_MAP_HOURLY_VARS = [
-    'wind_speed_10m', 'wind_direction_10m', 'wind_gusts_10m', 'cloud_cover', 'precipitation',
+    'wind_speed_10m', 'wind_direction_10m', 'wind_gusts_10m', 'cloud_cover', 'precipitation', 'precipitation_probability', 'weather_code',
 ];
 const LEAN_MAP_CURRENT_VARS = [
-    'wind_speed_10m', 'wind_direction_10m', 'wind_gusts_10m', 'cloud_cover', 'precipitation',
+    'wind_speed_10m', 'wind_direction_10m', 'wind_gusts_10m', 'cloud_cover', 'precipitation', 'weather_code',
 ];
 
 function cToF(c) {
@@ -122,6 +125,7 @@ export function normalizeOpenMeteoPayload(data, forecastDays = 2, modelSpec = nu
             humidity: current.relative_humidity_2m,
             pressure: current.surface_pressure,
             weatherCode: current.weather_code,
+            weatherCondition: describeWeatherCode(current.weather_code),
         },
         hourly: {
             times: slice(hourlyTimes),
@@ -139,6 +143,7 @@ export function normalizeOpenMeteoPayload(data, forecastDays = 2, modelSpec = nu
             cloudCover: slice(data?.hourly?.cloud_cover),
             visibility: slice(data?.hourly?.visibility),
             precipitation: slice(data?.hourly?.precipitation),
+            precipProb: slice(data?.hourly?.precipitation_probability),
             humidity: slice(data?.hourly?.relative_humidity_2m),
             pressure: slice(data?.hourly?.surface_pressure),
             weatherCode: slice(data?.hourly?.weather_code),
@@ -343,6 +348,8 @@ export async function getLeanMapWeatherBatch(coordsList = [], { timezone = 'auto
                     cloudCover: current.cloud_cover,
                     visibility: 10000,
                     precipitation: current.precipitation,
+                    weatherCode: current.weather_code,
+                    weatherCondition: describeWeatherCode(current.weather_code),
                 },
                 hourly: {
                     times: hourly.time || [],
@@ -352,6 +359,8 @@ export async function getLeanMapWeatherBatch(coordsList = [], { timezone = 'auto
                     cloudCover: hourly.cloud_cover || [],
                     visibility: [],
                     precipitation: hourly.precipitation || [],
+                    precipProb: hourly.precipitation_probability || [],
+                    weatherCode: hourly.weather_code || [],
                 },
             };
             cache.setWeather(entry.key, normalized);
@@ -425,6 +434,7 @@ export function summarizeWeatherForLlm(weather, { modelSpec = null, requestedDay
     const next18Hours = times.slice(startIdx, startIdx + 18).map((time, offset) => {
         const i = startIdx + offset;
         const dirDeg = hourly.windDirection10m?.[i];
+        const wCode = hourly.weatherCode?.[i] ?? null;
         return {
             time,
             windMph: hourly.windSpeed10m?.[i] != null ? Math.round(hourly.windSpeed10m[i]) : null,
@@ -433,8 +443,30 @@ export function summarizeWeatherForLlm(weather, { modelSpec = null, requestedDay
             aloft591ftMph: hourly.windSpeed180m?.[i] != null ? Math.round(hourly.windSpeed180m[i]) : null,
             cloudCover: hourly.cloudCover?.[i] != null ? Math.round(hourly.cloudCover[i]) : null,
             precipMm: hourly.precipitation?.[i] != null ? Number(Number(hourly.precipitation[i]).toFixed(2)) : 0,
+            precipProbPct: hourly.precipProb?.[i] != null && Number.isFinite(Number(hourly.precipProb[i]))
+                ? Math.round(Number(hourly.precipProb[i]))
+                : null,
+            weatherCondition: describeWeatherCode(wCode),
             tempF: cToF(hourly.temperature?.[i]),
         };
+    });
+
+    const next6Slice = times.slice(startIdx, startIdx + 6);
+    const next6Precips = next6Slice.map((_, offset) => Number(hourly.precipitation?.[startIdx + offset]) || 0);
+    const next6Probs = next6Slice
+        .map((_, offset) => hourly.precipProb?.[startIdx + offset])
+        .filter((v) => v != null && Number.isFinite(Number(v)))
+        .map(Number);
+    const next6Codes = next6Slice.map((_, offset) => hourly.weatherCode?.[startIdx + offset]);
+    const maxPrecipNext6hMm = next6Precips.length > 0 ? Number(Math.max(...next6Precips).toFixed(2)) : 0;
+    const maxPrecipProbNext6hPct = next6Probs.length > 0 ? Math.round(Math.max(...next6Probs)) : null;
+    const currentWeatherCondition = describeWeatherCode(current.weatherCode ?? next6Codes[0] ?? null);
+    const rainWarning = buildRainWarning({
+        currentPrecipMm: current.precipitation ?? 0,
+        currentWeatherCode: current.weatherCode ?? null,
+        maxPrecipNext6hMm,
+        maxPrecipProbNext6hPct,
+        next6hWeatherCodes: next6Codes,
     });
 
     // Group hourly indices by site-local date (up to 14 days, capped to model horizon)
@@ -459,6 +491,16 @@ export function summarizeWeatherForLlm(weather, { modelSpec = null, requestedDay
         const clouds = sampleIndices.map((i) => hourly.cloudCover?.[i]).filter((v) => v != null && Number.isFinite(Number(v)));
         const tempsF = indices.map((i) => cToF(hourly.temperature?.[i])).filter((v) => v !== null);
         const precips = indices.map((i) => Number(hourly.precipitation?.[i]) || 0);
+        const probs = sampleIndices
+            .map((i) => hourly.precipProb?.[i])
+            .filter((v) => v != null && Number.isFinite(Number(v)))
+            .map(Number);
+        const dayCodes = sampleIndices
+            .map((i) => hourly.weatherCode?.[i])
+            .filter((v) => v != null && Number.isFinite(Number(v)))
+            .map(Number);
+        // Pick the worst (highest-severity) WMO weather code during daylight so storms/rain are never masked by earlier clear hours
+        const worstDayCode = dayCodes.length > 0 ? Math.max(...dayCodes) : null;
 
         // Skip trailing all-null days beyond the model's real data horizon
         if (winds.length === 0 && tempsF.length === 0) continue;
@@ -477,6 +519,7 @@ export function summarizeWeatherForLlm(weather, { modelSpec = null, requestedDay
             date,
             dayName: formatSiteLocalDayName(date, today),
             confidenceTier: getConfidenceTierForDayIndex(dayIndex, spec.id),
+            weatherCondition: describeWeatherCode(worstDayCode),
             avgWindMph: winds.length > 0 ? Math.round(winds.reduce((a, b) => a + Number(b), 0) / winds.length) : null,
             maxGustMph: gusts.length > 0 ? Math.round(Math.max(...gusts.map(Number))) : null,
             dominantDir,
@@ -484,6 +527,7 @@ export function summarizeWeatherForLlm(weather, { modelSpec = null, requestedDay
             minTempF: tempsF.length > 0 ? Math.round(Math.min(...tempsF)) : null,
             avgCloudCover: clouds.length > 0 ? Math.round(clouds.reduce((a, b) => a + Number(b), 0) / clouds.length) : null,
             totalPrecipMm: Number(precips.reduce((a, b) => a + b, 0).toFixed(2)),
+            maxPrecipProbPct: probs.length > 0 ? Math.round(Math.max(...probs)) : null,
         });
     }
 
@@ -504,8 +548,12 @@ export function summarizeWeatherForLlm(weather, { modelSpec = null, requestedDay
         horizonNote,
         forecastHorizon: `${dailySummary.length} days via ${spec.shortLabel} (through ${maxForecastDate})`,
         sources: [formatModelSourceLabel(spec)],
+        maxPrecipNext6hMm,
+        maxPrecipProbNext6hPct,
+        rainWarning,
         current: {
             ...current,
+            weatherCondition: currentWeatherCondition,
             windDirectionCardinal: current.windDirection10m != null ? degreesToCardinal(current.windDirection10m) : null,
             tempF: cToF(current.temperature),
         },

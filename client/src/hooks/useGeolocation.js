@@ -1,5 +1,82 @@
 import { useState, useCallback } from 'react';
 
+export const LAST_LOCATION_KEY = 'skypilot_last_location';
+
+export function normalizeLocationObject(loc) {
+    if (!loc || typeof loc !== 'object') return null;
+    const lat = Number(loc.lat);
+    const lng = Number(loc.lng);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
+        return null;
+    }
+    const cityRegion = [loc.city, loc.region].filter(Boolean).join(', ');
+    const name = (typeof loc.name === 'string' && loc.name.trim()) ? loc.name.trim() : (cityRegion || undefined);
+    return {
+        lat,
+        lng,
+        ...(name ? { name } : {}),
+        ...(loc.city ? { city: loc.city } : {}),
+        ...(loc.region ? { region: loc.region } : {}),
+        ...(loc.source ? { source: loc.source } : {}),
+    };
+}
+
+export function readCachedLastLocation() {
+    try {
+        const raw = localStorage.getItem(LAST_LOCATION_KEY);
+        if (!raw) return null;
+        return normalizeLocationObject(JSON.parse(raw));
+    } catch {
+        return null;
+    }
+}
+
+export function saveCachedLastLocation(loc) {
+    const clean = normalizeLocationObject(loc);
+    if (!clean) return null;
+    try {
+        localStorage.setItem(
+            LAST_LOCATION_KEY,
+            JSON.stringify({ ...clean, timestamp: Date.now() })
+        );
+    } catch {
+        // Ignore storage quota errors
+    }
+    return clean;
+}
+
+/**
+ * Fetch zero-permission approximate coordinates from `/api/location` (Vercel Edge Geo).
+ * Resolves to normalized `{ lat, lng, name, city, region, source }` or `null`.
+ */
+export async function fetchEdgeLocation({ timeoutMs = 1200, signal = null } = {}) {
+    const controller = new AbortController();
+    const timer = typeof window !== 'undefined'
+        ? window.setTimeout(() => controller.abort(), timeoutMs)
+        : null;
+    const onParentAbort = () => controller.abort();
+    if (signal) {
+        if (signal.aborted) {
+            if (timer) window.clearTimeout(timer);
+            return null;
+        }
+        signal.addEventListener('abort', onParentAbort, { once: true });
+    }
+
+    try {
+        const res = await fetch('/api/location', { signal: controller.signal });
+        if (!res.ok) return null;
+        const data = await res.json().catch(() => null);
+        if (!data?.detected) return null;
+        return normalizeLocationObject(data);
+    } catch {
+        return null;
+    } finally {
+        if (timer) window.clearTimeout(timer);
+        if (signal) signal.removeEventListener('abort', onParentAbort);
+    }
+}
+
 function mapGeolocationError(err) {
     const code = err?.code;
     if (code === 1) {
@@ -57,7 +134,8 @@ export function useGeolocation() {
         return new Promise((resolve) => {
             navigator.geolocation.getCurrentPosition(
                 (pos) => {
-                    const coords = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+                    const coords = { lat: pos.coords.latitude, lng: pos.coords.longitude, source: 'gps' };
+                    saveCachedLastLocation(coords);
                     setLocation(coords);
                     setLoading(false);
                     setError(null);

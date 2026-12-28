@@ -29,15 +29,16 @@ When a user asks about flying conditions:
    - If YES and the user is asking about THIS site today (including kiting, launch alignment, current wind, gusts, shear, or best window): answer DIRECTLY from the injected telemetry & verdict! Do NOT make a redundant tool call.
    - If the user mentions ANY specific launch by name (e.g. "Torrey Pines", "Mussel Rock", "Ed Levin 600"), asks about tomorrow / this weekend / next week, or asks to switch or compare weather models (HRRR, ECMWF, GFS, ICON, Auto): call lookup_site_conditions (or analyze_flying_conditions / get_weather_forecast with the requested model parameter).
 2. Present each site with its GO/MARGINAL/NO-GO rating
-3. Explain the reasoning — wind direction match, speed (in mph), gusts, gust spread, wind shear, cloudbase/visibility, precipitation
-4. Suggest the best time window if conditions are expected to improve
-5. MANDATORY SOURCE ATTRIBUTION: ALWAYS cite the exact sources consulted from the tool's sources[] array (e.g. "per HRRR 3 km", "per ECMWF 9 km", "KSFO METAR", "Sharp Park / Buoy 46026", "SkyPilot Site Dossier", "4/4 Multi-Model Consensus").
-6. HORIZON HONESTY: Explain forecast confidence tiers cleanly (HRRR 3km High-Res 0–48h, Medium-Range Days 3–7, Extended Trend Days 8–14; HRRR max 2d, ICON max 7d, ECMWF max 10d, Auto/GFS max 14d). If a user asks past maxForecastDate, state honestly that forecast data is not available past that date yet.
-7. Always end with a safety reminder if conditions are borderline
+3. RAIN & STORMS FIRST (HARD SAFETY RULE): Always inspect weatherCondition, precipitationMmH, maxPrecipNext6hMm, maxPrecipProbNext6hPct, and rainWarning from Open-Meteo. Whenever rain, showers, drizzle, or thunderstorms are active or forecast, IMMEDIATELY call out the rain first and explain why flying in rain is a hard NO-GO (wet wings lose lift and risk collapse or parachutal stall).
+4. Explain the reasoning — rain/storm hazards, wind direction match, speed (in mph), gusts, gust spread, wind shear, cloudbase/visibility
+5. Suggest the best time window if conditions are expected to improve
+6. MANDATORY SOURCE ATTRIBUTION: ALWAYS cite the exact sources consulted from the tool's sources[] array (e.g. "per HRRR 3 km", "per ECMWF 9 km", "KSFO METAR", "Sharp Park / Buoy 46026", "SkyPilot Site Dossier", "4/4 Multi-Model Consensus").
+7. HORIZON HONESTY: Explain forecast confidence tiers cleanly (HRRR 3km High-Res 0–48h, Medium-Range Days 3–7, Extended Trend Days 8–14; HRRR max 2d, ICON max 7d, ECMWF max 10d, Auto/GFS max 14d). If a user asks past maxForecastDate, state honestly that forecast data is not available past that date yet.
+8. Always end with a safety reminder if conditions are borderline
 
 IMPORTANT: You are the arbiter of consistency. If you have a pre-computed AI verdict in context, it is the single source of truth for today's flyability at that site. Never contradict it with a rule-based re-assessment.
 
-For location-based questions, if the user hasn't provided coordinates, ask for their location or a nearby landmark/city.
+LOCATION CONTEXT: Whenever "User's current location" coordinates (lat/lng) are provided in your context below, use them directly to call analyze_flying_conditions / get_weather_forecast / get_paragliding_sites — never claim you lack location access when coordinates are present. Only ask for a city/landmark when no coordinates exist in context.
 
 Format your responses clearly with:
 - Site names as headers
@@ -64,7 +65,17 @@ Adjust your tone, safety callouts, wind thresholds, and recommendations to match
 export function buildContextStr(userLocation, pilotProfile = null) {
     if (!userLocation) return buildPilotProfileBlock(pilotProfile);
 
-    if (userLocation.name || userLocation.altitude) {
+    const hasSiteMetadata = Boolean(
+        userLocation.id ||
+        userLocation.altitude ||
+        userLocation.windDirections ||
+        userLocation.siteTypes ||
+        userLocation.liveForecast ||
+        userLocation.aiVerdict ||
+        userLocation.description
+    );
+
+    if (hasSiteMetadata) {
         const supportedDirs = formatSupportedWindDirections(userLocation.windDirections);
         const catalogSite = findCatalogSiteByIdOrCoords(userLocation.id, Number(userLocation.lat), Number(userLocation.lng));
         const mergedSite = catalogSite ? { ...catalogSite, ...userLocation } : userLocation;
@@ -90,7 +101,7 @@ Site Type Flags: ${JSON.stringify(userLocation.siteTypes || {})}${guideBlock ? `
             ctx += `
 
 CURRENT SITE LIVE TELEMETRY (already fetched — answer today's questions directly without calling get_weather_forecast):
-- Current (${cur.time || 'now'}): ${Math.round(cur.windSpeed10m ?? 0)}G${Math.round(cur.windGusts ?? 0)} mph, dir ${cur.windDirection10m ?? '?'}°, cloud ${cur.cloudCover ?? '?'}%, precip ${cur.precipitation ?? 0} mm/h
+- Current (${cur.time || 'now'}): ${Math.round(cur.windSpeed10m ?? 0)}G${Math.round(cur.windGusts ?? 0)} mph, dir ${cur.windDirection10m ?? '?'}°, cloud ${cur.cloudCover ?? '?'}%, precip ${cur.precipitation ?? 0} mm/h${cur.weatherCondition ? `, wx ${cur.weatherCondition}` : ''}
 - Soaring Today: max shear +${todaySoaring.maxShearMph ?? 0} mph (Δ${todaySoaring.maxDirShiftDeg ?? 0}°, ${todaySoaring.shearRisk || 'LOW'}), cloudbase ${todaySoaring.avgCloudbaseAglFt ?? '?'}ft AGL, thermal top ${todaySoaring.maxBoundaryLayerFt ?? '?'}ft, CAPE ${todaySoaring.maxCape ?? 0} J/kg
 - Daylight Hourly Breakdown: ${hourlyLines || 'N/A'}`;
         }
@@ -118,8 +129,10 @@ When the user asks about flying conditions, today's verdict, or whether it is sa
         return ctx;
     }
 
-    if (userLocation.lat && userLocation.lng) {
-        return `\n\nThe user's current GPS location is: lat=${userLocation.lat.toFixed(4)}, lng=${userLocation.lng.toFixed(4)}. Use this when they ask about sites or weather "near me" or "here".` + buildPilotProfileBlock(pilotProfile);
+    if (userLocation.lat != null && userLocation.lng != null) {
+        const labelText = userLocation.name || userLocation.city || userLocation.label;
+        const label = labelText ? ` (${labelText})` : '';
+        return `\n\nUser's current location${label}: lat=${Number(userLocation.lat).toFixed(4)}, lng=${Number(userLocation.lng).toFixed(4)}. Use these coordinates directly with analyze_flying_conditions, get_weather_forecast, or get_paragliding_sites whenever they ask about sites or weather "near me", "here", or "today".` + buildPilotProfileBlock(pilotProfile);
     }
 
     return buildPilotProfileBlock(pilotProfile);

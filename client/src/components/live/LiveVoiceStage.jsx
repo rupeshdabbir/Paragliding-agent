@@ -116,6 +116,7 @@ function PreviewWaveBars() {
 export default function LiveVoiceStage({
     live,
     contextSite = null,
+    userLocation = null,
     variant = 'drawer', // 'drawer' | 'page'
     hideTextToggle = false,
     autoStart = false,
@@ -297,6 +298,21 @@ export default function LiveVoiceStage({
         navigate(`/spot/${encodeURIComponent(spotId)}`, { state: { site: lastTelemetrySite } });
     };
 
+    const resolvedUserLocationLabel = (() => {
+        if (!userLocation) return null;
+        if (typeof userLocation.name === 'string' && userLocation.name.trim()) {
+            return userLocation.name.trim();
+        }
+        const cityRegion = [userLocation.city, userLocation.region].filter(Boolean).join(', ');
+        if (cityRegion) return cityRegion;
+        const lat = Number(userLocation.lat);
+        const lng = Number(userLocation.lng);
+        if (Number.isFinite(lat) && Number.isFinite(lng)) {
+            return `GPS ${lat.toFixed(2)}, ${lng.toFixed(2)}`;
+        }
+        return null;
+    })();
+
     const contextLabel =
         briefContext?.topPickName
             ? `${briefContext.topPickName}${briefContext.region ? ` · ${briefContext.region}` : ''}`
@@ -304,7 +320,9 @@ export default function LiveVoiceStage({
                 ? contextSite.name
                 : briefContext?.region
                     ? `${briefContext.region} Brief`
-                    : 'Bay Area Brief';
+                    : resolvedUserLocationLabel
+                        ? resolvedUserLocationLabel
+                        : 'Local Brief';
 
     const statusCopy = (() => {
         if (status === 'connecting') {

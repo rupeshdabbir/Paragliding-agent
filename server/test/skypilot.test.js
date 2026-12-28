@@ -11,6 +11,9 @@ import {
   computeThermalQuality,
   isWindSpeedFlyable,
   scoreFlyingConditions,
+  describeWeatherCode,
+  isRainOrStormWeatherCode,
+  buildRainWarning,
 } from '../utils/windUtils.js';
 import {
   normalizeOpenMeteoPayload,
@@ -2445,5 +2448,185 @@ describe('SkyPilot v12 Shared Weather Models, METAR Observations, Vertical Profi
     assert.equal(hasUnseenRelease('12.1.0'), false);
     assert.equal(hasUnseenRelease(null), true);
     assert.equal(hasUnseenRelease(''), true);
+  });
+
+  it('decodes WMO weather codes, flags rain/storm NO-GO immediately, and surfaces rainWarning across tools and deterministic briefs', async () => {
+    // 1. WMO decoder & rain/storm guard
+    assert.equal(describeWeatherCode(0), 'Clear sky');
+    assert.equal(describeWeatherCode(2), 'Partly cloudy');
+    assert.equal(describeWeatherCode(61), 'Light rain');
+    assert.equal(describeWeatherCode(63), 'Moderate rain');
+    assert.equal(describeWeatherCode(80), 'Light rain showers');
+    assert.equal(describeWeatherCode(95), 'Thunderstorm');
+    assert.equal(describeWeatherCode(null), null);
+
+    assert.equal(isRainOrStormWeatherCode(61), true);
+    assert.equal(isRainOrStormWeatherCode(95), true);
+    assert.equal(isRainOrStormWeatherCode(51), true);
+    assert.equal(isRainOrStormWeatherCode(3), false);
+    assert.equal(isRainOrStormWeatherCode(0), false);
+    assert.equal(isRainOrStormWeatherCode(null), false);
+
+    // 2. scoreFlyingConditions flags NO_GO on rain WMO code even if current precip is 0 (between rainbands)
+    const rainCodeCond = scoreFlyingConditions({
+      windScore: 2,
+      windCheck: { flyable: true, category: 'MODERATE', reason: 'Ideal wind' },
+      cloudCover: 75,
+      visibility: 10000,
+      precipitation: 0,
+      weatherCode: 61,
+    });
+    assert.equal(rainCodeCond.rating, 'NO_GO');
+    assert.ok(rainCodeCond.issues[0].includes('Light rain'));
+    assert.ok(rainCodeCond.issues[0].includes('wet wings'));
+
+    // 3. buildRainWarning returns null when dry and clear warning when rain is incoming within 6h
+    assert.equal(buildRainWarning({ currentPrecipMm: 0, currentWeatherCode: 1, maxPrecipNext6hMm: 0, maxPrecipProbNext6hPct: 10 }), null);
+    const incomingWarn = buildRainWarning({
+      currentPrecipMm: 0,
+      currentWeatherCode: 3,
+      maxPrecipNext6hMm: 4.2,
+      maxPrecipProbNext6hPct: 85,
+      next6hWeatherCodes: [3, 61, 63],
+    });
+    assert.ok(incomingWarn && incomingWarn.includes('4.2 mm/h') && incomingWarn.includes('85%'));
+
+    // 4. summarizeWeatherForLlm emits weatherCondition, maxPrecipNext6hMm, maxPrecipProbNext6hPct, rainWarning
+    const rainyWeather = {
+      current: {
+        time: '2026-12-28T12:00',
+        windSpeed10m: 14,
+        windDirection10m: 280,
+        windGusts: 17,
+        temperature: 14,
+        dewPoint: 12,
+        cloudCover: 95,
+        visibility: 8000,
+        precipitation: 1.8,
+        weatherCode: 63,
+      },
+      hourly: {
+        times: Array.from({ length: 24 }, (_, hr) => `2026-12-28T${String(hr).padStart(2, '0')}:00`),
+        windSpeed10m: Array(24).fill(14),
+        windDirection10m: Array(24).fill(280),
+        windGusts: Array(24).fill(17),
+        windSpeed80m: Array(24).fill(16),
+        windDirection80m: Array(24).fill(280),
+        windSpeed180m: Array(24).fill(18),
+        windDirection180m: Array(24).fill(285),
+        temperature: Array(24).fill(14),
+        dewPoint: Array(24).fill(12),
+        cloudCover: Array(24).fill(95),
+        visibility: Array(24).fill(8000),
+        precipitation: Array.from({ length: 24 }, (_, hr) => (hr >= 12 && hr <= 15 ? 4.5 : 0.2)),
+        precipProb: Array.from({ length: 24 }, (_, hr) => (hr >= 12 && hr <= 16 ? 90 : 35)),
+        weatherCode: Array.from({ length: 24 }, (_, hr) => (hr >= 12 && hr <= 15 ? 63 : 3)),
+        boundaryLayerHeight: Array(24).fill(800),
+        cape: Array(24).fill(50),
+        shortwaveRadiation: Array(24).fill(100),
+      },
+      units: { windSpeed: 'mph', temperature: '°C', precipitation: 'mm/h' },
+    };
+
+    const summary = summarizeWeatherForLlm(rainyWeather);
+    assert.equal(summary.current.weatherCondition, 'Moderate rain');
+    assert.equal(summary.maxPrecipNext6hMm, 4.5);
+    assert.equal(summary.maxPrecipProbNext6hPct, 90);
+    assert.ok(summary.rainWarning?.includes('Moderate rain'));
+    assert.equal(summary.dailySummary[0].weatherCondition, 'Moderate rain');
+    assert.equal(summary.dailySummary[0].maxPrecipProbPct, 90);
+
+    // 5. analyzeFlyingConditions surfaces weatherCondition + rainWarning at top of issues[]
+    cache.flushAll();
+    const originalAxiosGet = axios.get;
+    try {
+      axios.get = async (url, config = {}) => {
+        if (String(url).includes('api.open-meteo.com')) {
+          const latCount = String(config?.params?.latitude || '').split(',').filter(Boolean).length || 1;
+          const rawRain = {
+            current: {
+              time: '2026-12-28T12:00',
+              wind_speed_10m: 14,
+              wind_direction_10m: 280,
+              wind_gusts_10m: 17,
+              temperature_2m: 14,
+              dew_point_2m: 12,
+              cloud_cover: 95,
+              visibility: 8000,
+              precipitation: 1.8,
+              weather_code: 63,
+            },
+            hourly: {
+              time: rainyWeather.hourly.times,
+              wind_speed_10m: rainyWeather.hourly.windSpeed10m,
+              wind_direction_10m: rainyWeather.hourly.windDirection10m,
+              wind_gusts_10m: rainyWeather.hourly.windGusts,
+              wind_speed_80m: rainyWeather.hourly.windSpeed80m,
+              wind_direction_80m: rainyWeather.hourly.windDirection80m,
+              wind_speed_180m: rainyWeather.hourly.windSpeed180m,
+              wind_direction_180m: rainyWeather.hourly.windDirection180m,
+              temperature_2m: rainyWeather.hourly.temperature,
+              dew_point_2m: rainyWeather.hourly.dewPoint,
+              cloud_cover: rainyWeather.hourly.cloudCover,
+              visibility: rainyWeather.hourly.visibility,
+              precipitation: rainyWeather.hourly.precipitation,
+              precipitation_probability: rainyWeather.hourly.precipProb,
+              weather_code: rainyWeather.hourly.weatherCode,
+              boundary_layer_height: rainyWeather.hourly.boundaryLayerHeight,
+              cape: rainyWeather.hourly.cape,
+              shortwave_radiation: rainyWeather.hourly.shortwaveRadiation,
+            },
+          };
+          return { data: latCount > 1 ? Array.from({ length: latCount }, () => rawRain) : rawRain };
+        }
+        return originalAxiosGet(url, config);
+      };
+
+      const analyzed = await analyzeFlyingConditions({
+        lat: 37.7138,
+        lng: -122.5029,
+        distance: 15,
+        siteName: 'Fort Funston',
+        forecastDays: 2,
+      });
+      assert.ok(analyzed.rainWarning?.includes('Moderate rain'));
+      assert.equal(analyzed.sites[0].analysis.rating, 'NO_GO');
+      assert.equal(analyzed.sites[0].analysis.weatherCondition, 'Moderate rain');
+      assert.equal(analyzed.sites[0].analysis.maxPrecipNext6hMm, 4.5);
+      assert.equal(analyzed.sites[0].analysis.maxPrecipProbNext6hPct, 90);
+      assert.ok(analyzed.sites[0].analysis.issues[0].includes('Moderate rain'));
+      assert.equal(analyzed.sites[0].outlook[0].weatherCondition, 'Moderate rain');
+      assert.equal(analyzed.sites[0].outlook[0].maxPrecipProbPct, 90);
+    } finally {
+      axios.get = originalAxiosGet;
+      cache.flushAll();
+    }
+
+    // 6. deterministicBrief highlights rain directly in the headline & wet-canopy safetyNotes
+    const brief = buildDeterministicDayBrief({
+      site: {
+        name: 'Fort Funston',
+        windDirections: { W: 2, NW: 2 },
+        windDirectionsKnown: true,
+        siteTypes: { ridgeSoaring: true },
+      },
+      day: {
+        date: '2026-12-28',
+        dayRating: 'NO_GO',
+        avgWindMph: 14,
+        maxGustMph: 18,
+        dominantWindDirs: 'W',
+        flyableDaylightHours: 0,
+        totalDaylightHours: 13,
+        maxPrecipMm: 9.1,
+      },
+    });
+    assert.ok(brief?.headline.includes('Rain up to 9.1 mm/h'), `Expected rain in headline, got: ${brief?.headline}`);
+    assert.ok(brief?.safetyNotes.some((n) => n.includes('wet canopy') || n.includes('parachutal stall')));
+
+    // 7. buildContextStr treats city-only { lat, lng, name } as user location rather than a paragliding launch
+    const cityCtx = buildContextStr({ lat: 37.7749, lng: -122.4194, name: 'San Francisco, CA' });
+    assert.ok(cityCtx.includes("User's current location (San Francisco, CA): lat=37.7749, lng=-122.4194"));
+    assert.ok(!cityCtx.includes('analyzing the following paragliding site'));
   });
 });

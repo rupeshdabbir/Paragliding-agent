@@ -1,6 +1,11 @@
 import { useState, useRef, useCallback, useEffect } from 'react';
 import { getAIHeaders } from '../utils/aiHeaders.jsx';
 import { trackEvent } from '../utils/analytics.js';
+import {
+    normalizeLocationObject,
+    readCachedLastLocation,
+    fetchEdgeLocation,
+} from './useGeolocation.js';
 
 export const LIVE_VOICE_PRESETS = [
     { id: 'Fola', label: 'Fola', style: 'Warm & Crisp' },
@@ -445,9 +450,28 @@ export function useGeminiLive({ location = null, history = [], onTranscriptCommi
                 // Non-fatal: voice still works even if Web Audio visualization is unavailable
             }
 
-            // 3. Mint ephemeral interaction token from SkyPilot Express backend (keeps API key on server)
+            // 3. Resolve location (prop -> fast 1200ms Edge Geo -> cached GPS) before minting session
+            let resolvedLocation = normalizeLocationObject(locationRef.current);
+            if (!resolvedLocation) {
+                resolvedLocation =
+                    (await fetchEdgeLocation({ timeoutMs: 1200, signal: controller.signal }))
+                    || readCachedLastLocation();
+            }
+            const locationPayload = resolvedLocation
+                ? {
+                    lat: resolvedLocation.lat,
+                    lng: resolvedLocation.lng,
+                    ...(resolvedLocation.name ? { name: resolvedLocation.name } : {}),
+                }
+                : null;
+
+            // 4. Mint ephemeral interaction token from SkyPilot Express backend (keeps API key on server)
             const aiHeaders = getAIHeaders();
-            const directGeminiKey = (localStorage.getItem('geminiApiKey') || '').trim();
+            const directGeminiKey = (
+                localStorage.getItem('geminiApiKey')
+                || localStorage.getItem('skypilot_api_key_gemini')
+                || ''
+            ).trim();
             const pilotProfile = localStorage.getItem('skypilot_pilot_profile') || '';
 
             const res = await fetch('/api/live/session', {
@@ -462,7 +486,7 @@ export function useGeminiLive({ location = null, history = [], onTranscriptCommi
                 body: JSON.stringify({
                     model: targetModel,
                     voice: targetVoice,
-                    location: locationRef.current,
+                    location: locationPayload,
                     history: (historyRef.current || []).slice(-6).map((m) => ({
                         role: m.role === 'user' ? 'user' : 'model',
                         content: String(m.content || '').slice(0, 600),

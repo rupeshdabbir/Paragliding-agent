@@ -926,8 +926,9 @@ export default function ChatPanel({
                                         {contextSite?.name
                                             ? contextSite.name
                                             : effectiveLocation && shareLocation
-                                                ? `${effectiveLocation.lat.toFixed(2)}, ${effectiveLocation.lng.toFixed(2)}`
-                                                : 'SF Bay Area'}
+                                                ? effectiveLocation.name
+                                                    || `${Number(effectiveLocation.lat).toFixed(2)}, ${Number(effectiveLocation.lng).toFixed(2)}`
+                                                : 'Local Forecast'}
                                     </span>
                                 </span>
 
@@ -1158,7 +1159,8 @@ export default function ChatPanel({
                                         {effectiveLocation && shareLocation
                                             ? contextSite
                                                 ? contextSite.name
-                                                : `${effectiveLocation.lat.toFixed(3)}, ${effectiveLocation.lng.toFixed(3)}`
+                                                : effectiveLocation.name
+                                                    || `${Number(effectiveLocation.lat).toFixed(3)}, ${Number(effectiveLocation.lng).toFixed(3)}`
                                             : 'Share location'}
                                     </span>
                                 </button>

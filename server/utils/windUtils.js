@@ -13,6 +13,118 @@ export const WIND_THRESHOLDS = {
 };
 
 /**
+ * Full WMO Weather Interpretation Code (WW, 0–99) lookup table used by Open-Meteo.
+ */
+const WMO_WEATHER_CODES = {
+  0: 'Clear sky',
+  1: 'Mainly clear',
+  2: 'Partly cloudy',
+  3: 'Overcast',
+  45: 'Fog',
+  48: 'Freezing fog',
+  51: 'Light drizzle',
+  53: 'Moderate drizzle',
+  55: 'Dense drizzle',
+  56: 'Light freezing drizzle',
+  57: 'Dense freezing drizzle',
+  61: 'Light rain',
+  63: 'Moderate rain',
+  65: 'Heavy rain',
+  66: 'Light freezing rain',
+  67: 'Heavy freezing rain',
+  71: 'Light snow',
+  73: 'Moderate snow',
+  75: 'Heavy snow',
+  77: 'Snow grains',
+  80: 'Light rain showers',
+  81: 'Moderate rain showers',
+  82: 'Violent rain showers',
+  85: 'Light snow showers',
+  86: 'Heavy snow showers',
+  95: 'Thunderstorm',
+  96: 'Thunderstorm with slight hail',
+  99: 'Thunderstorm with heavy hail',
+};
+
+/**
+ * Decode a WMO numeric weather code (0–99) from Open-Meteo into a human-readable condition.
+ * Returns `null` when the code is missing or non-numeric.
+ *
+ * @param {number | string | null | undefined} code
+ * @returns {string | null}
+ */
+export function describeWeatherCode(code) {
+  if (code === null || code === undefined || code === '') return null;
+  const n = Number(code);
+  if (!Number.isFinite(n)) return null;
+  const rounded = Math.round(n);
+  if (WMO_WEATHER_CODES[rounded]) return WMO_WEATHER_CODES[rounded];
+  if (rounded >= 95 && rounded <= 99) return 'Thunderstorm';
+  if (rounded >= 80 && rounded <= 82) return 'Rain showers';
+  if (rounded >= 85 && rounded <= 86) return 'Snow showers';
+  if (rounded >= 71 && rounded <= 77) return 'Snow';
+  if (rounded >= 61 && rounded <= 67) return 'Rain';
+  if (rounded >= 51 && rounded <= 57) return 'Drizzle';
+  if (rounded >= 45 && rounded <= 48) return 'Fog';
+  if (rounded >= 1 && rounded <= 3) return 'Cloudy';
+  return rounded === 0 ? 'Clear sky' : null;
+}
+
+/**
+ * Returns `true` for any WMO precipitation / rain / drizzle / snow / storm code (51–99).
+ *
+ * @param {number | string | null | undefined} code
+ * @returns {boolean}
+ */
+export function isRainOrStormWeatherCode(code) {
+  if (code === null || code === undefined || code === '') return false;
+  const n = Number(code);
+  return Number.isFinite(n) && n >= 51 && n <= 99;
+}
+
+/**
+ * Build a concise, safety-first rain/storm warning string whenever active precipitation,
+ * rain/storm WMO weather codes, or significant next-6h rain/probability are present.
+ * Returns `null` when conditions are dry.
+ */
+export function buildRainWarning({
+  currentPrecipMm = 0,
+  currentWeatherCode = null,
+  maxPrecipNext6hMm = 0,
+  maxPrecipProbNext6hPct = null,
+  next6hWeatherCodes = [],
+} = {}) {
+  const curPrecip = Number(currentPrecipMm) || 0;
+  const max6h = Number(maxPrecipNext6hMm) || 0;
+  const maxProb =
+    maxPrecipProbNext6hPct != null && Number.isFinite(Number(maxPrecipProbNext6hPct))
+      ? Math.round(Number(maxPrecipProbNext6hPct))
+      : null;
+
+  const activeCode = isRainOrStormWeatherCode(currentWeatherCode) ? Number(currentWeatherCode) : null;
+  const next6hRainCode = Array.isArray(next6hWeatherCodes)
+    ? next6hWeatherCodes.find((c) => isRainOrStormWeatherCode(c)) ?? null
+    : null;
+
+  const isActiveNow = activeCode !== null || curPrecip > 0.1;
+  const isIncoming6h = max6h > 0.3 || (maxProb !== null && maxProb >= 60) || next6hRainCode !== null;
+
+  if (!isActiveNow && !isIncoming6h) return null;
+
+  const condLabel = describeWeatherCode(activeCode ?? next6hRainCode) || 'Rain';
+  const details = [];
+  if (curPrecip > 0.1) details.push(`${curPrecip.toFixed(1)} mm/h now`);
+  if (max6h > 0.1) details.push(`up to ${max6h.toFixed(1)} mm/h next 6h`);
+  if (maxProb !== null && maxProb >= 30) details.push(`${maxProb}% precip probability`);
+  const detailStr = details.length > 0 ? ` (${details.join(', ')})` : '';
+
+  if (isActiveNow) {
+    return `Active rain/storm: ${condLabel}${detailStr} — NO-GO, wet wings lose lift & risk collapse`;
+  }
+  return `Rain/storm forecast in next 6h: ${condLabel}${detailStr} — wet wings lose lift & risk collapse`;
+}
+
+/**
  * Convert wind degrees (0-360, handles negative or >360 safely) to 8-point cardinal direction.
  */
 export function degreesToCardinal(degrees) {
@@ -243,12 +355,29 @@ export function scoreFlyingConditions({
   cloudCover,
   visibility,
   precipitation,
+  weatherCode = null,
   windShear = null,
   thermal = null,
   windDirectionsKnown = true,
 }) {
   const issues = [];
   const positives = [];
+
+  const precipNum = Number(precipitation) || 0;
+  const rainOrStormCode = isRainOrStormWeatherCode(weatherCode);
+
+  // Precipitation & active rain/storm WMO check — placed FIRST so rain always leads!
+  if (rainOrStormCode) {
+    const condName = describeWeatherCode(weatherCode) || 'Rain/storm';
+    const rateNote = precipNum > 0 ? `, ${precipNum.toFixed(1)} mm/h` : '';
+    issues.push(`Active rain/storm (${condName}${rateNote}) — wet wings lose lift & risk collapse`);
+  } else if (precipNum > 0.2) {
+    issues.push(`Active rain/storm (${precipNum.toFixed(1)} mm/h) — wet wings lose lift & risk collapse`);
+  } else if (precipNum > 0) {
+    issues.push(`Light precipitation detected (${precipNum.toFixed(2)} mm/h)`);
+  } else {
+    positives.push('No precipitation');
+  }
 
   // Wind direction check (NEVER rate GO when launch wind aspect is unverified!)
   if (!windDirectionsKnown) {
@@ -300,17 +429,9 @@ export function scoreFlyingConditions({
     positives.push(`Excellent visibility (${(visibility / 1609.34).toFixed(1)} mi)`);
   }
 
-  // Precipitation
-  if (precipitation > 0.5) {
-    issues.push(`Active precipitation (${precipitation.toFixed(1)} mm/h) — do not fly`);
-  } else if (precipitation > 0) {
-    issues.push(`Light precipitation detected (${precipitation.toFixed(2)} mm/h)`);
-  } else {
-    positives.push('No precipitation');
-  }
-
   // Determine overall rating
   const criticalIssues = issues.filter(i =>
+    i.includes('Active rain/storm') ||
     (i.includes('precipitation') && !i.includes('Light')) ||
     i.includes('DANGEROUS') ||
     i.includes('Severe gust spread') ||

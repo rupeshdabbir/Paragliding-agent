@@ -73,9 +73,14 @@ export function buildDeterministicDayBrief({ site = {}, day = null, days = [], s
         : null;
 
     const spread = Math.max(0, (day.maxGustMph || 0) - (day.avgWindMph || 0));
+    const maxPrecipMm = Number(day.maxPrecipMm || 0);
+    const hasRainHazard = maxPrecipMm >= 0.5;
 
-    // Collect concise factual reasons
+    // Collect concise factual reasons — lead with active rain whenever present!
     const reasons = [];
+    if (hasRainHazard) {
+        reasons.push(`Active rain up to ${Number(maxPrecipMm.toFixed(1))} mm/h — wet canopy hazard`);
+    }
     if (!dirsKnown) {
         reasons.push('Launch wind aspect is unverified — rating capped at Marginal until confirmed locally');
     } else if (rating === 'NO_GO' && (day.flyableDaylightHours || 0) === 0) {
@@ -84,9 +89,6 @@ export function buildDeterministicDayBrief({ site = {}, day = null, days = [], s
         reasons.push(`Daylight wind averages ${day.avgWindMph ?? 0} mph (gusts to ${day.maxGustMph ?? 0} mph, ${spread} mph spread) from ${day.dominantWindDirs || 'variable'} vs supported ${supportedDirsText}`);
     }
 
-    if ((day.maxPrecipMm || 0) >= 0.5) {
-        reasons.push(`precipitation up to ${day.maxPrecipMm} mm/h`);
-    }
     if (soaring.shearRisk === 'SEVERE' || soaring.shearRisk === 'MODERATE') {
         reasons.push(`${soaring.shearRisk.toLowerCase()} vertical shear (+${soaring.maxShearMph || 0} mph, Δ${soaring.maxDirShiftDeg || 0}°)`);
     }
@@ -114,10 +116,15 @@ export function buildDeterministicDayBrief({ site = {}, day = null, days = [], s
     const headline = rating === 'GO'
         ? `${bestWindow ? `Flyable ${bestWindow}` : 'Workable launch window'} — ${day.avgWindMph} G ${day.maxGustMph} mph ${day.dominantWindDirs || ''}`.trim()
         : rating === 'MARGINAL'
-            ? `Marginal ${day.avgWindMph} G ${day.maxGustMph} mph — ${spread >= 8 ? 'watch gust spread' : !dirsKnown ? 'verify wind sector locally' : 'selective window'}`
-            : `No-Fly today (${day.flyableDaylightHours || 0}/${day.totalDaylightHours || 13} workable hrs)`;
+            ? `Marginal ${day.avgWindMph} G ${day.maxGustMph} mph — ${hasRainHazard ? `rain risk up to ${Number(maxPrecipMm.toFixed(1))} mm/h` : spread >= 8 ? 'watch gust spread' : !dirsKnown ? 'verify wind sector locally' : 'selective window'}`
+            : hasRainHazard
+                ? `No-Fly today — Rain up to ${Number(maxPrecipMm.toFixed(1))} mm/h (${day.flyableDaylightHours || 0}/${day.totalDaylightHours || 13} workable hrs)`
+                : `No-Fly today (${day.flyableDaylightHours || 0}/${day.totalDaylightHours || 13} workable hrs)`;
 
     const safetyNotes = [];
+    if (hasRainHazard) {
+        safetyNotes.push('Active rain / wet canopy hazard — flying wet wings risks parachutal stall.');
+    }
     if (ratingMismatch) {
         safetyNotes.push(`Site notes recommend minimum ${minRating} rating (above your ${pilotCert.toUpperCase()} profile).`);
     }

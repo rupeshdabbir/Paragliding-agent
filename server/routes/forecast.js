@@ -182,6 +182,7 @@ router.get('/', async (req, res) => {
                 cloudCover,
                 visibility,
                 precipitation,
+                weatherCode: rawWeather.hourly.weatherCode?.[i] ?? null,
                 windShear,
                 thermal,
                 windDirectionsKnown,

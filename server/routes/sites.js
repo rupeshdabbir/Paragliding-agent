@@ -44,6 +44,7 @@ function evaluateSiteWithWeather(site, weather) {
             cloudCover: weather.current?.cloudCover ?? 0,
             visibility: weather.current?.visibility ?? 10000,
             precipitation: weather.current?.precipitation ?? 0,
+            weatherCode: weather.current?.weatherCode ?? null,
             windDirectionsKnown,
         });
         return {
@@ -95,6 +96,7 @@ function evaluateSiteWithWeather(site, weather) {
             cloudCover,
             visibility,
             precipitation,
+            weatherCode: weather.hourly.weatherCode?.[i] ?? null,
             windShear,
             thermal,
             windDirectionsKnown,

@@ -13,6 +13,7 @@ import {
     getSiteWindScore,
     isWindSpeedFlyable,
     scoreFlyingConditions,
+    describeWeatherCode,
 } from '../utils/windUtils.js';
 import {
     runWithSmartFallback,
@@ -219,6 +220,8 @@ export function buildDaySummary(hours = [], date) {
     const maxGust = Math.max(...daylight.map(h => h.windGusts || 0));
     const avgCloud = daylight.reduce((s, h) => s + (h.cloudCover || 0), 0) / daylight.length;
     const maxPrecip = Math.max(...daylight.map(h => h.precipitation || 0));
+    const codes = daylight.map(h => h.weatherCode).filter(v => v != null && Number.isFinite(Number(v))).map(Number);
+    const worstCond = codes.length > 0 ? describeWeatherCode(Math.max(...codes)) : null;
     const dirs = [...new Set(daylight.map(h => degreesToCardinal(h.windDirection || 0)))].join('/');
 
     const blhs = daylight.map(h => h.boundaryLayerHeight).filter(v => v != null);
@@ -227,6 +230,7 @@ export function buildDaySummary(hours = [], date) {
     const maxCape = capes.length > 0 ? Math.round(Math.max(...capes)) : null;
     const maxAloft180 = Math.max(...daylight.map(h => h.windSpeed180m || 0));
     const soaringExtra = [
+        worstCond ? `wx ${worstCond}` : null,
         maxAloft180 > 0 ? `591ft wind up to ${Math.round(maxAloft180)} mph` : null,
         maxBlhFt != null ? `thermal top ~${maxBlhFt}ft` : null,
         maxCape != null ? `CAPE ${maxCape} J/kg` : null,
@@ -301,6 +305,7 @@ export async function getAiWeeklyVerdicts(
                 windDirection: weather.hourly.windDirection10m?.[i],
                 cloudCover: weather.hourly.cloudCover?.[i],
                 precipitation: weather.hourly.precipitation?.[i],
+                weatherCode: weather.hourly.weatherCode?.[i],
                 visibility: weather.hourly.visibility?.[i],
                 boundaryLayerHeight: weather.hourly.boundaryLayerHeight?.[i],
                 cape: weather.hourly.cape?.[i],
@@ -327,7 +332,8 @@ FORECAST (daylight 6am-8pm):
 ${weekSummary}
 
 RULES:
-- Days 1-2 (first two dates): concise 1-2 sentence reasoning (mention wind speed, gusts/spread, direction alignment, shear/cloudbase, and any relevant local hazards/airspace/min-rating mismatch) + 0-2 short safetyNotes.
+- RAIN & STORMS FIRST: Whenever rain, showers, thunderstorms, or precip >= 0.3 mm/h appear in a day's forecast, IMMEDIATELY call out the rain/storm first in both the headline and reasoning and rate the day NO_GO (wet wings lose lift and risk collapse/parachutal stall).
+- Days 1-2 (first two dates): concise 1-2 sentence reasoning (mention rain/storms first if present, wind speed, gusts/spread, direction alignment, shear/cloudbase, and any relevant local hazards/airspace/min-rating mismatch) + 0-2 short safetyNotes.
 - Days 3-7: keep reasoning to ONE ultra-short sentence (<14 words) and empty safetyNotes [] to stay fast.
 - If supported launch winds are UNVERIFIED, NEVER output rating "GO" (use "MARGINAL" or "NO_GO") and note unverified launch aspect.
 
@@ -486,6 +492,9 @@ export function buildSiteBriefData(sitesData = []) {
         let runStart = null;
         let primaryIssue = null;
 
+        let maxPrecipMm = 0;
+        let worstWeatherCode = null;
+
         for (const idx of daylightIndices) {
             const windSpeed = weather.hourly.windSpeed10m?.[idx] ?? 0;
             const windGusts = weather.hourly.windGusts?.[idx] ?? 0;
@@ -493,10 +502,17 @@ export function buildSiteBriefData(sitesData = []) {
             const cloudCover = weather.hourly.cloudCover?.[idx] ?? 0;
             const visibility = weather.hourly.visibility?.[idx] ?? 10000;
             const precipitation = weather.hourly.precipitation?.[idx] ?? 0;
+            const weatherCode = weather.hourly.weatherCode?.[idx] ?? null;
+
+            if (precipitation > maxPrecipMm) maxPrecipMm = precipitation;
+            if (weatherCode != null && Number.isFinite(Number(weatherCode))) {
+                const wc = Number(weatherCode);
+                if (worstWeatherCode === null || wc > worstWeatherCode) worstWeatherCode = wc;
+            }
 
             const windScore = getSiteWindScore(site.windDirections, windDir);
             const windCheck = isWindSpeedFlyable(windSpeed, windGusts, site.siteTypes);
-            const cond = scoreFlyingConditions({ windScore, windCheck, cloudCover, visibility, precipitation });
+            const cond = scoreFlyingConditions({ windScore, windCheck, cloudCover, visibility, precipitation, weatherCode });
 
             if (!primaryIssue && cond.issues.length > 0) {
                 primaryIssue = cond.issues[0];
@@ -521,12 +537,17 @@ export function buildSiteBriefData(sitesData = []) {
         if (daylightIndices.length === 0 && weather.current) {
             const windScore = getSiteWindScore(site.windDirections, weather.current.windDirection10m ?? 0);
             const windCheck = isWindSpeedFlyable(weather.current.windSpeed10m ?? 0, weather.current.windGusts ?? 0, site.siteTypes);
+            const curPrecip = weather.current.precipitation ?? 0;
+            const curCode = weather.current.weatherCode ?? null;
+            maxPrecipMm = curPrecip;
+            worstWeatherCode = curCode != null && Number.isFinite(Number(curCode)) ? Number(curCode) : null;
             const cond = scoreFlyingConditions({
                 windScore,
                 windCheck,
                 cloudCover: weather.current.cloudCover ?? 0,
                 visibility: weather.current.visibility ?? 10000,
-                precipitation: weather.current.precipitation ?? 0,
+                precipitation: curPrecip,
+                weatherCode: curCode,
             });
             ruleRating = cond.rating;
             primaryIssue = cond.issues[0] || null;
@@ -558,6 +579,8 @@ export function buildSiteBriefData(sitesData = []) {
             supportedDirectionsText: windDirsSupported,
             avgWindMph: Math.round(avgWind),
             maxGustMph: Math.round(maxGust),
+            maxPrecipMm: Number(maxPrecipMm.toFixed(2)),
+            weatherCondition: describeWeatherCode(worstWeatherCode),
             windDirsToday: dirs || degreesToCardinal(weather.current?.windDirection10m || 0),
             ruleRating,
             bestWindow,
@@ -615,12 +638,16 @@ export function buildRuleBasedRegionalBrief(sitesData = []) {
     const top = rankings[0];
     const topSummary = summaries.find((s) => s.name === top.siteName) || summaries[0] || null;
     const topSiteObj = sitesData.find((d) => d.site?.name === top.siteName)?.site || sitesData[0]?.site || null;
+    const regionalMaxPrecip = Math.max(...summaries.map((s) => Number(s.maxPrecipMm) || 0), 0);
+    const hasRegionalRain = regionalMaxPrecip >= 0.5;
     return {
         regionHeadline: top.rating === 'GO'
             ? `Promising flying conditions today led by ${top.siteName}.`
             : top.rating === 'MARGINAL'
                 ? `Marginal regional conditions today — monitor wind limits carefully at ${top.siteName}.`
-                : `Unfavorable flying conditions across nearby launches today — wait for a cleaner window.`,
+                : hasRegionalRain
+                    ? `No-Fly across nearby launches today — active rain up to ${Number(regionalMaxPrecip.toFixed(1))} mm/h.`
+                    : `Unfavorable flying conditions across nearby launches today — wait for a cleaner window.`,
         siteOfDay: top.siteName,
         topPick: top ? {
             ...top,
@@ -630,10 +657,14 @@ export function buildRuleBasedRegionalBrief(sitesData = []) {
             altitude: topSummary?.altitude ?? topSiteObj?.altitude ?? 0,
             avgWindMph: topSummary?.avgWindMph ?? null,
             maxGustMph: topSummary?.maxGustMph ?? null,
+            maxPrecipMm: topSummary?.maxPrecipMm ?? 0,
+            weatherCondition: topSummary?.weatherCondition ?? null,
             windDirsToday: topSummary?.windDirsToday || null,
         } : null,
         rankings,
-        overallSafetyNote: 'Always verify live windsock and local pilot reports at launch before flying.',
+        overallSafetyNote: hasRegionalRain
+            ? 'Active rain / wet canopy hazard across the region — flying wet wings risks collapse and parachutal stall.'
+            : 'Always verify live windsock and local pilot reports at launch before flying.',
         sitesSummary: summaries,
         usedModel: 'rule-based',
         aiGenerated: false,
@@ -685,13 +716,14 @@ export async function getRegionalComparativeVerdict(
     const siteSummaries = baseline.sitesSummary.map(s => `SITE: ${s.name}
 - Launch Altitude: ${s.altitude}ft ASL
 - Supported Directions: ${s.supportedDirectionsText}
-- Today's Summary: avg wind ${s.avgWindMph} mph from ${s.windDirsToday}, max gusts ${s.maxGustMph} mph (Rule Rating: ${s.ruleRating})
+- Today's Summary: avg wind ${s.avgWindMph} mph from ${s.windDirsToday}, max gusts ${s.maxGustMph} mph, max precip ${s.maxPrecipMm ?? 0} mm/h${s.weatherCondition ? `, wx ${s.weatherCondition}` : ''} (Rule Rating: ${s.ruleRating})
 - Site Types: ${JSON.stringify(s.siteTypes)}
 ${s.starred ? '- User Preference: This is a STARRED/FAVORITE site by the user.' : ''}`).join('\n---\n');
 
     const prompt = `You are an expert paragliding regional coordinator. Analyze the following paragliding sites and their conditions for TODAY to provide a ranked "Morning Brief" for pilots.${pilotProfileBlock}
 
 Some sites are "STARRED/FAVORITE" by the user. While safety is the priority, give these sites extra consideration for "Site of the Day" if they are flyable (GO or MARGINAL).
+RAIN & STORMS FIRST: Whenever active rain, showers, storms, or precip >= 0.3 mm/h affect the region, lead the Morning Headline and site explanations with the rain hazard and rate affected sites NO_GO (wet wings lose lift and risk collapse/parachutal stall).
 
 SITES DATA:
 ${siteSummaries}

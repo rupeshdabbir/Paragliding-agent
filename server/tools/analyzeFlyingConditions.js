@@ -26,6 +26,8 @@ import {
     computeCloudbaseFt,
     computeThermalQuality,
     scoreFlyingConditions,
+    describeWeatherCode,
+    buildRainWarning,
 } from '../utils/windUtils.js';
 import { formatSupportedWindDirections } from '../../shared/pilotProfile.js';
 import {
@@ -109,6 +111,8 @@ export function buildSevenDaySiteOutlook(site, weather, maxDays = 14, modelId = 
         const speeds = [];
         const gusts = [];
         const precips = [];
+        const precipProbs = [];
+        const weatherCodes = [];
         let primaryIssue = null;
 
         for (const i of evalIndices) {
@@ -122,10 +126,14 @@ export function buildSevenDaySiteOutlook(site, weather, maxDays = 14, modelId = 
             const cloudCover = Number(hourly.cloudCover?.[i] ?? 0);
             const visibility = Number(hourly.visibility?.[i] ?? 10000);
             const precipitation = Number(hourly.precipitation?.[i] ?? 0);
+            const precipProb = hourly.precipProb?.[i];
+            const weatherCode = hourly.weatherCode?.[i] ?? null;
 
             speeds.push(speed);
             gusts.push(gust);
             precips.push(precipitation);
+            if (precipProb != null && Number.isFinite(Number(precipProb))) precipProbs.push(Number(precipProb));
+            if (weatherCode != null && Number.isFinite(Number(weatherCode))) weatherCodes.push(Number(weatherCode));
 
             const cardinal = degreesToCardinal(dir);
             dirCounts[cardinal] = (dirCounts[cardinal] || 0) + 1;
@@ -152,6 +160,7 @@ export function buildSevenDaySiteOutlook(site, weather, maxDays = 14, modelId = 
                 cloudCover,
                 visibility,
                 precipitation,
+                weatherCode,
                 windShear,
                 thermal,
                 windDirectionsKnown,
@@ -187,6 +196,9 @@ export function buildSevenDaySiteOutlook(site, weather, maxDays = 14, modelId = 
         const avgWindMph = Math.round(speeds.reduce((a, b) => a + b, 0) / totalDaylightHours);
         const maxGustMph = gusts.length > 0 ? Math.round(Math.max(...gusts)) : 0;
         const maxPrecipMm = precips.length > 0 ? Number(Math.max(...precips).toFixed(2)) : 0;
+        const maxPrecipProbPct = precipProbs.length > 0 ? Math.round(Math.max(...precipProbs)) : null;
+        const worstWeatherCode = weatherCodes.length > 0 ? Math.max(...weatherCodes) : null;
+        const weatherCondition = describeWeatherCode(worstWeatherCode);
         const dominantDir = Object.entries(dirCounts).sort((a, b) => b[1] - a[1])[0]?.[0] || 'VAR';
         const bestWindow = bestStart && bestEnd && maxRun > 0
             ? (bestStart === bestEnd ? formatCompactHour(bestStart) : `${formatCompactHour(bestStart)}-${formatCompactHour(bestEnd)}`)
@@ -208,6 +220,7 @@ export function buildSevenDaySiteOutlook(site, weather, maxDays = 14, modelId = 
             date,
             dayName,
             rating,
+            weatherCondition,
             avgWindMph,
             maxGustMph,
             dominantDir,
@@ -215,6 +228,7 @@ export function buildSevenDaySiteOutlook(site, weather, maxDays = 14, modelId = 
             totalDaylightHours,
             bestWindow,
             maxPrecipMm,
+            maxPrecipProbPct,
             confidenceTier,
             summary,
         });
@@ -306,6 +320,8 @@ export async function analyzeFlyingConditions({
         const cloudCover = current.cloudCover ?? 0;
         const visibility = current.visibility ?? 10000;
         const precipitation = current.precipitation ?? 0;
+        const weatherCode = current.weatherCode ?? hourly.weatherCode?.[currentIdx] ?? null;
+        const weatherCondition = describeWeatherCode(weatherCode);
         const windCardinal = degreesToCardinal(windDir);
 
         const windDirectionsKnown =
@@ -336,6 +352,7 @@ export async function analyzeFlyingConditions({
             cloudCover,
             visibility,
             precipitation,
+            weatherCode,
             windShear,
             thermal,
             windDirectionsKnown,
@@ -350,8 +367,30 @@ export async function analyzeFlyingConditions({
                 dir: degreesToCardinal(hourly.windDirection10m?.[i] ?? 0),
                 aloft591ftMph: hourly.windSpeed180m?.[i] != null ? Math.round(hourly.windSpeed180m[i]) : null,
                 precipMm: hourly.precipitation?.[i] ?? 0,
+                precipProbPct: hourly.precipProb?.[i] != null && Number.isFinite(Number(hourly.precipProb[i]))
+                    ? Math.round(Number(hourly.precipProb[i]))
+                    : null,
+                weatherCondition: describeWeatherCode(hourly.weatherCode?.[i] ?? null),
             };
         });
+
+        const maxPrecipNext6hMm = next6Hours.length > 0
+            ? Number(Math.max(...next6Hours.map((h) => Number(h.precipMm) || 0)).toFixed(2))
+            : 0;
+        const next6Probs = next6Hours.map((h) => h.precipProbPct).filter((v) => v != null);
+        const maxPrecipProbNext6hPct = next6Probs.length > 0 ? Math.max(...next6Probs) : null;
+        const next6Codes = times.slice(currentIdx, currentIdx + 6).map((_, offset) => hourly.weatherCode?.[currentIdx + offset]);
+        const rainWarning = buildRainWarning({
+            currentPrecipMm: precipitation,
+            currentWeatherCode: weatherCode,
+            maxPrecipNext6hMm,
+            maxPrecipProbNext6hPct,
+            next6hWeatherCodes: next6Codes,
+        });
+        const issues = [...conditions.issues];
+        if (rainWarning && !issues.some((i) => i.includes('Active rain/storm') || i.includes('Rain/storm forecast'))) {
+            issues.unshift(rainWarning);
+        }
 
         const outlook = buildSevenDaySiteOutlook(site, weather, clampedDays, spec.id);
 
@@ -368,6 +407,8 @@ export async function analyzeFlyingConditions({
             },
             analysis: {
                 rating: conditions.rating,
+                weatherCondition,
+                rainWarning,
                 windDirection: windCardinal,
                 windDegrees: windDir,
                 windScore,
@@ -384,8 +425,10 @@ export async function analyzeFlyingConditions({
                 cloudCover,
                 visibilityMi: Number((visibility / 1609.34).toFixed(1)),
                 precipitationMmH: precipitation,
+                maxPrecipNext6hMm,
+                maxPrecipProbNext6hPct,
                 positives: conditions.positives,
-                issues: conditions.issues,
+                issues,
             },
             next6Hours,
             sevenDayOutlook: outlook,
@@ -394,6 +437,7 @@ export async function analyzeFlyingConditions({
     });
 
     const leadCurrent = perSiteWeather[0]?.current || {};
+    const leadAnalysis = analyses[0]?.analysis || {};
     const today = leadCurrent.time?.slice(0, 10) || perSiteWeather[0]?.hourly?.times?.[0]?.slice(0, 10) || null;
     const leadOutlook = analyses[0]?.outlook || [];
     const maxForecastDate = leadOutlook[leadOutlook.length - 1]?.date || null;
@@ -411,13 +455,19 @@ export async function analyzeFlyingConditions({
         sources,
         location: { lat, lng },
         analysisType: `Deterministic ${leadOutlook.length}-day per-site soaring & shear analysis`,
+        rainWarning: leadAnalysis.rainWarning || null,
         currentConditions: {
+            weatherCondition: leadAnalysis.weatherCondition || describeWeatherCode(leadCurrent.weatherCode ?? null),
+            rainWarning: leadAnalysis.rainWarning || null,
             windDirection: degreesToCardinal(leadCurrent.windDirection10m ?? 0),
             windDegrees: leadCurrent.windDirection10m ?? 0,
             windSpeedMph: Math.round(leadCurrent.windSpeed10m ?? 0),
             gustsMph: Math.round(leadCurrent.windGusts ?? 0),
             cloudCover: leadCurrent.cloudCover ?? 0,
             precipitation: leadCurrent.precipitation ?? 0,
+            precipitationMmH: leadCurrent.precipitation ?? 0,
+            maxPrecipNext6hMm: leadAnalysis.maxPrecipNext6hMm ?? 0,
+            maxPrecipProbNext6hPct: leadAnalysis.maxPrecipProbNext6hPct ?? null,
             temperature: leadCurrent.temperature,
         },
         sites: analyses,

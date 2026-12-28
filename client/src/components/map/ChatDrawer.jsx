@@ -6,6 +6,7 @@ import ChatPanel from '../ChatPanel.jsx';
 import LiveVoiceStage from '../live/LiveVoiceStage.jsx';
 import { useChat } from '../../hooks/useChat.js';
 import { useGeminiLive } from '../../hooks/useGeminiLive.js';
+import { readCachedLastLocation } from '../../hooks/useGeolocation.js';
 import { useAppConfig } from '../../context/AppConfigContext.jsx';
 
 export default function ChatDrawer({
@@ -26,7 +27,7 @@ export default function ChatDrawer({
 
     useEffect(() => { setShareLocation(true); }, [contextSite?.name]);
 
-    const effectiveLocation = contextSite || location;
+    const effectiveLocation = contextSite || location || readCachedLastLocation();
     const live = useGeminiLive({
         location: shareLocation && effectiveLocation ? effectiveLocation : null,
         history: messages,
@@ -210,6 +211,7 @@ export default function ChatDrawer({
                     <LiveVoiceStage
                         live={live}
                         contextSite={contextSite}
+                        userLocation={shareLocation ? effectiveLocation : null}
                         variant="drawer"
                         onExitToText={() => setLiveMode(false)}
                         onOpenSettings={openSettings}

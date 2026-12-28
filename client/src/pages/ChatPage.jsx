@@ -4,7 +4,11 @@ import ChatPanel from '../components/ChatPanel.jsx';
 import LiveVoiceStage from '../components/live/LiveVoiceStage.jsx';
 import { useChat } from '../hooks/useChat.js';
 import { useGeminiLive } from '../hooks/useGeminiLive.js';
-import { useGeolocation } from '../hooks/useGeolocation.js';
+import {
+    useGeolocation,
+    readCachedLastLocation,
+    fetchEdgeLocation,
+} from '../hooks/useGeolocation.js';
 import { usePilotProfile } from '../hooks/usePilotProfile.js';
 import { useAppConfig } from '../context/AppConfigContext.jsx';
 
@@ -49,9 +53,11 @@ export default function ChatPage() {
     } = useChat({ initialMessages: incomingSeedMessages });
 
     const [input, setInput] = useState('');
-    const [shareLocation, setShareLocation] = useState(Boolean(routerLocation.state?.site || siteParam));
+    const [shareLocation, setShareLocation] = useState(true);
     const [liveMode, setLiveMode] = useState(modeParam === 'voice');
     const [contextSite, setContextSite] = useState(routerLocation.state?.site || null);
+    const [edgeLocation, setEdgeLocation] = useState(null);
+    const [cachedLastLocation] = useState(readCachedLastLocation);
 
     const { location, loading: locLoading, requestLocation } = useGeolocation();
     const { hasProfile, summary: profileSummary } = usePilotProfile();
@@ -98,7 +104,20 @@ export default function ChatPage() {
         return () => controller.abort();
     }, [siteParam, contextSite]);
 
-    const effectiveLocation = contextSite || (shareLocation && location ? location : null);
+    // Hydrate zero-permission location on mount: passive GPS (if already granted) + Vercel Edge Geo fallback
+    useEffect(() => {
+        if (contextSite || location) return undefined;
+        requestLocation({ passive: true });
+        const controller = new AbortController();
+        fetchEdgeLocation({ timeoutMs: 2500, signal: controller.signal }).then((loc) => {
+            if (!controller.signal.aborted && loc) {
+                setEdgeLocation(loc);
+            }
+        });
+        return () => controller.abort();
+    }, [contextSite, location, requestLocation]);
+
+    const effectiveLocation = contextSite || location || edgeLocation || cachedLastLocation || null;
 
     const live = useGeminiLive({
         location: shareLocation && effectiveLocation ? effectiveLocation : null,
@@ -200,6 +219,7 @@ export default function ChatPage() {
                     <LiveVoiceStage
                         live={live}
                         contextSite={contextSite}
+                        userLocation={shareLocation ? effectiveLocation : null}
                         variant="page"
                         hideTextToggle
                         autoStart={autoStartVoice}

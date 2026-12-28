@@ -25,6 +25,8 @@ import {
     computeCloudbaseFt,
     computeThermalQuality,
     scoreFlyingConditions,
+    describeWeatherCode,
+    buildRainWarning,
 } from '../utils/windUtils.js';
 import { formatSupportedWindDirections } from '../../shared/pilotProfile.js';
 import {
@@ -173,6 +175,8 @@ export async function lookupSiteConditions({
     const cloudCover = current.cloudCover ?? 0;
     const visibility = current.visibility ?? 10000;
     const precipitation = current.precipitation ?? 0;
+    const weatherCode = current.weatherCode ?? hourly.weatherCode?.[currentIdx] ?? null;
+    const weatherCondition = describeWeatherCode(weatherCode);
     const windDirectionsKnown =
         site.windDirectionsKnown !== false &&
         Object.values(site.windDirections || {}).some((v) => Number(v) >= 1);
@@ -200,6 +204,7 @@ export async function lookupSiteConditions({
         cloudCover,
         visibility,
         precipitation,
+        weatherCode,
         windShear,
         thermal,
         windDirectionsKnown,
@@ -214,8 +219,30 @@ export async function lookupSiteConditions({
             dir: degreesToCardinal(hourly.windDirection10m?.[i] ?? 0),
             aloft591ftMph: hourly.windSpeed180m?.[i] != null ? Math.round(hourly.windSpeed180m[i]) : null,
             precipMm: hourly.precipitation?.[i] ?? 0,
+            precipProbPct: hourly.precipProb?.[i] != null && Number.isFinite(Number(hourly.precipProb[i]))
+                ? Math.round(Number(hourly.precipProb[i]))
+                : null,
+            weatherCondition: describeWeatherCode(hourly.weatherCode?.[i] ?? null),
         };
     });
+
+    const maxPrecipNext6hMm = next6Hours.length > 0
+        ? Number(Math.max(...next6Hours.map((h) => Number(h.precipMm) || 0)).toFixed(2))
+        : 0;
+    const next6Probs = next6Hours.map((h) => h.precipProbPct).filter((v) => v != null);
+    const maxPrecipProbNext6hPct = next6Probs.length > 0 ? Math.max(...next6Probs) : null;
+    const next6Codes = times.slice(currentIdx, currentIdx + 6).map((_, offset) => hourly.weatherCode?.[currentIdx + offset]);
+    const rainWarning = buildRainWarning({
+        currentPrecipMm: precipitation,
+        currentWeatherCode: weatherCode,
+        maxPrecipNext6hMm,
+        maxPrecipProbNext6hPct,
+        next6hWeatherCodes: next6Codes,
+    });
+    const issues = [...conditions.issues];
+    if (rainWarning && !issues.some((i) => i.includes('Active rain/storm') || i.includes('Rain/storm forecast'))) {
+        issues.unshift(rainWarning);
+    }
 
     const outlook = buildMultiDaySiteOutlook(site, weather, clampedDays, spec.id);
     const today = current.time?.slice(0, 10) || outlook[0]?.date || null;
@@ -347,6 +374,7 @@ export async function lookupSiteConditions({
         modelMaxDays: spec.maxForecastDays,
         maxForecastDate,
         horizonNote,
+        rainWarning,
         sources,
         site: {
             id: site.id,
@@ -372,6 +400,8 @@ export async function lookupSiteConditions({
         currentConditions: {
             time: current.time || null,
             rating: conditions.rating,
+            weatherCondition,
+            rainWarning,
             windSpeedMph: Math.round(windSpeed),
             windGustMph: Math.round(windGusts),
             gustSpreadMph: Math.round(windCheck.gustSpread || 0),
@@ -386,8 +416,11 @@ export async function lookupSiteConditions({
             tempF: cToF(current.temperature),
             cloudCover,
             precipMm: precipitation,
+            precipitationMmH: precipitation,
+            maxPrecipNext6hMm,
+            maxPrecipProbNext6hPct,
             positives: conditions.positives,
-            issues: conditions.issues,
+            issues,
         },
         next6Hours,
         outlook,
