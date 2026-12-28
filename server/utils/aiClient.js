@@ -26,9 +26,13 @@ export async function runWithSmartFallback({
     signal = null,
     reqId = null,
     onStatus = null,
+    maxAttempts = null,
     attempt,
 }) {
-    const fallbackChain = getSmartFallbackChain(provider, preferredModel, apiKey);
+    const fullChain = getSmartFallbackChain(provider, preferredModel, apiKey);
+    const fallbackChain = maxAttempts && maxAttempts > 0
+        ? fullChain.slice(0, maxAttempts)
+        : fullChain;
     let lastErr;
 
     for (let i = 0; i < fallbackChain.length; i++) {
@@ -43,7 +47,10 @@ export async function runWithSmartFallback({
 
             const isTimeout =
                 err?.code === 'ETIMEDOUT' ||
-                String(err?.message || '').toLowerCase().includes('timed out');
+                err?.name === 'TimeoutError' ||
+                err?.name === 'AbortError' ||
+                String(err?.message || '').toLowerCase().includes('timed out') ||
+                String(err?.message || '').toLowerCase().includes('timeout');
             const classifiedErr = isTimeout
                 ? Object.assign(new Error('504 model timeout'), { status: 504 })
                 : err;

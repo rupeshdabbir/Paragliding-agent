@@ -52,14 +52,36 @@ const briefCache = new NodeCache({
 
 // ─── Provider-agnostic JSON completion ───────────────────────────────────────
 
-async function withFallbackChain(provider, preferredModel, apiKey, fn) {
+const VERDICT_MODEL_TIMEOUT_MS = 10_000; // Hard per-model timeout so verdicts never hang >10s/model
+const VERDICT_MAX_FALLBACK_ATTEMPTS = 3; // Cap cascade to 3 fast models (bounded <25s total)
+
+async function withFallbackChain(provider, preferredModel, apiKey, fn, opts = {}) {
     const { output, usedModel } = await runWithSmartFallback({
         provider,
         preferredModel,
         apiKey,
+        maxAttempts: opts.maxAttempts ?? VERDICT_MAX_FALLBACK_ATTEMPTS,
         attempt: fn,
     });
     return { ...output, usedModel };
+}
+
+/**
+ * Race a promise against a hard timeout so a stalled upstream SDK call can never hang forever.
+ */
+function withTimeout(promise, ms, label = 'LLM request') {
+    let timer;
+    return Promise.race([
+        promise,
+        new Promise((_, reject) => {
+            timer = setTimeout(() => {
+                const err = new Error(`${label} timed out after ${Math.round(ms / 1000)}s`);
+                err.name = 'TimeoutError';
+                err.status = 504;
+                reject(err);
+            }, ms);
+        }),
+    ]).finally(() => clearTimeout(timer));
 }
 
 /**
@@ -68,9 +90,10 @@ async function withFallbackChain(provider, preferredModel, apiKey, fn) {
 async function callJsonLLM(prompt, provider = 'gemini', apiKey = null, opts = {}) {
     const temperature = opts.temperature ?? 0.2;
     const maxTokens = opts.maxTokens ?? 4096;
+    const timeoutMs = opts.timeoutMs ?? VERDICT_MODEL_TIMEOUT_MS;
     const preferredModel = opts.preferredModel || opts.modelOverrides?.[provider] || null;
 
-    // ── Gemini (Official @google/genai SDK — LOW thinking for fast JSON verdicts) ─
+    // ── Gemini (Official @google/genai SDK — fast thinking + hard 10s per-model timeout) ─
     if (provider === 'gemini') {
         const ai = getGenAI(apiKey);
         return withFallbackChain('gemini', preferredModel, apiKey, async (modelName) => {
@@ -79,18 +102,28 @@ async function callJsonLLM(prompt, provider = 'gemini', apiKey = null, opts = {}
                 temperature,
                 maxOutputTokens: maxTokens,
                 responseMimeType: 'application/json',
+                httpOptions: { timeout: timeoutMs },
+                abortSignal: AbortSignal.timeout(timeoutMs + 1000),
             };
-            // Gemini 4 / thinking-capable models default to HIGH thinking (5-12s latency).
-            // Use MINIMAL thinking for fast structured JSON verdicts (~1-2s).
-            if (lower.includes('helium') || lower.includes('neon') || lower.includes('carbon') || lower.includes('hydrogen')) {
-                config.thinkingConfig = { thinkingLevel: 'minimal' };
+            // Gemini thinking models default to HIGH thinking (5-15s latency).
+            // Use MINIMAL/LOW for fast structured JSON verdicts (~1-3s) per model family.
+            if (lower.includes('2.5-flash')) {
+                config.thinkingConfig = { thinkingBudget: 0 };
+            } else if (lower.includes('helium') || lower.includes('3.5-flash') || lower.includes('3.8-flash') || lower.includes('3.1-flash') || lower.includes('3-flash')) {
+                config.thinkingConfig = { thinkingLevel: 'MINIMAL' };
+            } else if (lower.includes('neon') || lower.includes('carbon') || lower.includes('hydrogen') || lower.includes('3-pro')) {
+                config.thinkingConfig = { thinkingLevel: 'LOW' };
             }
 
-            const result = await ai.models.generateContent({
-                model: modelName,
-                contents: prompt,
-                config,
-            });
+            const result = await withTimeout(
+                ai.models.generateContent({
+                    model: modelName,
+                    contents: prompt,
+                    config,
+                }),
+                timeoutMs + 1500,
+                `Gemini (${modelName})`
+            );
             const raw = typeof result?.text === 'string' ? result.text.trim() : '';
             return { raw, cleaned: stripFences(raw) };
         });
@@ -101,23 +134,27 @@ async function callJsonLLM(prompt, provider = 'gemini', apiKey = null, opts = {}
         if (!apiKey) throw new Error(`Missing API key for ${provider}. Configure your key in Settings.`);
         const { default: OpenAI } = await import('openai');
         const BASE_URLS = { openai: undefined, grok: 'https://api.x.ai/v1' };
-        const client = new OpenAI({ apiKey, baseURL: BASE_URLS[provider] });
+        const client = new OpenAI({ apiKey, baseURL: BASE_URLS[provider], timeout: timeoutMs, maxRetries: 0 });
 
         return withFallbackChain(provider, preferredModel, apiKey, async (modelName) => {
             console.log(`[aiVerdict] Calling ${provider} (${modelName}) for JSON completion…`);
-            const response = await client.chat.completions.create({
-                model: modelName,
-                temperature,
-                max_tokens: maxTokens,
-                response_format: { type: 'json_object' },
-                messages: [
-                    {
-                        role: 'system',
-                        content: 'You are an expert paragliding safety analyst. Always respond with valid JSON only — no markdown, no prose.',
-                    },
-                    { role: 'user', content: prompt },
-                ],
-            });
+            const response = await withTimeout(
+                client.chat.completions.create({
+                    model: modelName,
+                    temperature,
+                    max_tokens: maxTokens,
+                    response_format: { type: 'json_object' },
+                    messages: [
+                        {
+                            role: 'system',
+                            content: 'You are an expert paragliding safety analyst. Always respond with valid JSON only — no markdown, no prose.',
+                        },
+                        { role: 'user', content: prompt },
+                    ],
+                }),
+                timeoutMs + 1500,
+                `${provider} (${modelName})`
+            );
             const raw = response.choices[0]?.message?.content?.trim() || '';
             return { raw, cleaned: stripFences(raw) };
         });
@@ -127,17 +164,21 @@ async function callJsonLLM(prompt, provider = 'gemini', apiKey = null, opts = {}
     if (provider === 'anthropic') {
         if (!apiKey) throw new Error('Missing API key for Anthropic Claude. Configure your key in Settings.');
         const Anthropic = (await import('@anthropic-ai/sdk')).default;
-        const client = new Anthropic({ apiKey });
+        const client = new Anthropic({ apiKey, timeout: timeoutMs, maxRetries: 0 });
 
         return withFallbackChain('anthropic', preferredModel, apiKey, async (modelName) => {
             console.log(`[aiVerdict] Calling Anthropic (${modelName}) for JSON completion…`);
-            const response = await client.messages.create({
-                model: modelName,
-                max_tokens: Math.min(maxTokens, 4096),
-                temperature,
-                system: 'You are an expert paragliding safety analyst. Always respond with a single valid JSON object — no markdown fences, no prose, no explanation before or after the JSON.',
-                messages: [{ role: 'user', content: prompt }],
-            });
+            const response = await withTimeout(
+                client.messages.create({
+                    model: modelName,
+                    max_tokens: Math.min(maxTokens, 4096),
+                    temperature,
+                    system: 'You are an expert paragliding safety analyst. Always respond with a single valid JSON object — no markdown fences, no prose, no explanation before or after the JSON.',
+                    messages: [{ role: 'user', content: prompt }],
+                }),
+                timeoutMs + 1500,
+                `Anthropic (${modelName})`
+            );
             const raw = response.content.filter(b => b.type === 'text').map(b => b.text).join('').trim();
             return { raw, cleaned: stripFences(raw) };
         });

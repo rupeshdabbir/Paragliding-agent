@@ -1,6 +1,6 @@
 import express from 'express';
 import { getSites } from '../tools/getSites.js';
-import { getWeather, getBatchWeather } from '../tools/getWeather.js';
+import { getWeather, getLeanMapWeatherBatch } from '../tools/getWeather.js';
 import {
     degreesToCardinal,
     getSiteWindScore,
@@ -122,18 +122,35 @@ function evaluateSiteWithWeather(site, weather) {
     };
 }
 
-// GET /api/sites?lat=&lng=&distance=&limit=
+// GET /api/sites?lat=&lng=&distance=&limit=&skipWeather=1
 router.get('/', async (req, res) => {
     const coords = parseCoordinates(req.query.lat, req.query.lng);
     if (coords.error) return res.status(400).json({ error: coords.error });
 
     const distance = parseBoundedNumber(req.query.distance, 50, { min: 1, max: 500 });
     const limit = parseBoundedNumber(req.query.limit, 25, { min: 1, max: 80, integer: true });
+    const skipWeather = req.query.skipWeather === '1' || req.query.skipWeather === 'true';
 
     try {
         const t0 = Date.now();
         const sites = await getSites({ lat: coords.lat, lng: coords.lng, distance, limit });
         const sitesMs = Date.now() - t0;
+
+        // Stage 1 progressive fast path (`?skipWeather=1`): return all nearby launches in ~2ms
+        // so the map renders pins immediately while Stage 2 hydrates live wind colors in background.
+        if (skipWeather) {
+            res.setHeader('Server-Timing', `sites;dur=${sitesMs}`);
+            res.setHeader('Cache-Control', 'public, s-maxage=3600, stale-while-revalidate=86400');
+            return res.json({
+                sites: sites.map((site) => ({
+                    ...site,
+                    rating: 'LOADING',
+                    weatherPending: true,
+                })),
+                weather: null,
+                weatherPending: true,
+            });
+        }
 
         if (sites.length === 0) {
             const centerWeather = await getWeather({ lat: coords.lat, lng: coords.lng });
@@ -141,17 +158,15 @@ router.get('/', async (req, res) => {
             return res.json({ sites: [], weather: centerWeather.current });
         }
 
-        // Batch per-site Open-Meteo weather in ONE HTTP request so coastal and inland
-        // sites each get their own true local wind, shear, and rating.
+        // Stage 2: Lean 5-variable Open-Meteo batch (~9x smaller payload -> ~300-600ms for 60 sites)
         const tw0 = Date.now();
         let perSiteWeather = [];
         try {
-            perSiteWeather = await getBatchWeather(
-                sites.map((s) => ({ lat: s.lat, lng: s.lng })),
-                { forecastDays: 2 }
+            perSiteWeather = await getLeanMapWeatherBatch(
+                sites.map((s) => ({ lat: s.lat, lng: s.lng }))
             );
         } catch (batchErr) {
-            console.warn('[sites] Batched Open-Meteo failed, falling back to search-center weather:', batchErr.message);
+            console.warn('[sites] Lean batched Open-Meteo failed, falling back to search-center weather:', batchErr.message);
             const fallbackWeather = await getWeather({ lat: coords.lat, lng: coords.lng });
             perSiteWeather = sites.map(() => fallbackWeather);
         }
@@ -163,6 +178,8 @@ router.get('/', async (req, res) => {
         });
 
         res.setHeader('Server-Timing', `sites;dur=${sitesMs}, weather;dur=${weatherMs}`);
+        // 5-min edge cache so regional map loads stay fresh while feeling instant across nearby pilots
+        res.setHeader('Cache-Control', 'public, s-maxage=300, stale-while-revalidate=600');
         res.json({
             sites: enriched,
             weather: perSiteWeather[0]?.current || null,

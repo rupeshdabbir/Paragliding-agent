@@ -21,9 +21,13 @@ export default function DaySummaryCard({ day, label, active, onClick, aiVerdict 
                     {label}
                 </span>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-                    {aiPowered && (
+                    {aiPowered ? (
                         <span title="AI-powered verdict" style={{ display: 'inline-flex', alignItems: 'center', gap: 3, background: 'var(--color-sky-dim)', border: '1px solid rgba(0,200,255,0.25)', borderRadius: 100, padding: '1px 6px', fontSize: '0.58rem', fontWeight: 700, color: 'var(--color-sky)' }}>
                             <Sparkles size={8} /> AI
+                        </span>
+                    ) : (
+                        <span title="Instant deterministic weather rule rating" style={{ display: 'inline-flex', alignItems: 'center', background: 'var(--color-surface-3)', border: '1px solid var(--color-border-subtle)', borderRadius: 100, padding: '1px 6px', fontSize: '0.56rem', fontWeight: 700, color: 'var(--color-text-dim)', letterSpacing: '0.04em' }}>
+                            RULE
                         </span>
                     )}
                     {RATING_ICON[displayRating]}

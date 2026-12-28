@@ -65,6 +65,28 @@ app.use('/api/brief', briefRouter);
 app.use('/api/validate', validateRouter);
 app.use('/api/models', modelsRouter);
 
+// Edge IP geolocation hint (0ms on Vercel production, zero stale localStorage)
+app.get('/api/location', (req, res) => {
+    const rawLat = req.headers['x-vercel-ip-latitude'];
+    const rawLng = req.headers['x-vercel-ip-longitude'];
+    const lat = rawLat != null ? Number(rawLat) : NaN;
+    const lng = rawLng != null ? Number(rawLng) : NaN;
+
+    if (Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180) {
+        const city = typeof req.headers['x-vercel-ip-city'] === 'string'
+            ? decodeURIComponent(req.headers['x-vercel-ip-city'])
+            : null;
+        const region = typeof req.headers['x-vercel-ip-country-region'] === 'string'
+            ? req.headers['x-vercel-ip-country-region']
+            : null;
+        res.setHeader('Cache-Control', 'no-store');
+        return res.json({ detected: true, lat, lng, city, region, source: 'edge-geo' });
+    }
+
+    res.setHeader('Cache-Control', 'no-store');
+    return res.json({ detected: false, source: 'none' });
+});
+
 // Health check
 app.get('/api/health', (req, res) => {
     const catalog = getCatalogStats();

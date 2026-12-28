@@ -39,6 +39,7 @@ export default function MapView() {
 
     const [sites, setSites] = useState([]);
     const [loadingSites, setLoadingSites] = useState(false);
+    const [loadingWeather, setLoadingWeather] = useState(false);
     const [selectedSite, setSelectedSite] = useState(null);
     const [distance, setDistance] = useState(35);
     const [mapCenter, setMapCenter] = useState([37.7749, -122.4194]);
@@ -59,6 +60,7 @@ export default function MapView() {
 
     const filterRef = useRef(null);
     const lastFetchCenter = useRef(null);
+    const sitesAbortRef = useRef(null);
     const leafletMapRef = useRef(null);
     const isDraggingForecast = useRef(false);
     const dragStartXForecast = useRef(0);
@@ -156,6 +158,24 @@ export default function MapView() {
     useEffect(() => {
         requestLocation();
         setPortalTarget(document.getElementById('navbar-portal-target'));
+
+        // Fast 0ms Vercel Edge Geo hint (no stale localStorage!) so production opens
+        // immediately on the user's current city while browser GPS refines in parallel.
+        const geoController = new AbortController();
+        fetch('/api/location', { signal: geoController.signal })
+            .then((res) => (res.ok ? res.json() : null))
+            .then((data) => {
+                if (geoController.signal.aborted || !data?.detected) return;
+                // Only use edge-geo if browser GPS hasn't already resolved & fetched
+                if (!lastFetchCenter.current) {
+                    setMapCenter([data.lat, data.lng]);
+                    setMapZoom(10);
+                    fetchSites({ lat: data.lat, lng: data.lng }, distance);
+                }
+            })
+            .catch(() => { /* ignore locally or if aborted */ });
+
+        return () => geoController.abort();
     }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
     useEffect(() => {
@@ -204,32 +224,74 @@ export default function MapView() {
 
     const fetchSites = useCallback(async (loc, dist) => {
         if (!loc) return;
+        if (sitesAbortRef.current) sitesAbortRef.current.abort();
+        const controller = new AbortController();
+        sitesAbortRef.current = controller;
+
         setLoadingSites(true);
-        setSites([]);
+        setLoadingWeather(false);
         setSelectedSite(null);
         setSearchedSite(null);
         setSearchCenter({ lat: loc.lat, lng: loc.lng });
         setShowSearchHere(false);
+
+        const distKm = (dist * 1.60934).toFixed(1);
+        const baseUrl = `/api/sites?lat=${loc.lat}&lng=${loc.lng}&distance=${distKm}&limit=60`;
+
         try {
             trackEvent('sites_fetched', { distance: dist });
-            const distKm = (dist * 1.60934).toFixed(1);
-            const res = await fetch(`/api/sites?lat=${loc.lat}&lng=${loc.lng}&distance=${distKm}&limit=60`);
-            if (!res.ok) throw new Error('Failed to fetch sites');
-            const data = await res.json();
-            setSites(data.sites || []);
+
+            // Stage 1 (~30-80ms): Paint all nearby launch pins immediately from local catalog
+            // while Stage 2 fetches lean 5-variable live wind colors in parallel!
+            const pinsPromise = fetch(`${baseUrl}&skipWeather=1`, { signal: controller.signal })
+                .then((r) => (r.ok ? r.json() : null))
+                .catch(() => null);
+            const weatherPromise = fetch(baseUrl, { signal: controller.signal })
+                .then((r) => {
+                    if (!r.ok) throw new Error('Failed to fetch sites');
+                    return r.json();
+                });
+
+            const pinsData = await pinsPromise;
+            if (controller.signal.aborted) return;
+            if (pinsData?.sites?.length > 0) {
+                setSites(pinsData.sites);
+                lastFetchCenter.current = { lat: loc.lat, lng: loc.lng };
+                setLoadingSites(false);
+                // If Stage 1 already returned rated sites (e.g. mocked tests), don't show weather pending pill
+                if (pinsData.weatherPending) {
+                    setLoadingWeather(true);
+                }
+            }
+
+            const weatherData = await weatherPromise;
+            if (controller.signal.aborted) return;
+            setSites(weatherData.sites || []);
             lastFetchCenter.current = { lat: loc.lat, lng: loc.lng };
         } catch (err) {
-            console.error(err);
+            if (err.name !== 'AbortError') console.error(err);
         } finally {
-            setLoadingSites(false);
+            if (sitesAbortRef.current === controller) {
+                setLoadingSites(false);
+                setLoadingWeather(false);
+            }
         }
     }, []);
 
     useEffect(() => {
+        return () => sitesAbortRef.current?.abort();
+    }, []);
+
+    useEffect(() => {
         if (location) {
+            const fc = lastFetchCenter.current;
+            // If Edge Geo already fetched within ~5km of real GPS, keep pins seamless without flicker!
+            const alreadyNear = fc && Math.hypot(location.lat - fc.lat, location.lng - fc.lng) < 0.05;
             setMapCenter([location.lat, location.lng]);
             setMapZoom(11);
-            fetchSites(location, distance);
+            if (!alreadyNear) {
+                fetchSites(location, distance);
+            }
         }
     }, [location]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -396,9 +458,9 @@ export default function MapView() {
                         </button>
                     )}
 
-                    {sites.length > 0 && !loadingSites && !showSearchHere && <QuickStatsBar sites={sites} bestSite={bestSite} />}
+                    {sites.length > 0 && !loadingSites && !loadingWeather && !showSearchHere && <QuickStatsBar sites={sites} bestSite={bestSite} />}
 
-                    {loadingSites && (
+                    {(loadingSites || loadingWeather) && (
                         <div style={{
                             position: 'absolute', top: 14, left: '50%', transform: 'translateX(-50%)',
                             background: 'var(--color-surface-overlay)', backdropFilter: 'blur(16px)',
@@ -408,7 +470,7 @@ export default function MapView() {
                             boxShadow: 'var(--color-elevation-md)',
                         }}>
                             <div style={{ width: 13, height: 13, border: '2px solid var(--color-sky)', borderTopColor: 'transparent', borderRadius: '50%', animation: 'spin 0.8s linear infinite' }} />
-                            Fetching per-site weather...
+                            {loadingSites ? 'Loading nearby launches...' : 'Updating live wind colors...'}
                         </div>
                     )}
 

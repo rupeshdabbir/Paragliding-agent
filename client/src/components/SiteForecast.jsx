@@ -52,6 +52,7 @@ export default function SiteForecast({ site, onVerdictReady, onForecastReady, is
     const [forecast, setForecast] = useState(null);
     const [loading, setLoading] = useState(true);
     const [verdictLoading, setVerdictLoading] = useState(false);
+    const [verdictError, setVerdictError] = useState(null);
     const [error, setError] = useState(null);
     const [activeTab, setActiveTab] = useState('today');
     const [activeDayIndex, setActiveDayIndex] = useState(0);
@@ -93,6 +94,7 @@ export default function SiteForecast({ site, onVerdictReady, onForecastReady, is
 
         setLoading(true);
         setVerdictLoading(false);
+        setVerdictError(null);
         setWebAiError(null);
         setError(null);
         try {
@@ -178,9 +180,20 @@ export default function SiteForecast({ site, onVerdictReady, onForecastReady, is
                 }
 
                 setVerdictLoading(true);
+                setVerdictError(null);
+                // Hard 25s client watchdog so AI verdict can never spin indefinitely
+                const verdictController = new AbortController();
+                const onParentAbort = () => verdictController.abort();
+                controller.signal.addEventListener('abort', onParentAbort, { once: true });
+                let timedOut = false;
+                const verdictTimer = setTimeout(() => {
+                    timedOut = true;
+                    verdictController.abort();
+                }, 25_000);
+
                 fetch('/api/forecast/verdict', {
                     method: 'POST',
-                    signal: controller.signal,
+                    signal: verdictController.signal,
                     headers: {
                         'Content-Type': 'application/json',
                         ...aiHeaders,
@@ -201,7 +214,17 @@ export default function SiteForecast({ site, onVerdictReady, onForecastReady, is
                         today: targetToday,
                     }),
                 })
-                    .then((vRes) => (vRes.ok ? vRes.json() : null))
+                    .then(async (vRes) => {
+                        if (!vRes.ok) {
+                            let detail = `HTTP ${vRes.status}`;
+                            try {
+                                const body = await vRes.json();
+                                if (body?.error) detail = body.error;
+                            } catch { /* ignore */ }
+                            throw new Error(detail);
+                        }
+                        return vRes.json();
+                    })
                     .then((vData) => {
                         if (controller.signal.aborted || !vData) return;
                         if (vData.aiVerdicts || vData.aiVerdict) {
@@ -213,12 +236,21 @@ export default function SiteForecast({ site, onVerdictReady, onForecastReady, is
                             }
                             setForecast((prev) => (prev ? { ...prev, aiVerdict: vData.aiVerdict, aiVerdicts: vData.aiVerdicts } : prev));
                             onVerdictReadyRef.current?.(vData.aiVerdict, vData.aiVerdicts);
+                        } else {
+                            setVerdictError('AI returned an empty verdict. Rule-based weather forecast is shown below.');
                         }
                     })
                     .catch((err) => {
-                        if (err.name !== 'AbortError') console.warn('[SiteForecast] Async verdict error:', err.message);
+                        if (controller.signal.aborted) return;
+                        const msg = timedOut
+                            ? `AI model (${activeModel}) took longer than 25s. Rule-based weather rating is shown below.`
+                            : (err.message || 'AI verdict request failed.');
+                        console.warn('[SiteForecast] Async verdict error:', msg);
+                        setVerdictError(msg);
                     })
                     .finally(() => {
+                        clearTimeout(verdictTimer);
+                        controller.signal.removeEventListener('abort', onParentAbort);
                         if (!controller.signal.aborted) setVerdictLoading(false);
                     });
             }
@@ -242,7 +274,8 @@ export default function SiteForecast({ site, onVerdictReady, onForecastReady, is
     const today = forecast?.days?.[0];
     const tomorrow = forecast?.days?.[1];
     const displayDay = forecast?.days?.[activeDayIndex];
-    const heroRating = forecast?.aiVerdict?.rating || today?.dayRating;
+    const hasAiHero = Boolean(forecast?.aiVerdict && !forecast.aiVerdict._fallback);
+    const heroRating = hasAiHero ? forecast.aiVerdict.rating : today?.dayRating;
     const heroColor = RATING_COLOR[heroRating] || RATING_COLOR.NO_GO;
 
     return (
@@ -308,7 +341,7 @@ export default function SiteForecast({ site, onVerdictReady, onForecastReady, is
                             </select>
                         </div>
                     </div>
-                    {today && <div style={{ flexShrink: 0 }}><FlyabilityBadge rating={heroRating} /></div>}
+                    {today && <div style={{ flexShrink: 0 }}><FlyabilityBadge rating={heroRating} source={hasAiHero ? 'ai' : 'rule'} /></div>}
                 </div>
             </div>
 
@@ -349,6 +382,46 @@ export default function SiteForecast({ site, onVerdictReady, onForecastReady, is
                                 </div>
                                 <div className="shimmer" style={{ height: 12, width: '82%', borderRadius: 6 }} />
                                 <div className="shimmer" style={{ height: 10, width: '64%', borderRadius: 6 }} />
+                            </div>
+                        ) : hasKey && !isWebAI && verdictError ? (
+                            <div style={{
+                                padding: '14px 16px', borderRadius: 16,
+                                background: 'var(--color-rating-marginal-bg)',
+                                border: '1px solid var(--color-rating-marginal-border)',
+                                display: 'flex', flexDirection: 'column', gap: 9,
+                            }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: '0.78rem', fontWeight: 700, color: 'var(--color-marginal)' }}>
+                                    <AlertTriangle size={14} /> AI verdict timed out or unavailable
+                                </div>
+                                <div style={{ fontSize: '0.74rem', color: 'var(--color-text-secondary)', lineHeight: 1.5 }}>
+                                    {verdictError}
+                                </div>
+                                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                                    <button
+                                        onClick={fetchForecast}
+                                        style={{
+                                            padding: '6px 12px', borderRadius: 100,
+                                            background: 'var(--color-surface-3)', color: 'var(--color-text-primary)',
+                                            border: '1px solid var(--color-border-strong)',
+                                            fontSize: '0.74rem', fontWeight: 600, cursor: 'pointer',
+                                            display: 'inline-flex', alignItems: 'center', gap: 5,
+                                        }}
+                                    >
+                                        <RefreshCw size={11} /> Retry AI Verdict
+                                    </button>
+                                    <button
+                                        onClick={openSettings}
+                                        style={{
+                                            padding: '6px 12px', borderRadius: 100,
+                                            background: 'var(--color-sky-dim)', color: 'var(--color-sky)',
+                                            border: '1px solid var(--color-border-glow)',
+                                            fontSize: '0.74rem', fontWeight: 600, cursor: 'pointer',
+                                            display: 'inline-flex', alignItems: 'center', gap: 5,
+                                        }}
+                                    >
+                                        <Key size={11} /> Switch AI Model
+                                    </button>
+                                </div>
                             </div>
                         ) : webAiRunning ? (
                             <div style={{ padding: '14px 16px', borderRadius: 16, background: 'var(--color-go-dim)', border: '1px solid var(--color-rating-go-border)' }}>

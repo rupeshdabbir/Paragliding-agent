@@ -675,6 +675,40 @@ describe('Express API Route Contracts (live ephemeral server)', () => {
     assert.ok(body600.results[0]?.name.includes('600'), `Expected 600 launch #1, got ${body600.results[0]?.name}`);
   });
 
+  it('GET /api/sites?skipWeather=1 returns Stage 1 pins instantly without Open-Meteo wait', async () => {
+    const t0 = performance.now();
+    const res = await fetch(`${baseUrl}/api/sites?lat=37.765&lng=-122.24&distance=65&limit=60&skipWeather=1`);
+    const elapsedMs = performance.now() - t0;
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.weatherPending, true);
+    assert.ok(body.sites.length >= 25, `Expected >= 25 Bay Area launches, got ${body.sites.length}`);
+    assert.ok(body.sites.every((s) => s.rating === 'LOADING' && s.weatherPending === true));
+    assert.ok(body.sites.some((s) => /ed levin/i.test(s.name)), 'Expected Ed Levin in Stage 1 pins');
+    assert.ok(elapsedMs < 150, `Expected instant Stage 1 response (<150ms), took ${elapsedMs.toFixed(1)}ms`);
+  });
+
+  it('GET /api/location reads Vercel Edge Geo headers cleanly and returns detected:false without them', async () => {
+    const noneRes = await fetch(`${baseUrl}/api/location`);
+    assert.equal(noneRes.status, 200);
+    const noneBody = await noneRes.json();
+    assert.equal(noneBody.detected, false);
+
+    const geoRes = await fetch(`${baseUrl}/api/location`, {
+      headers: {
+        'x-vercel-ip-latitude': '37.7749',
+        'x-vercel-ip-longitude': '-122.4194',
+        'x-vercel-ip-city': 'San%20Francisco',
+        'x-vercel-ip-country-region': 'CA',
+      },
+    });
+    assert.equal(geoRes.status, 200);
+    const geoBody = await geoRes.json();
+    assert.equal(geoBody.detected, true);
+    assert.equal(geoBody.city, 'San Francisco');
+    assert.equal(geoBody.source, 'edge-geo');
+  });
+
   it('rejects invalid or missing coordinates across weather/sites/forecast/brief with 400', async () => {
     for (const url of [
       '/api/weather?lat=abc&lng=-122',

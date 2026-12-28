@@ -1,5 +1,5 @@
 // FlyabilityBadge component
-export function FlyabilityBadge({ rating, size = 'md' }) {
+export function FlyabilityBadge({ rating, size = 'md', source = null }) {
     const config = {
         GO: { className: 'badge badge-go', icon: '✓', label: 'GO' },
         MARGINAL: { className: 'badge badge-marginal', icon: '⚠', label: 'MARGINAL' },
@@ -8,9 +8,22 @@ export function FlyabilityBadge({ rating, size = 'md' }) {
 
     const { className, icon, label } = config[rating] || config.NO_GO;
     const fontSize = size === 'lg' ? '0.9rem' : size === 'sm' ? '0.7rem' : '0.78rem';
+    const title = source === 'rule'
+        ? 'Instant deterministic weather-rule rating'
+        : source === 'ai'
+            ? 'AI-verified flight rating'
+            : undefined;
 
     return (
-        <span className={className} style={{ fontSize }}>
+        <span className={className} style={{ fontSize }} title={title}>
+            {source === 'rule' && (
+                <span style={{ opacity: 0.72, fontSize: '0.68em', fontWeight: 700, letterSpacing: '0.04em', marginRight: 2 }}>
+                    RULE ·
+                </span>
+            )}
+            {source === 'ai' && (
+                <span style={{ fontSize: '0.8em', marginRight: 2 }}>✦</span>
+            )}
             {icon} {label}
         </span>
     );

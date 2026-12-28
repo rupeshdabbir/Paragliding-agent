@@ -153,6 +153,9 @@ async function setupAppPage(page: Page) {
         route.fulfill({ status: 200, contentType: 'image/png', body: blankPng })
     );
 
+    await page.route('**/api/location*', (route) =>
+        route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ detected: false, source: 'none' }) })
+    );
     await page.route('**/api/sites*', (route) =>
         route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(MOCK_SITES_PAYLOAD) })
     );

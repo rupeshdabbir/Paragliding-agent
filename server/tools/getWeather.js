@@ -40,6 +40,14 @@ const CURRENT_VARS = [
     'relative_humidity_2m', 'surface_pressure', 'weather_code',
 ];
 
+// Lean 5-variable subset for fast home-map pin coloring (~9x smaller Open-Meteo payload than full 22-var soaring query)
+const LEAN_MAP_HOURLY_VARS = [
+    'wind_speed_10m', 'wind_direction_10m', 'wind_gusts_10m', 'cloud_cover', 'precipitation',
+];
+const LEAN_MAP_CURRENT_VARS = [
+    'wind_speed_10m', 'wind_direction_10m', 'wind_gusts_10m', 'cloud_cover', 'precipitation',
+];
+
 export function normalizeOpenMeteoPayload(data, forecastDays = 2) {
     const current = data?.current || {};
     const hourlyTimes = data?.hourly?.time || [];
@@ -193,6 +201,85 @@ export async function getBatchWeather(
             const raw = payloads[i];
             if (!raw) return;
             const normalized = normalizeOpenMeteoPayload(raw, forecastDays);
+            cache.setWeather(entry.key, normalized);
+            results[entry.idx] = normalized;
+        });
+    }));
+
+    return results;
+}
+
+/**
+ * Fast lean batch weather specifically for home-page map pin evaluation (`GET /api/sites`).
+ * Requests only the 5 surface wind/cloud/precip variables for today (`forecast_days=1`)
+ * in parallel 30-coord chunks (~9x smaller Open-Meteo payload, ~300-600ms for 60 sites).
+ */
+export async function getLeanMapWeatherBatch(coordsList = [], { timezone = 'auto' } = {}) {
+    if (!Array.isArray(coordsList) || coordsList.length === 0) return [];
+
+    const results = new Array(coordsList.length).fill(null);
+    const uncached = [];
+
+    coordsList.forEach((coord, idx) => {
+        const key = `lean:${Number(coord.lat).toFixed(3)},${Number(coord.lng).toFixed(3)}`;
+        const hit = cache.getWeather(key);
+        if (hit) {
+            results[idx] = hit;
+        } else {
+            uncached.push({ idx, lat: coord.lat, lng: coord.lng, key });
+        }
+    });
+
+    if (uncached.length === 0) return results;
+
+    const CHUNK_SIZE = 30;
+    const chunks = [];
+    for (let start = 0; start < uncached.length; start += CHUNK_SIZE) {
+        chunks.push(uncached.slice(start, start + CHUNK_SIZE));
+    }
+
+    await Promise.all(chunks.map(async (chunk) => {
+        const params = {
+            latitude: chunk.map((c) => c.lat).join(','),
+            longitude: chunk.map((c) => c.lng).join(','),
+            hourly: LEAN_MAP_HOURLY_VARS.join(','),
+            current: LEAN_MAP_CURRENT_VARS.join(','),
+            forecast_days: 1,
+            timezone,
+            wind_speed_unit: 'mph',
+        };
+
+        const response = await axios.get('https://api.open-meteo.com/v1/forecast', {
+            params,
+            timeout: 8000,
+        });
+
+        const payloads = Array.isArray(response.data) ? response.data : [response.data];
+        chunk.forEach((entry, i) => {
+            const raw = payloads[i];
+            if (!raw) return;
+            const current = raw.current || {};
+            const hourly = raw.hourly || {};
+            const normalized = {
+                current: {
+                    time: current.time,
+                    windSpeed10m: current.wind_speed_10m,
+                    windDirection10m: current.wind_direction_10m,
+                    windGusts: current.wind_gusts_10m,
+                    cloudCover: current.cloud_cover,
+                    visibility: 10000,
+                    precipitation: current.precipitation,
+                },
+                hourly: {
+                    times: hourly.time || [],
+                    windSpeed10m: hourly.wind_speed_10m || [],
+                    windDirection10m: hourly.wind_direction_10m || [],
+                    windGusts: hourly.wind_gusts_10m || [],
+                    cloudCover: hourly.cloud_cover || [],
+                    visibility: [],
+                    precipitation: hourly.precipitation || [],
+                },
+            };
             cache.setWeather(entry.key, normalized);
             results[entry.idx] = normalized;
         });
