@@ -17,6 +17,7 @@ import { generateLocalWeeklyVerdicts } from '../services/aiOrchestrator.js';
 import { subscribeWebAiState } from '../services/webAiEngine.js';
 import { trackEvent } from '../utils/analytics.js';
 import { formatSupportedWindDirections, profileCacheKey } from '../../../shared/pilotProfile.js';
+import { buildDeterministicDayBrief } from '../../../shared/deterministicBrief.js';
 
 const CLOUD_VERDICT_CACHE_PREFIX = 'skypilot_cloud_verdict_v1:';
 const CLOUD_VERDICT_TTL_MS = 2 * 60 * 60 * 1000; // 2 hours
@@ -48,7 +49,7 @@ function writeCloudVerdictCache(cacheKey, payload) {
 }
 
 export default function SiteForecast({ site, onVerdictReady, onForecastReady, isFavorite = false, onToggleFavorite }) {
-    const { hasKey, isWebAI, provider: activeProvider, model: activeModel, configVersion, openSettings } = useAppConfig();
+    const { hasKey, hasServerOrUserAi, serverFreeTier, isWebAI, provider: activeProvider, model: activeModel, configVersion, openSettings } = useAppConfig();
     const [forecast, setForecast] = useState(null);
     const [loading, setLoading] = useState(true);
     const [verdictLoading, setVerdictLoading] = useState(false);
@@ -165,11 +166,13 @@ export default function SiteForecast({ site, onVerdictReady, onForecastReady, is
                         }
                     })
                     .finally(() => { if (!controller.signal.aborted) setWebAiRunning(false); });
-            } else if (hasKey && !isWebAI && data.days?.length > 0) {
+            } else if (hasServerOrUserAi && !isWebAI && data.days?.length > 0) {
                 let parsedProfile = null;
                 try { parsedProfile = pilotProfile ? JSON.parse(pilotProfile) : null; } catch { /* ignore */ }
                 const targetToday = data.today || data.days?.[0]?.date || '';
-                const vCacheKey = `${Number(site.lat).toFixed(3)},${Number(site.lng).toFixed(3)}:${targetToday}:${weatherModel}:${activeProvider}:${activeModel}:${profileCacheKey(parsedProfile)}`;
+                const effectiveProvider = hasKey ? activeProvider : 'gemini';
+                const effectiveModel = hasKey ? activeModel : (serverFreeTier?.model || 'gemini-3.5-flash-lite');
+                const vCacheKey = `${Number(site.lat).toFixed(3)},${Number(site.lng).toFixed(3)}:${targetToday}:${weatherModel}:${effectiveProvider}:${effectiveModel}:${profileCacheKey(parsedProfile)}`;
 
                 const cachedCloud = readCloudVerdictCache(vCacheKey);
                 if (cachedCloud?.aiVerdict && !cachedCloud.aiVerdict._fallback) {
@@ -263,7 +266,7 @@ export default function SiteForecast({ site, onVerdictReady, onForecastReady, is
                 setProfileRefreshing(false);
             }
         }
-    }, [site?.lat, site?.lng, weatherModel, configVersion]); // eslint-disable-line react-hooks/exhaustive-deps
+    }, [site?.lat, site?.lng, weatherModel, configVersion, serverFreeTier?.enabled]); // eslint-disable-line react-hooks/exhaustive-deps
 
     useEffect(() => { fetchForecastRef.current = fetchForecast; }, [fetchForecast]);
     useEffect(() => {
@@ -277,6 +280,22 @@ export default function SiteForecast({ site, onVerdictReady, onForecastReady, is
     const hasAiHero = Boolean(forecast?.aiVerdict && !forecast.aiVerdict._fallback);
     const heroRating = hasAiHero ? forecast.aiVerdict.rating : today?.dayRating;
     const heroColor = RATING_COLOR[heroRating] || RATING_COLOR.NO_GO;
+
+    // Plan C: Instant 0ms Deterministic Pilot Brief (always available on every device & offline!)
+    let storedPilotProfile = null;
+    try {
+        const raw = localStorage.getItem('skypilot_pilot_profile');
+        storedPilotProfile = raw ? JSON.parse(raw) : null;
+    } catch { /* ignore */ }
+    const deterministicTodayBrief = today
+        ? buildDeterministicDayBrief({
+            site: forecast?.site || site,
+            day: today,
+            days: forecast?.days || [],
+            siteGuide: forecast?.siteGuide || null,
+            pilotProfile: storedPilotProfile,
+        })
+        : null;
 
     return (
         <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden', position: 'relative' }}>
@@ -362,11 +381,11 @@ export default function SiteForecast({ site, onVerdictReady, onForecastReady, is
 
             {!loading && !error && forecast && (
                 <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', paddingBottom: 20 }}>
-                    {/* AI Verdict Card / Async Shimmer / Local Progress / Studio Prompt */}
+                    {/* AI Verdict Card / Async Shimmer / Chrome Nano Progress / Instant Deterministic Brief */}
                     <div style={{ paddingTop: 12 }}>
-                        {hasKey && forecast.aiVerdict ? (
+                        {hasServerOrUserAi && forecast.aiVerdict ? (
                             <AiVerdictCard verdict={forecast.aiVerdict} />
-                        ) : hasKey && verdictLoading ? (
+                        ) : hasServerOrUserAi && verdictLoading ? (
                             <div style={{
                                 padding: '14px 16px', borderRadius: 16,
                                 background: 'var(--color-glass-subtle-bg)',
@@ -378,56 +397,61 @@ export default function SiteForecast({ site, onVerdictReady, onForecastReady, is
                                         <RefreshCw size={12} style={{ animation: 'spin 1s linear infinite' }} />
                                         Synthesizing 7-day AI verdict…
                                     </span>
-                                    <span style={{ fontSize: '0.62rem', fontFamily: 'monospace', color: 'var(--color-text-dim)' }}>{activeModel}</span>
+                                    <span style={{ fontSize: '0.62rem', fontFamily: 'monospace', color: 'var(--color-text-dim)' }}>
+                                        {hasKey ? activeModel : `${serverFreeTier?.model || 'gemini-3.5-flash-lite'} · free`}
+                                    </span>
                                 </div>
                                 <div className="shimmer" style={{ height: 12, width: '82%', borderRadius: 6 }} />
                                 <div className="shimmer" style={{ height: 10, width: '64%', borderRadius: 6 }} />
                             </div>
-                        ) : hasKey && !isWebAI && verdictError ? (
-                            <div style={{
-                                padding: '14px 16px', borderRadius: 16,
-                                background: 'var(--color-rating-marginal-bg)',
-                                border: '1px solid var(--color-rating-marginal-border)',
-                                display: 'flex', flexDirection: 'column', gap: 9,
-                            }}>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: '0.78rem', fontWeight: 700, color: 'var(--color-marginal)' }}>
-                                    <AlertTriangle size={14} /> AI verdict timed out or unavailable
-                                </div>
-                                <div style={{ fontSize: '0.74rem', color: 'var(--color-text-secondary)', lineHeight: 1.5 }}>
-                                    {verdictError}
-                                </div>
-                                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                                    <button
-                                        onClick={fetchForecast}
-                                        style={{
-                                            padding: '6px 12px', borderRadius: 100,
-                                            background: 'var(--color-surface-3)', color: 'var(--color-text-primary)',
-                                            border: '1px solid var(--color-border-strong)',
-                                            fontSize: '0.74rem', fontWeight: 600, cursor: 'pointer',
-                                            display: 'inline-flex', alignItems: 'center', gap: 5,
-                                        }}
-                                    >
-                                        <RefreshCw size={11} /> Retry AI Verdict
-                                    </button>
-                                    <button
-                                        onClick={openSettings}
-                                        style={{
-                                            padding: '6px 12px', borderRadius: 100,
-                                            background: 'var(--color-sky-dim)', color: 'var(--color-sky)',
-                                            border: '1px solid var(--color-border-glow)',
-                                            fontSize: '0.74rem', fontWeight: 600, cursor: 'pointer',
-                                            display: 'inline-flex', alignItems: 'center', gap: 5,
-                                        }}
-                                    >
-                                        <Key size={11} /> Switch AI Model
-                                    </button>
+                        ) : hasServerOrUserAi && !isWebAI && verdictError ? (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                                {deterministicTodayBrief && <AiVerdictCard verdict={deterministicTodayBrief} />}
+                                <div style={{
+                                    padding: '12px 14px', borderRadius: 14,
+                                    background: 'var(--color-rating-marginal-bg)',
+                                    border: '1px solid var(--color-rating-marginal-border)',
+                                    display: 'flex', flexDirection: 'column', gap: 8,
+                                }}>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: '0.75rem', fontWeight: 700, color: 'var(--color-marginal)' }}>
+                                        <AlertTriangle size={13} /> Cloud AI verdict unavailable — showing Instant Weather Brief above
+                                    </div>
+                                    <div style={{ fontSize: '0.72rem', color: 'var(--color-text-secondary)', lineHeight: 1.45 }}>
+                                        {verdictError}
+                                    </div>
+                                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                                        <button
+                                            onClick={fetchForecast}
+                                            style={{
+                                                padding: '6px 12px', borderRadius: 100,
+                                                background: 'var(--color-surface-3)', color: 'var(--color-text-primary)',
+                                                border: '1px solid var(--color-border-strong)',
+                                                fontSize: '0.72rem', fontWeight: 600, cursor: 'pointer',
+                                                display: 'inline-flex', alignItems: 'center', gap: 5,
+                                            }}
+                                        >
+                                            <RefreshCw size={11} /> Retry AI Verdict
+                                        </button>
+                                        <button
+                                            onClick={openSettings}
+                                            style={{
+                                                padding: '6px 12px', borderRadius: 100,
+                                                background: 'var(--color-sky-dim)', color: 'var(--color-sky)',
+                                                border: '1px solid var(--color-border-glow)',
+                                                fontSize: '0.72rem', fontWeight: 600, cursor: 'pointer',
+                                                display: 'inline-flex', alignItems: 'center', gap: 5,
+                                            }}
+                                        >
+                                            <Key size={11} /> AI Model Studio
+                                        </button>
+                                    </div>
                                 </div>
                             </div>
                         ) : webAiRunning ? (
                             <div style={{ padding: '14px 16px', borderRadius: 16, background: 'var(--color-go-dim)', border: '1px solid var(--color-rating-go-border)' }}>
                                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.76rem', fontWeight: 700, color: 'var(--color-go)', marginBottom: 6 }}>
                                     <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                                        <Sparkles size={13} /> Running Local Browser AI...
+                                        <Sparkles size={13} /> Running Chrome Gemini Nano...
                                     </span>
                                     {webAiState.status === 'loading' && <span>{Math.round((webAiState.progress || 0) * 100)}%</span>}
                                 </div>
@@ -438,74 +462,76 @@ export default function SiteForecast({ site, onVerdictReady, onForecastReady, is
                                     }} />
                                 </div>
                                 <div style={{ fontSize: '0.68rem', color: 'var(--color-text-dim)', marginTop: 6 }}>
-                                    {webAiState.progressText || 'Synthesizing 7-day forecast locally on your GPU...'}
+                                    {webAiState.progressText || 'Summarizing 7-day forecast with Chrome Gemini Nano...'}
                                 </div>
                             </div>
                         ) : webAiError ? (
-                            <div style={{
-                                padding: '14px 16px', borderRadius: 16,
-                                background: 'var(--color-rating-marginal-bg)',
-                                border: '1px solid var(--color-rating-marginal-border)',
-                                display: 'flex', flexDirection: 'column', gap: 9,
-                            }}>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: '0.78rem', fontWeight: 700, color: 'var(--color-marginal)' }}>
-                                    <AlertTriangle size={14} /> Local AI verdict could not complete
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                                {deterministicTodayBrief && <AiVerdictCard verdict={deterministicTodayBrief} />}
+                                <div style={{
+                                    padding: '12px 14px', borderRadius: 14,
+                                    background: 'var(--color-rating-marginal-bg)',
+                                    border: '1px solid var(--color-rating-marginal-border)',
+                                    display: 'flex', flexDirection: 'column', gap: 8,
+                                }}>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: '0.75rem', fontWeight: 700, color: 'var(--color-marginal)' }}>
+                                        <AlertTriangle size={13} /> Chrome Gemini Nano unavailable — showing Instant Weather Brief above
+                                    </div>
+                                    <div style={{ fontSize: '0.72rem', color: 'var(--color-text-secondary)', lineHeight: 1.45 }}>
+                                        {webAiError}
+                                    </div>
+                                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                                        <button
+                                            onClick={fetchForecast}
+                                            style={{
+                                                padding: '6px 12px', borderRadius: 100,
+                                                background: 'var(--color-surface-3)', color: 'var(--color-text-primary)',
+                                                border: '1px solid var(--color-border-strong)',
+                                                fontSize: '0.72rem', fontWeight: 600, cursor: 'pointer',
+                                                display: 'inline-flex', alignItems: 'center', gap: 5,
+                                            }}
+                                        >
+                                            <RefreshCw size={11} /> Retry Chrome AI
+                                        </button>
+                                        <button
+                                            onClick={openSettings}
+                                            style={{
+                                                padding: '6px 12px', borderRadius: 100,
+                                                background: 'var(--color-sky-dim)', color: 'var(--color-sky)',
+                                                border: '1px solid var(--color-border-glow)',
+                                                fontSize: '0.72rem', fontWeight: 600, cursor: 'pointer',
+                                                display: 'inline-flex', alignItems: 'center', gap: 5,
+                                            }}
+                                        >
+                                            <Key size={11} /> Switch to Cloud AI
+                                        </button>
+                                    </div>
                                 </div>
-                                <div style={{ fontSize: '0.74rem', color: 'var(--color-text-secondary)', lineHeight: 1.5 }}>
-                                    {webAiError}
-                                </div>
-                                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                                    <button
-                                        onClick={fetchForecast}
-                                        style={{
-                                            padding: '6px 12px', borderRadius: 100,
-                                            background: 'var(--color-surface-3)', color: 'var(--color-text-primary)',
-                                            border: '1px solid var(--color-border-strong)',
-                                            fontSize: '0.74rem', fontWeight: 600, cursor: 'pointer',
-                                            display: 'inline-flex', alignItems: 'center', gap: 5,
-                                        }}
-                                    >
-                                        <RefreshCw size={11} /> Retry Local AI
-                                    </button>
+                            </div>
+                        ) : !hasServerOrUserAi ? (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                                {deterministicTodayBrief && <AiVerdictCard verdict={deterministicTodayBrief} />}
+                                <div style={{
+                                    background: 'var(--color-glass-subtle-bg)', border: '1px solid var(--color-border-glow)',
+                                    borderRadius: 14, padding: '10px 14px',
+                                    display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap',
+                                }}>
+                                    <span style={{ fontSize: '0.74rem', color: 'var(--color-text-muted)', lineHeight: 1.4, flex: 1 }}>
+                                        Want conversational AI coaching &amp; 7-day summaries? Add a free Gemini key or enable Chrome Gemini Nano.
+                                    </span>
                                     <button
                                         onClick={openSettings}
                                         style={{
                                             padding: '6px 12px', borderRadius: 100,
-                                            background: 'var(--color-sky-dim)', color: 'var(--color-sky)',
-                                            border: '1px solid var(--color-border-glow)',
-                                            fontSize: '0.74rem', fontWeight: 600, cursor: 'pointer',
+                                            background: 'var(--color-surface-3)', color: 'var(--color-text-primary)',
+                                            fontSize: '0.72rem', fontWeight: 600, cursor: 'pointer',
                                             display: 'inline-flex', alignItems: 'center', gap: 5,
+                                            border: '1px solid var(--color-border-strong)', flexShrink: 0,
                                         }}
                                     >
-                                        <Key size={11} /> Switch to Cloud AI
+                                        <Key size={12} /> AI Model Studio
                                     </button>
                                 </div>
-                            </div>
-                        ) : !hasKey ? (
-                            <div style={{
-                                background: 'var(--color-glass-subtle-bg)', border: '1px solid var(--color-border-glow)',
-                                borderRadius: 16, padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 10,
-                            }}>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
-                                    <div style={{ width: 30, height: 30, borderRadius: 9, background: 'var(--color-sky-gradient)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                                        <Sparkles size={15} color="#fff" />
-                                    </div>
-                                    <h4 style={{ margin: 0, fontSize: '0.94rem', fontWeight: 700, color: 'var(--color-text-heading)' }}>Unlock AI Verdicts</h4>
-                                </div>
-                                <p style={{ margin: 0, fontSize: '0.8rem', color: 'var(--color-text-muted)', lineHeight: 1.5 }}>
-                                    Viewing rule-based meteorology. Connect a Cloud API key (Google Gemini free tier) or choose free Local AI in AI Model Studio for tailored 7-day flight verdicts.
-                                </p>
-                                <button
-                                    onClick={openSettings}
-                                    style={{
-                                        alignSelf: 'flex-start', padding: '7px 14px', borderRadius: 100,
-                                        background: 'var(--color-surface-3)', color: 'var(--color-text-primary)',
-                                        fontSize: '0.78rem', fontWeight: 600, cursor: 'pointer',
-                                        display: 'flex', alignItems: 'center', gap: 6, border: '1px solid var(--color-border-strong)',
-                                    }}
-                                >
-                                    <Key size={13} /> Open AI Model Studio
-                                </button>
                             </div>
                         ) : null}
                     </div>
@@ -581,7 +607,7 @@ export default function SiteForecast({ site, onVerdictReady, onForecastReady, is
                             {/* Daily AI or rule window callout (skip duplicate Today box when AiVerdictCard already shows at top) */}
                             {(() => {
                                 const dayVerdict = forecast?.aiVerdicts?.[displayDay.date] || (activeDayIndex === 0 ? forecast?.aiVerdict : null);
-                                if (activeDayIndex === 0 && hasKey && forecast?.aiVerdict && !forecast.aiVerdict._fallback) {
+                                if (activeDayIndex === 0 && hasServerOrUserAi && forecast?.aiVerdict && !forecast.aiVerdict._fallback) {
                                     return null;
                                 }
                                 if (dayVerdict && !dayVerdict._fallback) {

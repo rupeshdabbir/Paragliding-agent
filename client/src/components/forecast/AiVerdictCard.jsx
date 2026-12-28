@@ -60,8 +60,8 @@ export default function AiVerdictCard({ verdict }) {
                     <div>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 6, lineHeight: 1 }}>
                             <span style={{ fontSize: '0.7rem', fontWeight: 700, color: 'var(--color-text-muted)', letterSpacing: '0.07em', textTransform: 'uppercase', display: 'flex', alignItems: 'center', gap: 4 }}>
-                                SkyPilot AI
-                                {activeProvider && (
+                                {verdict._deterministic ? 'Instant Weather Brief' : 'SkyPilot AI'}
+                                {!verdict._deterministic && activeProvider && (
                                     <span style={{ color: activeProvider.accentColor, display: 'inline-flex', alignItems: 'center', width: 12, height: 12, opacity: 0.85 }}>
                                         {activeProvider.icon}
                                     </span>
@@ -77,7 +77,7 @@ export default function AiVerdictCard({ verdict }) {
                                         color: 'var(--color-text-dim)', fontFamily: 'monospace', cursor: 'pointer',
                                     }}
                                 >
-                                    {verdict.usedModel}
+                                    {verdict.usedModel}{verdict._freeTier ? ' · free' : ''}
                                 </button>
                             )}
                         </div>

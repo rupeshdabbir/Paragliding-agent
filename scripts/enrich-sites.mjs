@@ -42,7 +42,7 @@ function parseArgs(argv) {
         limit: 50,
         minFlights: 0,
         siteFilter: '',
-        model: 'gemini-4-helium',
+        model: 'gemini-3.5-flash-lite',
         concurrency: 3,
         dryRun: false,
         force: false,

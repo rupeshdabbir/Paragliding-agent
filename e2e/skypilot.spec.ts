@@ -34,7 +34,7 @@ const MOCK_FORECAST_PAYLOAD = {
             reasoning: 'Steady west wind with low 3 mph gust spread and minimal vertical shear aloft.',
             bestWindow: '12pm-4pm',
             safetyNotes: ['Watch afternoon sea-breeze surge near the cliff edge.'],
-            usedModel: 'gemini-4-helium',
+            usedModel: 'gemini-3.5-flash-lite',
         },
     },
     aiVerdict: {
@@ -47,7 +47,7 @@ const MOCK_FORECAST_PAYLOAD = {
         reasoning: 'Steady west wind with low 3 mph gust spread and minimal vertical shear aloft.',
         bestWindow: '12pm-4pm',
         safetyNotes: ['Watch afternoon sea-breeze surge near the cliff edge.'],
-        usedModel: 'gemini-4-helium',
+        usedModel: 'gemini-3.5-flash-lite',
     },
     days: [
         {
@@ -118,7 +118,7 @@ async function setupAppPage(page: Page) {
         localStorage.setItem('skypilot_disclaimer_accepted', 'true');
         localStorage.setItem('aiProvider', 'gemini');
         localStorage.setItem('geminiApiKey', 'AIzaSy_E2E_MOCK_KEY');
-        localStorage.setItem('geminiModel', 'gemini-4-helium');
+        localStorage.setItem('geminiModel', 'gemini-3.5-flash-lite');
         // Stub geolocation so MapView immediately centers on SF Bay without OS permission popups
         Object.defineProperty(navigator, 'geolocation', {
             configurable: true,
@@ -153,6 +153,9 @@ async function setupAppPage(page: Page) {
         route.fulfill({ status: 200, contentType: 'image/png', body: blankPng })
     );
 
+    await page.route('**/api/health*', (route) =>
+        route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ status: 'ok', freeTierEnabled: false }) })
+    );
     await page.route('**/api/location*', (route) =>
         route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ detected: false, source: 'none' }) })
     );
@@ -187,14 +190,24 @@ async function setupAppPage(page: Page) {
                 fetchedAt: Date.now(),
                 models: [
                     {
-                        id: 'gemini-4-helium',
+                        id: 'gemini-3.5-flash-lite',
                         providerId: 'gemini',
-                        name: 'Gemini 4 Helium',
-                        shortLabel: 'Gemini 4 Helium',
+                        name: 'Gemini 3.5 Flash-Lite',
+                        shortLabel: 'Gemini 3.5 Flash-Lite',
                         tier: 'Recommended',
                         recommended: true,
                         freeTier: true,
-                        description: 'Best overall Gemini model available on the Free Tier.',
+                        description: 'Ultra-fast responses with the highest free-tier quota.',
+                    },
+                    {
+                        id: 'gemini-helium',
+                        providerId: 'gemini',
+                        name: 'Gemini Helium',
+                        shortLabel: 'Gemini Helium',
+                        tier: 'Reasoning',
+                        recommended: false,
+                        freeTier: true,
+                        description: 'High-reasoning Gemini Helium fallback.',
                     },
                     {
                         id: 'gemini-4-neon',
@@ -205,16 +218,6 @@ async function setupAppPage(page: Page) {
                         recommended: false,
                         freeTier: false,
                         description: 'Frontier reasoning for paid API keys.',
-                    },
-                    {
-                        id: 'gemini-3.5-flash-lite',
-                        providerId: 'gemini',
-                        name: 'Gemini 3.5 Flash-Lite',
-                        shortLabel: 'Gemini 3.5 Flash-Lite',
-                        tier: 'Fast',
-                        recommended: false,
-                        freeTier: true,
-                        description: 'Ultra-fast responses with high free-tier quota.',
                     },
                 ],
             }),
@@ -237,7 +240,7 @@ test.describe('SkyPilot Core UI & Regression Suite', () => {
 
         await expect(page.getByRole('heading', { name: 'Mussel Rock (Daly City)' })).toBeVisible();
         await expect(page.getByText('Smooth 14 mph W coastal laminar flow').first()).toBeVisible();
-        await expect(page.getByText('gemini-4-helium').first()).toBeVisible();
+        await expect(page.getByText('gemini-3.5-flash-lite').first()).toBeVisible();
         await expect(page.getByText('Launch Wind Sector', { exact: true })).toBeVisible();
         await expect(page.getByText('Wind Shear', { exact: true })).toBeVisible();
         await expect(page.getByText('Cloudbase (LCL)', { exact: true })).toBeVisible();
@@ -292,7 +295,7 @@ test.describe('SkyPilot Core UI & Regression Suite', () => {
                 'event: status\ndata: {"step":"Synthesizing flight brief ✨"}\n\n',
                 'event: chunk\ndata: {"delta":"Yes — kiting looks great at Mussel Rock right now! "}\n\n',
                 'event: chunk\ndata: {"delta":"Steady 14 mph W with low shear."}\n\n',
-                'event: done\ndata: {"reply":"Yes — kiting looks great at Mussel Rock right now! Steady 14 mph W with low shear.","toolResults":[],"usedModel":"gemini-4-helium"}\n\n',
+                'event: done\ndata: {"reply":"Yes — kiting looks great at Mussel Rock right now! Steady 14 mph W with low shear.","toolResults":[],"usedModel":"gemini-3.5-flash-lite"}\n\n',
             ].join('');
 
             await route.fulfill({
@@ -321,7 +324,7 @@ test.describe('SkyPilot Core UI & Regression Suite', () => {
         expect(pageErrors).toEqual([]);
     });
 
-    test('AI Model Studio opens on Cloud AI default with Gemini 4 Helium and curates Local AI to 2 FREE models', async ({ page }) => {
+    test('AI Model Studio opens on Cloud AI default with Gemini 3.5 Flash-Lite and offers Chrome Built-in Gemini Nano FREE tab', async ({ page }) => {
         await page.setViewportSize({ width: 1440, height: 900 });
         const { consoleErrors, pageErrors } = await setupAppPage(page);
 
@@ -333,16 +336,15 @@ test.describe('SkyPilot Core UI & Regression Suite', () => {
         const dialog = page.locator('dialog.skypilot-dialog');
         await expect(dialog).toBeVisible();
 
-        // Cloud AI is default tab with Gemini 4 Helium recommended & smart fallback hint
+        // Cloud AI is default tab with Gemini 3.5 Flash-Lite recommended & smart fallback hint
         await expect(dialog.getByRole('tab', { name: /Cloud AI/i })).toHaveAttribute('aria-selected', 'true');
-        await expect(dialog.getByRole('option', { name: /Gemini 4 Helium/i })).toBeVisible();
+        await expect(dialog.getByRole('option', { name: /Gemini 3.5 Flash-Lite/i })).toBeVisible();
         await expect(dialog.getByText(/Smart fallback active/i)).toBeVisible();
 
-        // Switch to Local AI (FREE) fallback tab -> strictly 2 capable Qwen 3 models
-        await dialog.getByRole('tab', { name: /Local AI/i }).click();
-        await expect(dialog.getByRole('radio', { name: /Qwen 3 4B/i })).toBeVisible();
-        await expect(dialog.getByRole('radio', { name: /Qwen 3 8B/i })).toBeVisible();
-        expect(await dialog.locator('.ai-local-card').count()).toBe(2);
+        // Switch to Chrome AI (FREE) built-in Gemini Nano tab
+        await dialog.getByRole('tab', { name: /Chrome AI/i }).click();
+        await expect(dialog.getByRole('radio', { name: /Chrome Gemini Nano/i })).toBeVisible();
+        expect(await dialog.locator('.ai-local-card').count()).toBe(1);
 
         // Close cleanly with Escape key (native <dialog>)
         await page.keyboard.press('Escape');

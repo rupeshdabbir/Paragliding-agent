@@ -18,7 +18,7 @@ import {
     isSafeModelId,
 } from '../utils/aiHeaders.jsx';
 import { detectWebAiCapabilities } from '../services/webAiCapabilities.js';
-import { subscribeWebAiState, ensureModelLoaded, deleteCachedModel } from '../services/webAiEngine.js';
+import { subscribeWebAiState, ensureModelLoaded } from '../services/webAiEngine.js';
 
 const WEBAI_MODELS = PROVIDER_MODELS.webai || [];
 
@@ -94,10 +94,9 @@ export default function AIModelStudio({
     const [errorMsg, setErrorMsg] = useState('');
     const [savedFeedback, setSavedFeedback] = useState(false);
 
-    // Local WebAI capabilities & state
+    // Local Chrome Gemini Nano capabilities & state
     const [capabilities, setCapabilities] = useState(null);
     const [webAiState, setWebAiState] = useState({ status: 'idle', progress: 0, progressText: '', error: null });
-    const [deletingModelId, setDeletingModelId] = useState(null);
 
     const discoverAbortRef = useRef(null);
 
@@ -162,7 +161,7 @@ export default function AIModelStudio({
     const rawCloudModels = isLiveList ? liveEntry.models : (PROVIDER_MODELS[selectedProviderId] || []);
 
     const currentCloudModelId = selectedModels[selectedProviderId] || selectedProvider.defaultModel;
-    const currentLocalModelId = selectedModels.webai || WEBAI_MODELS[0]?.id || 'Qwen3-4B-q4f16_1-MLC';
+    const currentLocalModelId = selectedModels.webai || WEBAI_MODELS[0]?.id || 'gemini-nano';
 
     // Ensure currently selected custom/live model always appears in the visible list
     const cloudModelsWithSelected = useMemo(() => {
@@ -340,17 +339,6 @@ export default function AIModelStudio({
         }, isOnboarding ? 350 : 800);
     };
 
-    const handleDeleteCachedModel = async (e, modelId) => {
-        e.stopPropagation();
-        setDeletingModelId(modelId);
-        try {
-            const updatedCaps = await deleteCachedModel(modelId);
-            setCapabilities(updatedCaps);
-        } finally {
-            setDeletingModelId(null);
-        }
-    };
-
     const activeCloudMeta = getModelMeta(selectedProviderId, currentCloudModelId);
     const activeLocalMeta = getModelMeta('webai', currentLocalModelId);
 
@@ -377,7 +365,7 @@ export default function AIModelStudio({
                     onClick={() => { setActiveTab('local'); setErrorMsg(''); }}
                 >
                     <Cpu size={15} />
-                    <span>Local AI</span>
+                    <span>Chrome AI</span>
                     <span className="ai-studio-pill ai-studio-pill-free">FREE</span>
                 </button>
             </div>
@@ -581,7 +569,7 @@ export default function AIModelStudio({
                             <p className="ai-fallback-hint">
                                 <Sparkles size={11} />
                                 <span>
-                                    Smart fallback active: <strong>Helium → Neon → Flash-Lite</strong> (auto-skips rate-limited or paid-only models on free keys).
+                                    Smart fallback active: <strong>3.5 Flash-Lite → 3.8 Flash → Helium</strong> (auto-skips rate-limited or paid-only models on free keys).
                                 </span>
                             </p>
                         )}
@@ -640,27 +628,31 @@ export default function AIModelStudio({
                 </div>
             )}
 
-            {/* ── TAB 2: LOCAL BROWSER AI (FREE FALLBACK — MAX 2 CAPABLE MODELS) ── */}
+            {/* ── TAB 2: CHROME BUILT-IN AI (GEMINI NANO — FREE ON-DEVICE) ── */}
             {activeTab === 'local' && (
                 <div className="ai-studio-panel">
                     <div className="ai-local-banner">
                         <div className="ai-local-banner-top">
                             <span className="ai-local-title">
-                                <Cpu size={14} /> Free Fallback · Runs on Your GPU
+                                <Cpu size={14} /> Built into Chrome · Zero Tab Freeze
                             </span>
-                            <span className={`ai-hw-chip ${capabilities?.webGpuSupported ? 'is-ok' : 'is-warn'}`}>
-                                {capabilities?.webGpuSupported ? '✓ WebGPU Ready' : '✕ No WebGPU'}
+                            <span className={`ai-hw-chip ${capabilities?.supported ? 'is-ok' : 'is-warn'}`}>
+                                {capabilities?.availability === 'available'
+                                    ? '✓ Gemini Nano Ready'
+                                    : capabilities?.supported
+                                        ? '↓ Ready to Enable'
+                                        : '✕ Chrome Desktop Only'}
                             </span>
                         </div>
                         <p className="ai-local-copy">
-                            No API key or subscription required. Curated to <strong>2 high-capability models</strong> so safety decisions stay reliable — weights download once and cache offline.
+                            Uses Google Chrome&apos;s native out-of-process <strong>Gemini Nano</strong> engine — no API key, no multi-GB app download, and zero browser hangs. Best on Chrome Desktop (138+); on iPhone/Safari/Firefox, use Cloud AI (Gemini 3.5 Flash-Lite free tier) or the built-in Instant Weather Brief.
                         </p>
                     </div>
 
                     {webAiState.status === 'loading' && (
                         <div className="ai-local-progress">
                             <div className="ai-local-progress-top">
-                                <span>Downloading & warming model…</span>
+                                <span>Preparing Chrome Gemini Nano…</span>
                                 <span>{Math.round((webAiState.progress || 0) * 100)}%</span>
                             </div>
                             <div className="ai-local-progress-track">
@@ -673,10 +665,10 @@ export default function AIModelStudio({
                         </div>
                     )}
 
-                    <div className="ai-local-cards" role="radiogroup" aria-label="Local AI model">
-                        {WEBAI_MODELS.slice(0, 2).map((m) => {
+                    <div className="ai-local-cards" role="radiogroup" aria-label="Chrome Built-in AI model">
+                        {WEBAI_MODELS.map((m) => {
                             const selected = currentLocalModelId === m.id;
-                            const isCached = Boolean(capabilities?.cachedModels?.[m.id]);
+                            const isReady = capabilities?.availability === 'available';
                             return (
                                 <div
                                     key={m.id}
@@ -695,25 +687,11 @@ export default function AIModelStudio({
                                     <div className="ai-local-card-top">
                                         <div className="ai-local-card-title-row">
                                             <span className="ai-model-name">{m.name}</span>
-                                            <span className={`ai-tier-pill ${m.recommended ? 'is-rec' : ''}`}>
-                                                {m.recommended ? '★ Recommended' : 'Pro GPU'}
-                                            </span>
-                                            {isCached && <span className="ai-cached-chip">✓ Ready Offline</span>}
+                                            <span className="ai-tier-pill is-rec">★ Built-in</span>
+                                            {isReady && <span className="ai-cached-chip">✓ Instant</span>}
                                         </div>
                                         <div className="ai-local-card-meta">
                                             <span className="ai-size-chip">{m.downloadSizeLabel}</span>
-                                            {isCached && (
-                                                <button
-                                                    type="button"
-                                                    className="ai-free-cache-btn"
-                                                    disabled={deletingModelId === m.id}
-                                                    onClick={(e) => handleDeleteCachedModel(e, m.id)}
-                                                    title="Delete cached model weights"
-                                                >
-                                                    <Trash2 size={11} />
-                                                    {deletingModelId === m.id ? '…' : 'Free'}
-                                                </button>
-                                            )}
                                             <span className={`ai-check-circle is-local ${selected ? 'is-checked' : ''}`}>
                                                 {selected && <Check size={12} strokeWidth={3} />}
                                             </span>
@@ -725,11 +703,11 @@ export default function AIModelStudio({
                         })}
                     </div>
 
-                    {capabilities && !capabilities.webGpuSupported && (
+                    {capabilities && !capabilities.supported && (
                         <div className="ai-studio-error" role="alert">
                             <AlertTriangle size={14} />
                             <span>
-                                WebGPU isn&apos;t available in this browser. Switch to the <strong>Cloud AI</strong> tab and use Google Gemini&apos;s free tier instead.
+                                {capabilities.recommendationReason}
                             </span>
                         </div>
                     )}
@@ -737,13 +715,13 @@ export default function AIModelStudio({
                     <button
                         type="button"
                         className={`ai-studio-cta is-local-cta ${savedFeedback ? 'is-saved' : ''}`}
-                        disabled={Boolean(capabilities && !capabilities.webGpuSupported)}
+                        disabled={Boolean(capabilities && !capabilities.supported)}
                         onClick={handleActivateLocal}
                     >
                         {savedFeedback ? (
-                            <><Check size={17} strokeWidth={3} /> Local AI Activated!</>
+                            <><Check size={17} strokeWidth={3} /> Chrome AI Activated!</>
                         ) : (
-                            <>Use {activeLocalMeta?.name || 'Qwen 3 4B'} · FREE</>
+                            <>Use {activeLocalMeta?.name || 'Chrome Gemini Nano'} · FREE</>
                         )}
                     </button>
                 </div>

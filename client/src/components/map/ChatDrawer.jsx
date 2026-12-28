@@ -17,7 +17,7 @@ export default function ChatDrawer({
     onDragStart,
 }) {
     const { messages, loading, thinkingStep, sendMessage, stopStreaming, clearMessages } = useChat();
-    const { hasKey, model: activeModelLabel, openSettings } = useAppConfig();
+    const { hasServerOrUserAi, model: activeModelLabel, openSettings } = useAppConfig();
     const [input, setInput] = useState('');
     const [shareLocation, setShareLocation] = useState(true);
 
@@ -86,7 +86,7 @@ export default function ChatDrawer({
                             <span style={{ color: loading ? 'var(--color-sky)' : 'var(--color-text-dim)', transition: 'color 0.3s ease', whiteSpace: 'nowrap', flexShrink: 0 }}>
                                 {loading ? '✦ Streaming…' : 'AI Flight Advisor'}
                             </span>
-                            {hasKey && (
+                            {hasServerOrUserAi && (
                                 <button
                                     type="button"
                                     onClick={openSettings}
@@ -99,7 +99,7 @@ export default function ChatDrawer({
                                         whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 130,
                                     }}
                                 >
-                                    {messages[messages.length - 1]?.usedModel || activeModelLabel || 'gemini-4-helium'}
+                                    {messages[messages.length - 1]?.usedModel || activeModelLabel || 'gemini-3.5-flash-lite'}
                                 </button>
                             )}
                         </div>
@@ -159,7 +159,7 @@ export default function ChatDrawer({
                 onSend={handleSend}
                 onStop={stopStreaming}
                 onClear={clearMessages}
-                hasKey={hasKey}
+                hasKey={hasServerOrUserAi}
                 onOpenSettings={openSettings}
                 shareLocation={shareLocation}
                 onToggleLocation={() => setShareLocation((v) => !v)}

@@ -11,7 +11,7 @@ export default function Chat() {
     const [useLocation, setUseLocation] = useState(false);
     const { location, loading: locLoading, requestLocation } = useGeolocation();
     const { hasProfile, summary: profileSummary } = usePilotProfile();
-    const { hasKey, activeEngineLabel, openSettings, openProfile } = useAppConfig();
+    const { hasServerOrUserAi, activeEngineLabel, openSettings, openProfile } = useAppConfig();
 
     const handleSend = async () => {
         if (!input.trim() || loading) return;
@@ -42,7 +42,7 @@ export default function Chat() {
                 onSend={handleSend}
                 onStop={stopStreaming}
                 onClear={clearMessages}
-                hasKey={hasKey}
+                hasKey={hasServerOrUserAi}
                 onOpenSettings={openSettings}
                 shareLocation={useLocation}
                 onToggleLocation={handleLocationToggle}

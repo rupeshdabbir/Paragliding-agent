@@ -21,6 +21,7 @@ import validateRouter from './routes/validate.js';
 import modelsRouter from './routes/models.js';
 import { requestTelemetryMiddleware, logTelemetry } from './utils/telemetry.js';
 import { getCatalogStats } from './services/siteCatalog.js';
+import { getFreeTierConfig } from './services/freeTier.js';
 
 const app = express();
 const PORT = process.env.PORT || 3001;
@@ -90,10 +91,14 @@ app.get('/api/location', (req, res) => {
 // Health check
 app.get('/api/health', (req, res) => {
     const catalog = getCatalogStats();
+    const freeTier = getFreeTierConfig();
     res.json({
         status: 'ok',
         timestamp: new Date().toISOString(),
         gemini: !!process.env.GEMINI_API_KEY,
+        freeTierEnabled: freeTier.enabled,
+        freeTierDailyLimit: freeTier.dailyLimit,
+        freeTierModel: freeTier.model,
         catalogCount: catalog.count,
         catalogWindVerified: catalog.windVerifiedCount,
         guideCount: catalog.guideCount,

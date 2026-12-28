@@ -6,8 +6,9 @@ import {
   getPilotThresholdGuidance,
   profileCacheKey,
 } from '../../../shared/pilotProfile.js';
+import { buildDeterministicDayBrief } from '../../../shared/deterministicBrief.js';
 
-const VERDICT_CACHE_PREFIX = 'skypilot_webai_verdict_v3:';
+const VERDICT_CACHE_PREFIX = 'skypilot_nano_verdict_v1:';
 const VERDICT_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
 
 function getCachedLocalVerdict(cacheKey) {
@@ -74,19 +75,16 @@ export async function generateLocalWeeklyVerdicts(site, days, pilotProfile = nul
     };
   }
 
-  // Build compact daylight summary for 1.5B-3B parameter context efficiency
+  // Keep context ultra-compact & pre-digested for Chrome Gemini Nano (fast 1-2s summary)
   const compactDays = days
     .map((d) => {
-      const daylight = (d.hours || []).filter(
-        (h) => typeof h.hour === 'number' && h.hour >= 9 && h.hour <= 17 && h.hour % 2 === 1
-      );
-      const sample = daylight
-        .map(
-          (h) =>
-            `${h.hour}h:${Math.round(h.windSpeed10m ?? 0)}/${Math.round(h.windGusts ?? 0)}mph@${h.windDirectionCardinal || ''}`
-        )
-        .join(' ');
-      return `${d.date}(rule:${d.dayRating},avg:${d.avgWindMph}mph,gust:${d.maxGustMph}mph,dirs:${d.dominantWindDirs || 'var'}): ${sample}`;
+      const s = d.soaring || {};
+      const extra = [
+        s.shearRisk && s.shearRisk !== 'LOW' ? `shear:${s.shearRisk}(+${s.maxShearMph}mph)` : null,
+        s.minCloudbaseAglFt != null && s.minCloudbaseAglFt < 800 ? `fogRisk:${s.minCloudbaseAglFt}ft` : null,
+        d.maxPrecipMm >= 0.5 ? `rain:${d.maxPrecipMm}mm` : null,
+      ].filter(Boolean).join(',');
+      return `${d.date}: rule=${d.dayRating}, avg=${d.avgWindMph}mph, gust=${d.maxGustMph}mph, dir=${d.dominantWindDirs || 'var'}, goHrs=${d.flyableDaylightHours}/${d.totalDaylightHours}${extra ? `, ${extra}` : ''}`;
     })
     .join('\n');
 
@@ -96,46 +94,24 @@ export async function generateLocalWeeklyVerdicts(site, days, pilotProfile = nul
     : 'UNVERIFIED (never rate GO; cap at MARGINAL)';
 
   const systemPrompt =
-    'You are SkyPilot AI, an expert paragliding safety meteorologist. Output ONLY a compact valid JSON object with no markdown fences and no extra commentary.';
+    'You are SkyPilot, a paragliding weather summarizer. Summarize the pre-computed meteorology facts accurately in compact JSON with no markdown fences.';
 
-  const userPrompt = `Analyze 7-day paragliding conditions for ${site?.name || 'Launch Site'} (alt:${site?.altitude || 0}ft, supportedLaunchWinds:${supportedDirs}, pilot:${pilotLabel}).
+  const userPrompt = `Summarize 7-day flying conditions for ${site?.name || 'Launch Site'} (alt:${site?.altitude || 0}ft, launchFaces:${supportedDirs}, pilot:${pilotLabel}).
 Pilot Guidance: ${thresholdGuidance}
-Forecast summary:
+Pre-computed forecast:
 ${compactDays}
 
-Return a JSON object with key "days" mapping each YYYY-MM-DD date to:
-{
-  "rating": "GO" | "MARGINAL" | "NO_GO",
-  "headline": "4-8 word summary",
-  "reasoning": "Days 1-2: 1-2 concise sentences (wind mph, gusts, direction match). Days 3-7: 1 short sentence (<12 words).",
-  "bestWindow": "e.g. 11am-3pm or null",
-  "siteMode": "thermaling" | "ridgeSoaring" | "sledRide" | "mixed" | "noFly",
-  "siteModeLabel": "Thermaling Day" | "Ridge Soaring Day" | "Sled Ride" | "Mixed Conditions" | "Non-Flyable",
-  "safetyNotes": ["0-1 short caution note for Days 1-2; [] for Days 3-7"],
-  "confidence": "High" | "Medium" | "Low"
-}`;
-
-  const schema = {
-    type: 'object',
-    properties: {
-      days: { type: 'object' },
-    },
-    required: ['days'],
-  };
+Return JSON with key "days" mapping each YYYY-MM-DD date to:
+{"rating":"GO"|"MARGINAL"|"NO_GO","headline":"4-8 words","reasoning":"1 concise sentence with wind mph, gusts & direction","bestWindow":"e.g. 11am-3pm or null","siteMode":"thermaling"|"ridgeSoaring"|"sledRide"|"mixed"|"noFly","siteModeLabel":"short label","safetyNotes":["0-1 short caution"],"confidence":"High"|"Medium"|"Low"}`;
 
   const { data, usedModel } = await generateStructuredJson({
     modelId: requestedModelId,
     systemPrompt,
     userPrompt,
-    schema,
     temperature: 0.2,
-    maxTokens: 1800,
   });
 
-  // Normalize all 3 JSON shapes local models commonly emit:
-  // 1) { days: { "YYYY-MM-DD": {...} } }
-  // 2) { days: [ { date: "YYYY-MM-DD", ... } ] }
-  // 3) { "YYYY-MM-DD": {...} }
+  // Normalize all 3 JSON shapes local models commonly emit
   let rawDaysMap = {};
   if (Array.isArray(data?.days)) {
     for (const item of data.days) {
@@ -151,27 +127,18 @@ Return a JSON object with key "days" mapping each YYYY-MM-DD date to:
 
   for (const d of days) {
     const v = rawDaysMap[d.date] || {};
-    let rating = normalizeRating(v.rating, d.dayRating || 'MARGINAL');
+    const det = buildDeterministicDayBrief({ site, day: d, days, pilotProfile });
+    let rating = normalizeRating(v.rating, det?.rating || d.dayRating || 'MARGINAL');
     if (!dirsKnown && rating === 'GO') rating = 'MARGINAL';
     aiVerdicts[d.date] = {
       date: d.date,
       rating,
-      headline:
-        v.headline ||
-        (rating === 'GO'
-          ? `Flyable conditions at ${site?.name || 'site'}`
-          : rating === 'MARGINAL'
-            ? 'Marginal conditions — monitor gusts'
-            : 'Not recommended for flying'),
-      reasoning:
-        v.reasoning ||
-        `Average wind ${d.avgWindMph} mph (gusts up to ${d.maxGustMph} mph) from ${d.dominantWindDirs || 'variable directions'}.`,
-      bestWindow: v.bestWindow || null,
-      siteMode: v.siteMode || (rating === 'NO_GO' ? 'noFly' : 'mixed'),
-      siteModeLabel:
-        v.siteModeLabel ||
-        (rating === 'NO_GO' ? 'Non-Flyable' : rating === 'GO' ? 'Ridge / Thermal' : 'Marginal Conditions'),
-      safetyNotes: Array.isArray(v.safetyNotes) ? v.safetyNotes : [],
+      headline: v.headline || det?.headline || 'Review hourly wind details',
+      reasoning: v.reasoning || det?.reasoning || `Average wind ${d.avgWindMph} mph (gusts ${d.maxGustMph} mph).`,
+      bestWindow: v.bestWindow || det?.bestWindow || null,
+      siteMode: v.siteMode || det?.siteMode || (rating === 'NO_GO' ? 'noFly' : 'mixed'),
+      siteModeLabel: v.siteModeLabel || det?.siteModeLabel || 'Conditions Summary',
+      safetyNotes: Array.isArray(v.safetyNotes) && v.safetyNotes.length > 0 ? v.safetyNotes : (det?.safetyNotes || []),
       confidence: v.confidence || 'Medium',
       usedModel,
       _fallback: false,

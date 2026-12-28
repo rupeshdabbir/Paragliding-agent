@@ -5,6 +5,7 @@ import { getWeatherDeclaration, getWeather } from '../tools/getWeather.js';
 import { analyzeFlyingConditionsDeclaration, analyzeFlyingConditions } from '../tools/analyzeFlyingConditions.js';
 import { SYSTEM_PROMPT, buildContextStr } from '../services/gemini.js';
 import { resolveProviderModel } from '../config/aiCatalog.js';
+import { resolveRequestAiCredentials, consumeFreeTierQuota } from '../services/freeTier.js';
 import { parseAIRequestHeaders, parsePilotProfileHeader } from '../utils/validation.js';
 import { logTelemetry } from '../utils/telemetry.js';
 import { ChatRequestBodySchema } from '../schemas/contracts.js';
@@ -32,13 +33,22 @@ function prepareChatContext(req) {
     }
     const { message: safeMessage, history: safeHistory, location } = parsedBody.data;
 
-    const { provider, preferredModel, apiKey } = parseAIRequestHeaders(req);
-    if (provider === 'webai') {
+    const headerAuth = parseAIRequestHeaders(req);
+    if (headerAuth.provider === 'webai') {
         return {
             status: 400,
             error: 'Local Browser AI runs in your browser via aiOrchestrator and does not use /api/chat.',
         };
     }
+
+    const auth = resolveRequestAiCredentials(req, headerAuth);
+    if (auth.quotaExceeded) {
+        return {
+            status: 429,
+            error: `Daily free AI limit (${auth.limit}/day) reached. Add your own free Google AI Studio API key in AI Model Studio for unlimited chat.`,
+        };
+    }
+    const { provider, preferredModel, apiKey, sponsored } = auth;
 
     const pilotProfile = parsePilotProfileHeader(req);
     const contextStr = buildContextStr(location, pilotProfile);
@@ -66,6 +76,7 @@ function prepareChatContext(req) {
         provider,
         preferredModel,
         apiKey,
+        sponsored,
         safeMessage,
         normalizedHistory,
         location,
@@ -94,7 +105,8 @@ router.post('/', async (req, res) => {
             toolHandlers: ctx.toolHandlers,
         });
 
-        res.json({ reply, toolResults, usage, usedModel });
+        if (ctx.sponsored) consumeFreeTierQuota(req);
+        res.json({ reply, toolResults, usage, usedModel, sponsored: Boolean(ctx.sponsored) });
     } catch (err) {
         console.error('[chat] Error:', err.message);
         const attemptedModel = resolveProviderModel(ctx.provider, ctx.preferredModel);
@@ -171,14 +183,16 @@ router.post('/stream', async (req, res) => {
             },
         });
 
+        if (ctx.sponsored) consumeFreeTierQuota(req);
         logTelemetry('chat_stream_done', {
             reqId: req.reqId,
             provider: ctx.provider,
             model: result.usedModel,
+            sponsored: Boolean(ctx.sponsored),
             tools: result.toolResults?.length || 0,
             durationMs: Date.now() - startMs,
         });
-        sendEvent('done', result);
+        sendEvent('done', { ...result, sponsored: Boolean(ctx.sponsored) });
     } catch (err) {
         const attemptedModel = resolveProviderModel(ctx.provider, ctx.preferredModel);
         logTelemetry('chat_stream_error', {

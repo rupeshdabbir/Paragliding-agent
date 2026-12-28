@@ -2,6 +2,7 @@ import express from 'express';
 import { getSites } from '../tools/getSites.js';
 import { getBatchWeather, getWeather } from '../tools/getWeather.js';
 import { getRegionalComparativeVerdict } from '../services/aiVerdict.js';
+import { resolveRequestAiCredentials, consumeFreeTierQuota } from '../services/freeTier.js';
 import { parseCoordinates, parseBoundedNumber, parseAIRequestHeaders, parsePilotProfileHeader } from '../utils/validation.js';
 
 const router = express.Router();
@@ -81,10 +82,20 @@ router.get('/', async (req, res) => {
             })
             .filter(Boolean);
 
-        const { apiKey, provider, preferredModel } = parseAIRequestHeaders(req);
+        const headerAuth = parseAIRequestHeaders(req);
+        const auth = resolveRequestAiCredentials(req, headerAuth);
         const pilotProfile = parsePilotProfileHeader(req);
 
-        const brief = await getRegionalComparativeVerdict(validSitesData, apiKey, pilotProfile, provider, preferredModel);
+        const brief = await getRegionalComparativeVerdict(
+            validSitesData,
+            auth.apiKey,
+            pilotProfile,
+            auth.provider,
+            auth.preferredModel
+        );
+        if (auth.sponsored && brief?.aiPowered && !brief._isCached) {
+            consumeFreeTierQuota(req);
+        }
 
         res.json(brief);
     } catch (err) {

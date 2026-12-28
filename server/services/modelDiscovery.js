@@ -57,8 +57,11 @@ export function extractVersionRank(id = '') {
  */
 function inferTier(id = '', name = '') {
     const s = `${id} ${name}`.toLowerCase();
+    if (s.includes('3.5-flash-lite')) {
+        return { tier: 'Recommended', badge: 'Recommended · Fastest Free Tier', badgeColor: '#22c55e' };
+    }
     if (s.includes('helium')) {
-        return { tier: 'Recommended', badge: 'Recommended · Best Free Tier', badgeColor: '#22c55e' };
+        return { tier: 'Reasoning', badge: 'Free Tier · Smart Fallback', badgeColor: '#10b981' };
     }
     if (s.includes('neon') || s.includes('carbon')) {
         return { tier: 'Frontier', badge: 'Frontier · Paid Tier', badgeColor: '#00c8ff' };
@@ -138,11 +141,11 @@ export function parseGeminiModels(payload) {
     }
 
     models.sort((a, b) => {
-        // 1. Recommended model (Gemini Helium) always leads
+        // 1. Recommended default model (Gemini 3.5 Flash-Lite) always leads
         if (a.recommended !== b.recommended) return a.recommended ? -1 : 1;
-        const aHelium = a.id.includes('helium') ? 1 : 0;
-        const bHelium = b.id.includes('helium') ? 1 : 0;
-        if (aHelium !== bHelium) return bHelium - aHelium;
+        const aDefault = a.id === 'gemini-3.5-flash-lite' ? 1 : 0;
+        const bDefault = b.id === 'gemini-3.5-flash-lite' ? 1 : 0;
+        if (aDefault !== bDefault) return bDefault - aDefault;
         // 2. Newest generation / version rank
         const vDiff = extractVersionRank(b.id) - extractVersionRank(a.id);
         if (vDiff !== 0) return vDiff;
@@ -153,17 +156,16 @@ export function parseGeminiModels(payload) {
         return a.id.localeCompare(b.id);
     });
 
-    // If Google returns a preview Helium variant not in static catalog, promote it as recommended
+    // If Google omits 3.5-flash-lite in a project, promote the fastest free-tier Flash-Lite / Flash model
     if (models.length > 0 && !models.some((m) => m.recommended)) {
-        const bestFreeIdx = models.findIndex((m) => m.id.includes('helium'))
-            ?? -1;
+        const bestFreeIdx = models.findIndex((m) => m.id.includes('flash-lite'));
         const pickIdx = bestFreeIdx >= 0
             ? bestFreeIdx
             : Math.max(0, models.findIndex((m) => isModelFreeTierFriendly(m.id)));
         models[pickIdx] = {
             ...models[pickIdx],
             recommended: true,
-            badge: 'Recommended · Best Free Tier',
+            badge: 'Recommended · Fastest Free Tier',
         };
     }
 

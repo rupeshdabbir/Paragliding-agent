@@ -39,6 +39,7 @@ function readFavorites() {
  */
 export function AppConfigProvider({ children }) {
     const [aiState, setAiState] = useState(readAiSnapshot);
+    const [serverFreeTier, setServerFreeTier] = useState({ enabled: false, dailyLimit: 12, model: 'gemini-3.5-flash-lite' });
     const [configVersion, setConfigVersion] = useState(0);
     const [favorites, setFavorites] = useState(readFavorites);
     const [settingsOpen, setSettingsOpen] = useState(false);
@@ -51,6 +52,25 @@ export function AppConfigProvider({ children }) {
             // Ignore storage quota errors
         }
     }, [favorites]);
+
+    useEffect(() => {
+        // Discover once on startup if server-sponsored Free Tier (Plan B) is enabled
+        const controller = new AbortController();
+        fetch('/api/health', { signal: controller.signal })
+            .then((r) => (r.ok ? r.json() : null))
+            .then((data) => {
+                if (controller.signal.aborted || !data) return;
+                if (data.freeTierEnabled) {
+                    setServerFreeTier({
+                        enabled: true,
+                        dailyLimit: data.freeTierDailyLimit || 12,
+                        model: data.freeTierModel || 'gemini-3.5-flash-lite',
+                    });
+                }
+            })
+            .catch(() => { /* ignore */ });
+        return () => controller.abort();
+    }, []);
 
     useEffect(() => {
         const syncAi = () => {
@@ -103,6 +123,8 @@ export function AppConfigProvider({ children }) {
     const value = useMemo(
         () => ({
             ...aiState,
+            serverFreeTier,
+            hasServerOrUserAi: aiState.hasKey || serverFreeTier.enabled,
             configVersion,
             favorites,
             toggleFavorite,
@@ -114,7 +136,7 @@ export function AppConfigProvider({ children }) {
             openProfile,
             closeProfile,
         }),
-        [aiState, configVersion, favorites, toggleFavorite, isFavorite, settingsOpen, openSettings, closeSettings, profileOpen, openProfile, closeProfile]
+        [aiState, serverFreeTier, configVersion, favorites, toggleFavorite, isFavorite, settingsOpen, openSettings, closeSettings, profileOpen, openProfile, closeProfile]
     );
 
     return (

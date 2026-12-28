@@ -46,13 +46,14 @@ This is a monorepo with **shared zero-dependency contracts** (`/shared`), a **Re
 
 Supported providers & live model discovery (`POST /api/models`):
 - **Cloud AI (Default — Auto-Discovers Live Models with BYOK Key)**:
-  - **Google Gemini (`gemini`)**: recommended `gemini-helium` (Best Free Tier) with per-key smart adaptive fallback (`server/utils/modelHealth.js`) → `gemini-4-neon` → `gemini-3.5-flash-lite` → `gemini-3.8-flash` → `gemini-3.1-flash-lite` → `gemini-2.5-flash`
+  - **Google Gemini (`gemini`)**: recommended `gemini-3.5-flash-lite` (Fastest Free Tier) with per-key smart adaptive fallback (`server/utils/modelHealth.js`) → `gemini-3.8-flash` → `gemini-helium` → `gemini-3.1-flash-lite` → `gemini-2.5-flash` → `gemini-4-neon`
   - **Anthropic Claude (`anthropic`)**: defaults `claude-sonnet-5-6` → `claude-haiku-5-5` → `claude-opus-5-6` (+ 4.5 fallbacks)
   - **OpenAI (`openai`)**: defaults `gpt-6.2-sol` → `gpt-6.1-terra` → `gpt-6.3-astra` (+ 4.1 fallbacks)
   - **xAI Grok (`grok`)**: defaults `grok-4.7` → `grok-4.20-0309-reasoning` (+ Grok 3 fallbacks)
-- **Local Browser AI (`webai` — FREE Fallback, Curated to Max 2 Capable Models)**:
-  - `Qwen3-4B-q4f16_1-MLC` (★ Recommended · Balanced for most laptops, ~2.4 GB)
-  - `Qwen3-8B-q4f16_1-MLC` (Pro GPU · Max Local Accuracy, ~4.5 GB)
+- **Chrome Built-in AI (`webai` — FREE On-Device Fallback, Zero App Download)**:
+  - `gemini-nano` (Chrome Desktop Built-in Prompt API `LanguageModel` — out-of-process, zero tab hangs)
+- **Server-Sponsored Free Tier (`server/services/freeTier.js`) & Instant Deterministic Brief (`shared/deterministicBrief.js`)**:
+  - When `GEMINI_API_KEY` is configured on the server, zero-key visitors automatically get shared-cached `gemini-3.5-flash-lite` AI verdicts & chat (per-IP daily limit, unlimited with BYOK), backed by an instant 0 ms deterministic pilot brief on every device.
 
 ### Data Flow & Hard Invariants
 

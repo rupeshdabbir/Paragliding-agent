@@ -17,10 +17,7 @@ export default defineConfig({
             workbox: {
                 cleanupOutdatedCaches: true,
                 clientsClaim: true,
-                // Exclude multi-megabyte WebLLM runtime/worker chunks from initial PWA precache
-                // so first-visit downloads stay lean (<1 MB) while WebLLM caches lazily when enabled.
-                globIgnores: ['**/webLlmWorker*.js', '**/web-llm*.js'],
-                maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
+                maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
             },
             devOptions: {
                 enabled: true,
@@ -61,7 +58,6 @@ export default defineConfig({
         rollupOptions: {
             output: {
                 manualChunks(id) {
-                    if (id.includes('@mlc-ai/web-llm')) return 'web-llm';
                     if (id.includes('node_modules/leaflet') || id.includes('node_modules/react-leaflet')) return 'leaflet-vendor';
                     if (id.includes('node_modules/react-dom') || id.includes('node_modules/react-router')) return 'react-vendor';
                 },

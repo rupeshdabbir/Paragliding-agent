@@ -13,23 +13,40 @@
  */
 
 export const AI_MODELS = {
-    // ── Google Gemini (Cloud BYOK — Helium-First Free-Tier Optimized) ────────
-    'gemini-4-helium': {
-        id: 'gemini-4-helium',
+    // ── Google Gemini (Cloud BYOK — 3.5 Flash-Lite Default, Free-Tier Optimized) ──
+    'gemini-3.5-flash-lite': {
+        id: 'gemini-3.5-flash-lite',
         providerId: 'gemini',
         executionTarget: 'server-cloud',
-        name: 'Gemini 4 Helium',
-        shortLabel: 'Gemini 4 Helium',
+        name: 'Gemini 3.5 Flash-Lite',
+        shortLabel: 'Gemini 3.5 Flash-Lite',
         creator: 'Google',
         tier: 'Recommended',
-        badge: 'Recommended · Best Free Tier',
+        badge: 'Recommended · Fastest Free Tier',
         badgeColor: '#22c55e',
         recommended: true,
         freeTier: true,
         speedRating: 5,
-        reasoningRating: 5,
+        reasoningRating: 4,
         costTier: 'Free Tier',
-        description: 'Best overall Gemini model available on the Free Tier — 1M context, fast reasoning, and smart auto-fallback.',
+        description: 'Ultra-fast responses with the highest Google AI Studio free-tier quota — default across Forecast, Brief, and Chat.',
+    },
+    'gemini-3.8-flash': {
+        id: 'gemini-3.8-flash',
+        providerId: 'gemini',
+        executionTarget: 'server-cloud',
+        name: 'Gemini 3.8 Flash',
+        shortLabel: 'Gemini 3.8 Flash',
+        creator: 'Google',
+        tier: 'Fast',
+        badge: 'Fast Flash · Free Tier',
+        badgeColor: '#38bdf8',
+        recommended: false,
+        freeTier: true,
+        speedRating: 5,
+        reasoningRating: 5,
+        costTier: 'Free Tier / Low Cost',
+        description: 'Fast Flash model for nuanced 7-day meteorological synthesis and multi-tool chat.',
     },
     'gemini-helium': {
         id: 'gemini-helium',
@@ -38,16 +55,15 @@ export const AI_MODELS = {
         name: 'Gemini Helium',
         shortLabel: 'Gemini Helium',
         creator: 'Google',
-        tier: 'Fast',
-        badge: 'Free Tier Alias',
-        badgeColor: '#22c55e',
+        tier: 'Reasoning',
+        badge: 'Free Tier · Smart Fallback',
+        badgeColor: '#10b981',
         recommended: false,
         freeTier: true,
-        hiddenInPicker: true,
         speedRating: 5,
         reasoningRating: 5,
         costTier: 'Free Tier',
-        description: 'Alias fallback for Gemini Helium in projects exposing the unversioned model ID.',
+        description: 'High-reasoning Gemini Helium model available as a selector choice and automatic smart fallback.',
     },
     'gemini-4-neon': {
         id: 'gemini-4-neon',
@@ -65,40 +81,6 @@ export const AI_MODELS = {
         reasoningRating: 5,
         costTier: 'Paid Tier',
         description: 'Frontier reasoning for paid API keys; smart fallback auto-cascades to Free Tier models if billing is not enabled.',
-    },
-    'gemini-3.5-flash-lite': {
-        id: 'gemini-3.5-flash-lite',
-        providerId: 'gemini',
-        executionTarget: 'server-cloud',
-        name: 'Gemini 3.5 Flash-Lite',
-        shortLabel: 'Gemini 3.5 Flash-Lite',
-        creator: 'Google',
-        tier: 'Fast',
-        badge: 'Free Tier · High Quota',
-        badgeColor: '#10b981',
-        recommended: false,
-        freeTier: true,
-        speedRating: 5,
-        reasoningRating: 4,
-        costTier: 'Free Tier',
-        description: 'Ultra-fast responses with the highest Google AI Studio free-tier quota — primary high-volume fallback.',
-    },
-    'gemini-3.8-flash': {
-        id: 'gemini-3.8-flash',
-        providerId: 'gemini',
-        executionTarget: 'server-cloud',
-        name: 'Gemini 3.8 Flash',
-        shortLabel: 'Gemini 3.8 Flash',
-        creator: 'Google',
-        tier: 'Reasoning',
-        badge: 'Fast Flash',
-        badgeColor: '#38bdf8',
-        recommended: false,
-        freeTier: true,
-        speedRating: 5,
-        reasoningRating: 5,
-        costTier: 'Free Tier / Low Cost',
-        description: 'Fast Flash model for nuanced 7-day meteorological synthesis and multi-tool chat.',
     },
     'gemini-3.1-flash-lite': {
         id: 'gemini-3.1-flash-lite',
@@ -373,44 +355,23 @@ export const AI_MODELS = {
         description: 'Previous-generation Grok fallback model.',
     },
 
-    // ── Local Browser AI (FREE Fallback — Strictly Curated to 2 Capable Models)
-    'Qwen3-4B-q4f16_1-MLC': {
-        id: 'Qwen3-4B-q4f16_1-MLC',
+    // ── Chrome Built-in AI (FREE On-Device Fallback — Zero Tab Hang, Zero App Download)
+    'gemini-nano': {
+        id: 'gemini-nano',
         providerId: 'webai',
-        executionTarget: 'client-webgpu',
-        name: 'Qwen 3 4B',
-        shortLabel: 'Qwen 3 4B (Local)',
-        creator: 'Alibaba Cloud',
-        tier: 'Balanced',
-        badge: 'Recommended · Most Laptops',
+        executionTarget: 'client-builtin',
+        name: 'Chrome Gemini Nano',
+        shortLabel: 'Gemini Nano (Chrome)',
+        creator: 'Google Chrome',
+        tier: 'Built-in',
+        badge: 'FREE · Built into Chrome',
         badgeColor: '#10b981',
         recommended: true,
-        downloadSizeLabel: '~2.4 GB',
-        downloadSizeMB: 2400,
-        vramRequiredMB: 3432,
-        speedRating: 4,
-        reasoningRating: 5,
-        costTier: 'FREE (On-Device)',
-        description: 'High-accuracy 4B model with strong wind math and structured safety verdicts. Runs smoothly on most WebGPU laptops.',
-    },
-    'Qwen3-8B-q4f16_1-MLC': {
-        id: 'Qwen3-8B-q4f16_1-MLC',
-        providerId: 'webai',
-        executionTarget: 'client-webgpu',
-        name: 'Qwen 3 8B',
-        shortLabel: 'Qwen 3 8B (Local)',
-        creator: 'Alibaba Cloud',
-        tier: 'Flagship',
-        badge: 'Max Local Accuracy · Pro GPU',
-        badgeColor: '#0ea5e9',
-        recommended: false,
-        downloadSizeLabel: '~4.5 GB',
-        downloadSizeMB: 4500,
-        vramRequiredMB: 5696,
-        speedRating: 3,
-        reasoningRating: 5,
-        costTier: 'FREE (On-Device)',
-        description: 'Near-cloud-grade 8B reasoning for Apple Silicon & discrete GPUs when you want maximum safety accuracy offline.',
+        downloadSizeLabel: 'Built-in (0 MB app)',
+        speedRating: 5,
+        reasoningRating: 4,
+        costTier: 'FREE (Built-in)',
+        description: 'Runs natively inside Chrome Desktop’s out-of-process engine to summarize live Open-Meteo telemetry with zero browser freeze and no API key.',
     },
 };
 
@@ -430,19 +391,18 @@ export const AI_PROVIDERS = {
         placeholder: 'AIzaSy...',
         storageKey: 'geminiApiKey',
         modelStorageKey: 'geminiModel',
-        defaultModel: 'gemini-4-helium',
+        defaultModel: 'gemini-3.5-flash-lite',
         keyUrl: 'https://aistudio.google.com/app/apikey',
         keyLabel: 'Google AI Studio',
-        modelHint: 'gemini-4-helium',
-        description: 'Free tier available — defaults to Gemini 4 Helium with smart fallback to Neon & Flash-Lite models.',
+        modelHint: 'gemini-3.5-flash-lite',
+        description: 'Free tier available — defaults to Gemini 3.5 Flash-Lite for ultra-fast responses with smart fallback to Flash, Helium & Neon.',
         fallbackChain: [
-            'gemini-4-helium',
-            'gemini-helium',
-            'gemini-4-neon',
             'gemini-3.5-flash-lite',
             'gemini-3.8-flash',
+            'gemini-helium',
             'gemini-3.1-flash-lite',
             'gemini-2.5-flash',
+            'gemini-4-neon',
         ],
     },
     anthropic: {
@@ -528,27 +488,26 @@ export const AI_PROVIDERS = {
     },
     webai: {
         id: 'webai',
-        name: 'Local AI',
-        company: 'In-Browser · FREE',
-        label: 'Local Browser AI (FREE)',
+        name: 'Chrome AI',
+        company: 'Chrome Built-in · FREE',
+        label: 'Chrome Built-in AI (Gemini Nano)',
         track: 'local',
         requiresApiKey: false,
         supportsLiveDiscovery: false,
-        badge: 'FREE · No Key',
+        badge: 'FREE · Built-in',
         badgeColor: '#10b981',
         accentColor: '#10b981',
         gradient: 'linear-gradient(135deg, #10b981, #0ea5e9)',
         placeholder: '',
         storageKey: 'webaiEnabled',
         modelStorageKey: 'webaiModel',
-        defaultModel: 'Qwen3-4B-q4f16_1-MLC',
-        keyUrl: 'https://webgpu.io/',
-        keyLabel: 'WebGPU Browser Info',
-        modelHint: 'Qwen 3 4B / 8B',
-        description: 'Free fallback option running 100% locally on your GPU — zero API keys, private, curated to 2 high-capability models.',
+        defaultModel: 'gemini-nano',
+        keyUrl: 'https://developer.chrome.com/docs/ai/built-in',
+        keyLabel: 'Chrome Built-in AI Info',
+        modelHint: 'gemini-nano',
+        description: 'Free on-device Gemini Nano built right into Chrome Desktop — no API key, no 4 GB WebGPU download, and no browser hangs.',
         fallbackChain: [
-            'Qwen3-4B-q4f16_1-MLC',
-            'Qwen3-8B-q4f16_1-MLC',
+            'gemini-nano',
         ],
     },
 };
@@ -579,10 +538,21 @@ export function isSafeModelId(modelId) {
  *
  * For `webai`, only verified curated local models are accepted.
  */
+export const DEPRECATED_MODEL_ALIASES = {
+    'gemini-4-helium': 'gemini-3.5-flash-lite',
+    'Qwen3-4B-q4f16_1-MLC': 'gemini-nano',
+    'Qwen3-8B-q4f16_1-MLC': 'gemini-nano',
+};
+
+export function normalizeModelId(modelId = '') {
+    const trimmed = typeof modelId === 'string' ? modelId.trim() : '';
+    return DEPRECATED_MODEL_ALIASES[trimmed] || trimmed;
+}
+
 export function getProviderFallbackChain(providerId = 'gemini', preferredModel = null) {
     const provider = AI_PROVIDERS[providerId] || AI_PROVIDERS.gemini;
     const baseChain = [...(provider.fallbackChain || [provider.defaultModel])];
-    const trimmed = typeof preferredModel === 'string' ? preferredModel.trim() : '';
+    const trimmed = normalizeModelId(preferredModel);
 
     if (!trimmed || !isSafeModelId(trimmed)) {
         return baseChain;

@@ -29,6 +29,7 @@
     "server/utils/windUtils.js",
     "server/services/modelDiscovery.js",
     "server/services/siteCatalog.js",
+    "server/services/freeTier.js",
     "e2e/**/*.ts"
   ],
   "exclude": [

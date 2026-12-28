@@ -10,6 +10,7 @@ import {
     AI_PROVIDERS,
     PROVIDER_MODELS,
     isSafeModelId,
+    normalizeModelId,
 } from '../../../shared/aiCatalog.js';
 
 export { PROVIDER_MODELS, isSafeModelId };
@@ -132,9 +133,15 @@ export function getProviderConfig(providerId = getAIProvider()) {
 
 export function getAIModel(providerId = getAIProvider()) {
     const provider = getProviderConfig(providerId);
-    const saved = (localStorage.getItem(provider.modelStorageKey) || '').trim();
+    const rawSaved = (localStorage.getItem(provider.modelStorageKey) || '').trim();
+    const saved = normalizeModelId(rawSaved);
 
     if (!saved) return provider.defaultModel;
+
+    // Auto-migrate deprecated alias (e.g. legacy `gemini-4-helium` -> `gemini-3.5-flash-lite`)
+    if (saved !== rawSaved) {
+        try { localStorage.setItem(provider.modelStorageKey, saved); } catch { /* ignore */ }
+    }
 
     // For local WebAI, enforce our curated high-capability roster (auto-migrating legacy weak models)
     if (provider.id === 'webai') {

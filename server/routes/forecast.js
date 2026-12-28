@@ -12,6 +12,7 @@ import {
 } from '../utils/windUtils.js';
 import { getAiWeeklyVerdicts } from '../services/aiVerdict.js';
 import { findCatalogSiteByIdOrCoords, getSiteGuide } from '../services/siteCatalog.js';
+import { resolveRequestAiCredentials, consumeFreeTierQuota } from '../services/freeTier.js';
 import { parseCoordinates, parseAIRequestHeaders, parsePilotProfileHeader } from '../utils/validation.js';
 
 const router = express.Router();
@@ -287,15 +288,16 @@ router.get('/', async (req, res) => {
             };
         });
 
-        const { apiKey, provider, preferredModel } = parseAIRequestHeaders(req);
+        const headerAuth = parseAIRequestHeaders(req);
+        const auth = resolveRequestAiCredentials(req, headerAuth);
         const pilotProfile = parsePilotProfileHeader(req);
         const shouldSkipAi = skipAi === '1' || skipAi === 'true';
 
         const tLlm = Date.now();
         // Fast path (`?skipAi=1`): return weather, charts, and soaring metrics in ~250ms while
         // the client fetches the AI verdict asynchronously via `POST /api/forecast/verdict`.
-        const aiVerdicts = (!shouldSkipAi && site && apiKey && provider !== 'webai')
-            ? await getAiWeeklyVerdicts(site, rawWeather, apiKey, pilotProfile, provider, preferredModel, null, siteGuide)
+        const aiVerdicts = (!shouldSkipAi && site && auth.apiKey && auth.provider !== 'webai')
+            ? await getAiWeeklyVerdicts(site, rawWeather, auth.apiKey, pilotProfile, auth.provider, auth.preferredModel, null, siteGuide)
             : null;
         const llmMs = aiVerdicts ? (Date.now() - tLlm) : 0;
 
@@ -363,8 +365,18 @@ router.post('/verdict', async (req, res) => {
         return res.status(400).json({ error: 'site and days array are required' });
     }
 
-    const { apiKey, provider, preferredModel } = parseAIRequestHeaders(req);
-    if (!apiKey || provider === 'webai') {
+    const headerAuth = parseAIRequestHeaders(req);
+    const auth = resolveRequestAiCredentials(req, headerAuth);
+
+    if (auth.quotaExceeded) {
+        return res.status(429).json({
+            error: `Daily free AI limit (${auth.limit}/day) reached. Add your own free Google AI Studio API key in AI Model Studio for unlimited forecasts.`,
+            quotaExceeded: true,
+            limit: auth.limit,
+        });
+    }
+
+    if (!auth.apiKey || auth.provider === 'webai') {
         return res.json({ aiVerdict: null, aiVerdicts: null });
     }
 
@@ -378,18 +390,28 @@ router.post('/verdict', async (req, res) => {
         const aiVerdicts = await getAiWeeklyVerdicts(
             enrichedSite,
             null,
-            apiKey,
+            auth.apiKey,
             pilotProfile,
-            provider,
-            preferredModel,
+            auth.provider,
+            auth.preferredModel,
             days,
             siteGuide
         );
         const targetToday = today || days[0]?.date || new Date().toISOString().slice(0, 10);
         const aiVerdict = aiVerdicts?.[targetToday] || Object.values(aiVerdicts || {})[0] || null;
 
+        // Only consume free-tier quota on fresh LLM generation (shared cache hits are free!)
+        let freeTierMeta = null;
+        if (auth.sponsored && aiVerdict && !aiVerdict._fallback) {
+            const quota = aiVerdict._isCached
+                ? { remaining: auth.remaining, limit: auth.limit }
+                : consumeFreeTierQuota(req);
+            freeTierMeta = { sponsored: true, remaining: quota.remaining, limit: quota.limit };
+            aiVerdict._freeTier = true;
+        }
+
         res.setHeader('Server-Timing', `llm;dur=${Date.now() - t0}`);
-        res.json({ aiVerdict, aiVerdicts });
+        res.json({ aiVerdict, aiVerdicts, freeTier: freeTierMeta });
     } catch (err) {
         console.error('[forecast/verdict]', err.message);
         res.status(500).json({ error: err.message });

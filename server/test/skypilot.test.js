@@ -68,6 +68,12 @@ import {
   parseWindArcToDirections,
   extractRichDescriptionMetadata,
 } from '../../scripts/import-kmz.mjs';
+import { buildDeterministicDayBrief } from '../../shared/deterministicBrief.js';
+import {
+  resolveRequestAiCredentials,
+  consumeFreeTierQuota,
+  clearFreeTierQuotaForTests,
+} from '../services/freeTier.js';
 
 describe('windUtils domain rules', () => {
   it('converts degrees (including negative & >360) to 8-point cardinal directions accurately', () => {
@@ -359,45 +365,48 @@ describe('weather & site cache service', () => {
 });
 
 describe('Declarative AI Model Catalog (shared/aiCatalog.js)', () => {
-  it('registers Gemini 4 Helium as recommended default with Neon & Flash-Lite smart fallback chain', () => {
-    assert.ok(AI_MODELS['gemini-4-helium']);
-    assert.equal(AI_MODELS['gemini-4-helium'].recommended, true);
-    assert.equal(AI_MODELS['gemini-4-helium'].freeTier, true);
-    assert.equal(AI_PROVIDERS.gemini.defaultModel, 'gemini-4-helium');
+  it('registers Gemini 3.5 Flash-Lite as recommended default with Flash/Helium/Neon smart fallback chain', () => {
+    assert.ok(AI_MODELS['gemini-3.5-flash-lite']);
+    assert.equal(AI_MODELS['gemini-3.5-flash-lite'].recommended, true);
+    assert.equal(AI_MODELS['gemini-3.5-flash-lite'].freeTier, true);
+    assert.equal(AI_PROVIDERS.gemini.defaultModel, 'gemini-3.5-flash-lite');
 
+    assert.ok(AI_MODELS['gemini-3.8-flash']);
     assert.ok(AI_MODELS['gemini-helium']);
     assert.ok(AI_MODELS['gemini-4-neon']);
-    assert.ok(AI_MODELS['gemini-3.5-flash-lite']);
-    assert.ok(AI_MODELS['gemini-3.8-flash']);
     assert.ok(AI_MODELS['gemini-3.1-flash-lite']);
     assert.ok(AI_MODELS['gemini-2.5-flash']);
 
     const defaultChain = getProviderFallbackChain('gemini', null);
-    assert.equal(defaultChain[0], 'gemini-4-helium');
-    assert.ok(defaultChain.includes('gemini-4-neon'));
-    assert.ok(defaultChain.includes('gemini-3.5-flash-lite'));
+    assert.equal(defaultChain[0], 'gemini-3.5-flash-lite');
+    assert.ok(defaultChain.includes('gemini-3.8-flash'));
+    assert.ok(defaultChain.includes('gemini-helium'));
     assert.ok(defaultChain.includes('gemini-3.1-flash-lite'));
     assert.ok(defaultChain.includes('gemini-2.5-flash'));
 
+    // Deprecated alias `gemini-4-helium` auto-migrates to `gemini-3.5-flash-lite`
+    assert.equal(resolveProviderModel('gemini', 'gemini-4-helium'), 'gemini-3.5-flash-lite');
+
     const preferredChain = getProviderFallbackChain('gemini', 'gemini-3.8-flash');
     assert.equal(preferredChain[0], 'gemini-3.8-flash');
-    assert.ok(preferredChain.includes('gemini-4-helium'));
+    assert.ok(preferredChain.includes('gemini-3.5-flash-lite'));
   });
 
-  it('curates Local WebAI to maximum 2 high-capability WebGPU models (Qwen 3 4B & 8B)', () => {
+  it('registers Chrome Built-in Gemini Nano as the sole zero-download local AI model and auto-migrates legacy Qwen3 IDs', () => {
     const webAiModels = Object.values(AI_MODELS)
       .filter((m) => m.providerId === 'webai' && !m.hiddenInPicker)
       .map((m) => m.id);
-    assert.equal(webAiModels.length, 2);
-    assert.ok(webAiModels.includes('Qwen3-4B-q4f16_1-MLC'));
-    assert.ok(webAiModels.includes('Qwen3-8B-q4f16_1-MLC'));
+    assert.deepEqual(webAiModels, ['gemini-nano']);
+    assert.equal(AI_MODELS['gemini-nano'].executionTarget, 'client-builtin');
+    assert.equal(resolveProviderModel('webai', 'Qwen3-4B-q4f16_1-MLC'), 'gemini-nano');
+    assert.equal(resolveProviderModel('webai', 'Qwen3-8B-q4f16_1-MLC'), 'gemini-nano');
   });
 
   it('honors newly discovered / future cloud model IDs first while preserving curated fallbacks', () => {
     const geminiFuture = getProviderFallbackChain('gemini', 'gemini-5-flash');
     assert.equal(geminiFuture[0], 'gemini-5-flash');
-    assert.ok(geminiFuture.includes('gemini-helium'));
     assert.ok(geminiFuture.includes('gemini-3.5-flash-lite'));
+    assert.ok(geminiFuture.includes('gemini-helium'));
 
     const claudeFuture = getProviderFallbackChain('anthropic', 'claude-sonnet-6-0');
     assert.equal(claudeFuture[0], 'claude-sonnet-6-0');
@@ -409,12 +418,12 @@ describe('Declarative AI Model Catalog (shared/aiCatalog.js)', () => {
 
     // Cross-provider model IDs should not hijack another provider
     const crossProvider = resolveProviderModel('gemini', 'claude-sonnet-5-6');
-    assert.equal(crossProvider, 'gemini-4-helium');
+    assert.equal(crossProvider, 'gemini-3.5-flash-lite');
   });
 
   it('resolves preferred model or defaults cleanly across all providers', () => {
     assert.equal(resolveProviderModel('gemini', 'gemini-3.8-flash'), 'gemini-3.8-flash');
-    assert.equal(resolveProviderModel('gemini', null), 'gemini-4-helium');
+    assert.equal(resolveProviderModel('gemini', null), 'gemini-3.5-flash-lite');
     assert.equal(resolveProviderModel('openai', 'gpt-6.3-astra'), 'gpt-6.3-astra');
     assert.ok(AI_PROVIDERS.anthropic.fallbackChain.length >= 2);
   });
@@ -439,34 +448,31 @@ describe('Declarative AI Model Catalog (shared/aiCatalog.js)', () => {
     const freeKey = 'AIzaSy_FREE_TEST_KEY';
     const paidKey = 'AIzaSy_PAID_TEST_KEY';
 
-    // Simulate Helium hitting 429 and Neon hitting a free-tier billing gate on freeKey
-    recordModelFailure('gemini', freeKey, 'gemini-4-helium', new Error('429 Quota exceeded'));
-    recordModelFailure('gemini', freeKey, 'gemini-helium', new Error('429 Quota exceeded'));
+    // Simulate 3.5-flash-lite hitting 429 and Neon hitting a free-tier billing gate on freeKey
+    recordModelFailure('gemini', freeKey, 'gemini-3.5-flash-lite', new Error('429 Quota exceeded'));
     recordModelFailure('gemini', freeKey, 'gemini-4-neon', new Error('403 Free tier limit: 0 — billing required'));
 
-    // Next call on freeKey jumps straight to gemini-3.5-flash-lite (skipping cooling Helium & paid Neon)
-    const freeChain = getSmartFallbackChain('gemini', 'gemini-4-helium', freeKey);
-    assert.equal(freeChain[0], 'gemini-3.5-flash-lite');
-    assert.ok(freeChain.indexOf('gemini-3.5-flash-lite') < freeChain.indexOf('gemini-4-neon'));
+    // Next call on freeKey jumps straight to gemini-3.8-flash (skipping cooling 3.5-flash-lite & paid Neon)
+    const freeChain = getSmartFallbackChain('gemini', 'gemini-3.5-flash-lite', freeKey);
+    assert.equal(freeChain[0], 'gemini-3.8-flash');
+    assert.ok(freeChain.indexOf('gemini-3.8-flash') < freeChain.indexOf('gemini-4-neon'));
 
-    // Separate paidKey is unaffected and still tries 4-Helium first and includes Neon ahead of Flash-Lite
-    const paidChain = getSmartFallbackChain('gemini', 'gemini-4-helium', paidKey);
-    assert.equal(paidChain[0], 'gemini-4-helium');
-    assert.ok(paidChain.indexOf('gemini-4-neon') < paidChain.indexOf('gemini-3.5-flash-lite'));
+    // Separate paidKey is unaffected and still tries 3.5-flash-lite first
+    const paidChain = getSmartFallbackChain('gemini', 'gemini-3.5-flash-lite', paidKey);
+    assert.equal(paidChain[0], 'gemini-3.5-flash-lite');
 
-    // When 4-Helium recovers on freeKey, it returns to #1 while paid Neon stays deprioritized behind Flash-Lite
-    recordModelSuccess('gemini', freeKey, 'gemini-4-helium');
-    const recoveredFreeChain = getSmartFallbackChain('gemini', 'gemini-4-helium', freeKey);
-    assert.equal(recoveredFreeChain[0], 'gemini-4-helium');
-    assert.ok(recoveredFreeChain.indexOf('gemini-3.5-flash-lite') < recoveredFreeChain.indexOf('gemini-4-neon'));
+    // When 3.5-flash-lite recovers on freeKey, it returns to #1 while paid Neon stays deprioritized
+    recordModelSuccess('gemini', freeKey, 'gemini-3.5-flash-lite');
+    const recoveredFreeChain = getSmartFallbackChain('gemini', 'gemini-3.5-flash-lite', freeKey);
+    assert.equal(recoveredFreeChain[0], 'gemini-3.5-flash-lite');
+    assert.ok(recoveredFreeChain.indexOf('gemini-3.8-flash') < recoveredFreeChain.indexOf('gemini-4-neon'));
 
     clearModelHealth();
   });
 });
 
 describe('Live Provider Model Discovery Parsers (modelDiscovery.js)', () => {
-  it('filters non-chat models and ranks Gemini 4 Helium #1 + newest versions first across providers', () => {
-    assert.ok(extractVersionRank('gemini-4-helium') > extractVersionRank('gemini-helium'));
+  it('filters non-chat models and ranks Gemini 3.5 Flash-Lite #1 + newest versions first across providers', () => {
     assert.ok(extractVersionRank('gemini-helium') > extractVersionRank('gemini-4-neon'));
     assert.ok(extractVersionRank('gemini-4-neon') > extractVersionRank('gemini-3.8-flash'));
 
@@ -476,13 +482,13 @@ describe('Live Provider Model Discovery Parsers (modelDiscovery.js)', () => {
         { name: 'models/gemini-2.5-flash', displayName: 'Gemini 2.5 Flash', supportedGenerationMethods: ['generateContent'] },
         { name: 'models/gemini-3.5-flash-lite', displayName: 'Gemini 3.5 Flash-Lite', supportedGenerationMethods: ['generateContent'] },
         { name: 'models/gemini-4-neon', displayName: 'Gemini 4 Neon', supportedGenerationMethods: ['generateContent'] },
-        { name: 'models/gemini-4-helium', displayName: 'Gemini 4 Helium', supportedGenerationMethods: ['generateContent'] },
+        { name: 'models/gemini-helium', displayName: 'Gemini Helium', supportedGenerationMethods: ['generateContent'] },
         { name: 'models/imagen-4.0', supportedGenerationMethods: ['predict'] },
       ],
     });
     assert.deepEqual(
       gemini.map((m) => m.id),
-      ['gemini-4-helium', 'gemini-4-neon', 'gemini-3.5-flash-lite', 'gemini-2.5-flash']
+      ['gemini-3.5-flash-lite', 'gemini-helium', 'gemini-4-neon', 'gemini-2.5-flash']
     );
     assert.equal(gemini[0].recommended, true);
 
@@ -926,5 +932,92 @@ describe('KMZ wind arc parser & local verified siteCatalog', () => {
 
     const badJson = parseSiteGuideEnrichmentJson('{broken');
     assert.equal(badJson.success, false);
+  });
+});
+
+describe('Plan C Instant Deterministic Pilot Brief & Plan B Server Free Tier', () => {
+  it('builds an instant zero-LLM deterministic brief with next workable window, hazards & rating mismatch', () => {
+    const brief = buildDeterministicDayBrief({
+      site: {
+        name: 'Mori Point',
+        windDirections: { N: 2, NW: 2, NE: 1, E: 0, SE: 0, S: 0, SW: 0, W: 0 },
+        windDirectionsKnown: true,
+        radioFreqs: ['147.495 MHz'],
+        siteTypes: { ridgeSoaring: true },
+      },
+      day: {
+        date: '2026-12-27',
+        dayRating: 'NO_GO',
+        avgWindMph: 9,
+        maxGustMph: 20,
+        dominantWindDirs: 'ESE',
+        flyableDaylightHours: 0,
+        totalDaylightHours: 13,
+        maxPrecipMm: 0,
+        soaring: { shearRisk: 'MODERATE', maxShearMph: 7, maxDirShiftDeg: 83, minCloudbaseAglFt: 378 },
+      },
+      days: [
+        { date: '2026-12-27', dayRating: 'NO_GO' },
+        {
+          date: '2026-12-29',
+          dayRating: 'GO',
+          avgWindMph: 11,
+          dominantWindDirs: 'NW',
+          bestWindowStart: '2026-12-29T11:00',
+          bestWindowEnd: '2026-12-29T15:00',
+          bestWindowHours: 4,
+        },
+      ],
+      siteGuide: {
+        minRating: 'P3',
+        hazards: ['Strong afternoon venturi near north cliff'],
+      },
+      pilotProfile: { certification: 'P2' },
+    });
+
+    assert.equal(brief.rating, 'NO_GO');
+    assert.equal(brief._deterministic, true);
+    assert.ok(brief.reasoning.includes('378 ft AGL fog risk'));
+    assert.ok(brief.reasoning.includes('Next workable window'));
+    assert.ok(brief.reasoning.includes('11am–3pm'));
+    assert.ok(brief.safetyNotes.some((n) => n.includes('minimum P3')));
+    assert.ok(brief.safetyNotes.some((n) => n.includes('11 mph gust spread')));
+  });
+
+  it('enforces server-sponsored free tier daily quota and locks model to gemini-3.5-flash-lite', () => {
+    const prevKey = process.env.GEMINI_API_KEY;
+    const prevFlag = process.env.SKYPILOT_ENABLE_TEST_FREE_TIER;
+    try {
+      clearFreeTierQuotaForTests();
+      process.env.GEMINI_API_KEY = 'AIzaSy_SERVER_SPONSORED_TEST_KEY';
+      process.env.SKYPILOT_ENABLE_TEST_FREE_TIER = '1';
+
+      const mockReq = { headers: { 'x-forwarded-for': '203.0.113.42' } };
+
+      // BYOK always bypasses free tier
+      const byok = resolveRequestAiCredentials(mockReq, { apiKey: 'sk-user-key', provider: 'openai', preferredModel: 'gpt-6.2-sol' });
+      assert.equal(byok.sponsored, false);
+      assert.equal(byok.provider, 'openai');
+
+      // Zero-key request gets server-sponsored gemini-3.5-flash-lite
+      const freeAuth = resolveRequestAiCredentials(mockReq, { apiKey: null, provider: 'anthropic', preferredModel: 'claude-opus-5-6' });
+      assert.equal(freeAuth.sponsored, true);
+      assert.equal(freeAuth.provider, 'gemini');
+      assert.equal(freeAuth.preferredModel, 'gemini-3.5-flash-lite');
+
+      // Exhaust daily quota
+      for (let i = 0; i < freeAuth.limit; i++) {
+        consumeFreeTierQuota(mockReq);
+      }
+      const blocked = resolveRequestAiCredentials(mockReq, { apiKey: null, provider: 'gemini', preferredModel: null });
+      assert.equal(blocked.quotaExceeded, true);
+      assert.equal(blocked.apiKey, null);
+    } finally {
+      clearFreeTierQuotaForTests();
+      if (prevKey === undefined) delete process.env.GEMINI_API_KEY;
+      else process.env.GEMINI_API_KEY = prevKey;
+      if (prevFlag === undefined) delete process.env.SKYPILOT_ENABLE_TEST_FREE_TIER;
+      else process.env.SKYPILOT_ENABLE_TEST_FREE_TIER = prevFlag;
+    }
   });
 });

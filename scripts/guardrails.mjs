@@ -208,9 +208,9 @@ function rel(filePath) {
             fail(check, `Missing required public asset client/public/${asset}`);
         }
     }
-    const viteCfg = fs.readFileSync(path.join(ROOT, 'client/vite.config.js'), 'utf-8');
-    if (!viteCfg.includes('globIgnores') || !viteCfg.includes('webLlmWorker')) {
-        warn(check, 'client/vite.config.js should exclude webLlmWorker/web-llm from initial Workbox precache');
+    const clientPkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'client/package.json'), 'utf-8'));
+    if (clientPkg.dependencies?.['@mlc-ai/web-llm']) {
+        warn(check, 'Heavy @mlc-ai/web-llm dependency is present — prefer Chrome Built-in AI (gemini-nano) to avoid multi-GB downloads & tab hangs');
     }
 })();
 
