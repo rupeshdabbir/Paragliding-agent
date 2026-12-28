@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useId, useLayoutEffect } from 'react';
+import { useState, useEffect, useCallback, useId, useLayoutEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
@@ -10,9 +10,11 @@ import {
     ArrowLeft,
     ArrowRight,
     Sparkles,
+    ShieldAlert,
     X,
 } from 'lucide-react';
 import { useTheme } from '../context/ThemeContext.jsx';
+import SkyPilotLogo from './SkyPilotLogo.jsx';
 
 const TOUR_STEPS = [
     {
@@ -20,10 +22,12 @@ const TOUR_STEPS = [
         targetSelector: null,
         placement: 'center',
         icon: Compass,
-        eyebrow: 'Step 1 of 4 · Live Wind Map',
-        title: 'Live Wind Map & Directional Pins',
+        eyebrow: 'Welcome to SkyPilot · 1 / 4',
+        title: 'Your Paragliding Weather Cockpit',
         description:
-            'Every launch pin points into the wind and glows Emerald (GO), Amber (Marginal), or Rose (NO-GO) calibrated to your rating. Tap any pin for an instant Quick-Look.',
+            'Live wind pins across 2,366 launches, 5 weather models (HRRR, ECMWF, GFS, ICON), NOAA METAR, and AI flight briefings — explore freely with zero sign-up.',
+        badges: ['2,366 Launches', '5 Models', 'Free to Explore'],
+        safetyNote: 'Models & AI can be wrong — always verify live windsocks before launch.',
     },
     {
         id: 'time-scrubber',
@@ -50,16 +54,15 @@ const TOUR_STEPS = [
         targetSelector: '[data-tour="pilot-controls"]',
         placement: 'bottom',
         icon: Sliders,
-        eyebrow: 'Step 4 of 4 · Calibration & Models',
-        title: 'Pilot Profile, 5 Weather Models & Voice',
+        eyebrow: 'Step 4 of 4 · Calibration & AI',
+        title: 'Pilot Profile, Models & Optional AI',
         description:
-            'Your P1–P4 profile tunes every verdict, gust limit, and Live Voice briefing. Toggle HRRR, ECMWF, GFS, or ICON inside any Spot Cockpit.',
+            'Tune your P1–P4 limits, switch HRRR/ECMWF/GFS/ICON, or connect a free Gemini key / Chrome Gemini Nano anytime for AI Verdicts & Live Voice.',
     },
 ];
 
 const SPOTLIGHT_PAD = 8;
-const CARD_MAX_WIDTH = 380;
-const CARD_EST_HEIGHT = 236;
+const CARD_MAX_WIDTH = 400;
 
 function measureTargetRect(selector) {
     if (!selector || typeof document === 'undefined') return null;
@@ -86,15 +89,16 @@ function getFallbackCenterSpotlight(vw, vh) {
     };
 }
 
-function computeCardPosition(rect, placement, vw, vh) {
+function computeCardPosition(rect, placement, vw, vh, cardHeight) {
     const cardW = Math.min(CARD_MAX_WIDTH, vw - 24);
+    const cardH = Math.min(cardHeight || 260, vh - 24);
     const margin = 12;
 
     if (!rect || placement === 'center') {
         return {
             width: cardW,
             left: Math.round((vw - cardW) / 2),
-            top: Math.max(margin, Math.round((vh - CARD_EST_HEIGHT) / 2)),
+            top: Math.max(margin, Math.round((vh - cardH) / 2)),
         };
     }
 
@@ -103,28 +107,28 @@ function computeCardPosition(rect, placement, vw, vh) {
 
     let top;
     if (placement === 'top') {
-        const preferredTop = rect.y - CARD_EST_HEIGHT - 16;
-        top = preferredTop >= margin ? preferredTop : Math.max(margin, Math.round((vh - CARD_EST_HEIGHT) / 2));
+        const preferredTop = rect.y - cardH - 16;
+        top = preferredTop >= margin ? preferredTop : Math.max(margin, Math.round((vh - cardH) / 2));
     } else {
         const preferredTop = rect.y + rect.height + 16;
         top =
-            preferredTop + CARD_EST_HEIGHT <= vh - margin
+            preferredTop + cardH <= vh - margin
                 ? preferredTop
-                : Math.max(margin, rect.y - CARD_EST_HEIGHT - 16);
+                : Math.max(margin, rect.y - cardH - 16);
     }
 
     return {
         width: cardW,
         left,
-        top: Math.max(margin, Math.min(vh - CARD_EST_HEIGHT - margin, Math.round(top))),
+        top: Math.max(margin, Math.min(vh - cardH - margin, Math.round(top))),
     };
 }
 
 /**
- * SkyPilot v12 Interactive 4-Stop Spotlight Preflight Tour (`z-[6500]`).
- * - Smooth Framer Motion spring SVG spotlight cutout + Aurora focus ring
- * - Auto-navigates to `/` when launched from another page
- * - Keyboard accessible (`ArrowLeft`, `ArrowRight`, `Escape`), respects `prefers-reduced-motion`
+ * SkyPilot v12 Dismissible Welcome & 4-Stop Interactive Spotlight Tour (`z-[6500]`).
+ * - Step 1 floats over the live glowing Map introducing "What is SkyPilot" with 1-tap Skip & Explore
+ * - Steps 2–4 glide an animated SVG spotlight + Aurora focus ring across live cockpit controls
+ * - Auto-navigates to `/` when launched from another page; keyboard accessible & reduced-motion safe
  */
 export default function CockpitTour({ open, onClose }) {
     const location = useLocation();
@@ -132,6 +136,7 @@ export default function CockpitTour({ open, onClose }) {
     const { theme } = useTheme();
     const prefersReducedMotion = useReducedMotion();
     const maskId = useId();
+    const cardRef = useRef(null);
 
     const [stepIndex, setStepIndex] = useState(0);
     const [viewport, setViewport] = useState(() => ({
@@ -139,8 +144,10 @@ export default function CockpitTour({ open, onClose }) {
         vh: typeof window !== 'undefined' ? window.innerHeight : 800,
     }));
     const [targetRect, setTargetRect] = useState(null);
+    const [measuredCardHeight, setMeasuredCardHeight] = useState(310);
 
     const step = TOUR_STEPS[stepIndex] || TOUR_STEPS[0];
+    const isFirst = stepIndex === 0;
     const isLast = stepIndex === TOUR_STEPS.length - 1;
 
     // Reset to step 0 & jump to `/` whenever tour opens
@@ -158,9 +165,13 @@ export default function CockpitTour({ open, onClose }) {
         const vh = window.innerHeight;
         setViewport({ vw, vh });
         setTargetRect(measureTargetRect(step.targetSelector));
+        if (cardRef.current) {
+            const h = Math.ceil(cardRef.current.getBoundingClientRect().height);
+            if (h > 0) setMeasuredCardHeight(h);
+        }
     }, [step.targetSelector]);
 
-    // Measure live DOM target on step change, resize, scroll, or post-navigation mount
+    // Measure live DOM target + tour card height on step change, resize, scroll, or post-navigation mount
     useLayoutEffect(() => {
         if (!open) return undefined;
         syncMeasurements();
@@ -177,11 +188,14 @@ export default function CockpitTour({ open, onClose }) {
         window.addEventListener('scroll', syncMeasurements, true);
 
         let ro = null;
-        if (typeof ResizeObserver !== 'undefined' && step.targetSelector) {
-            const el = document.querySelector(step.targetSelector);
-            if (el) {
-                ro = new ResizeObserver(syncMeasurements);
-                ro.observe(el);
+        if (typeof ResizeObserver !== 'undefined') {
+            ro = new ResizeObserver(syncMeasurements);
+            if (step.targetSelector) {
+                const el = document.querySelector(step.targetSelector);
+                if (el) ro.observe(el);
+            }
+            if (cardRef.current) {
+                ro.observe(cardRef.current);
             }
         }
 
@@ -193,7 +207,7 @@ export default function CockpitTour({ open, onClose }) {
             window.removeEventListener('scroll', syncMeasurements, true);
             ro?.disconnect();
         };
-    }, [open, step.targetSelector, location.pathname, syncMeasurements]);
+    }, [open, stepIndex, step.targetSelector, location.pathname, syncMeasurements]);
 
     const handleNext = useCallback(() => {
         if (isLast) {
@@ -230,11 +244,13 @@ export default function CockpitTour({ open, onClose }) {
 
     const spotlightRect = targetRect || getFallbackCenterSpotlight(viewport.vw, viewport.vh);
     const hasExactTarget = Boolean(targetRect);
+    const fallbackHeight = isFirst ? 316 : 244;
     const cardPos = computeCardPosition(
         hasExactTarget ? spotlightRect : null,
         hasExactTarget ? step.placement : 'center',
         viewport.vw,
-        viewport.vh
+        viewport.vh,
+        measuredCardHeight || fallbackHeight
     );
 
     const springTransition = prefersReducedMotion
@@ -293,16 +309,16 @@ export default function CockpitTour({ open, onClose }) {
                                     <motion.rect
                                         initial={false}
                                         animate={{
-                                            x: Math.round(viewport.vw * 0.08),
-                                            y: Math.round(viewport.vh * 0.14),
-                                            width: Math.round(viewport.vw * 0.84),
-                                            height: Math.round(viewport.vh * 0.72),
+                                            x: Math.round(viewport.vw * 0.06),
+                                            y: Math.round(viewport.vh * 0.12),
+                                            width: Math.round(viewport.vw * 0.88),
+                                            height: Math.round(viewport.vh * 0.76),
                                         }}
                                         transition={springTransition}
                                         rx={28}
                                         ry={28}
                                         fill="black"
-                                        fillOpacity="0.45"
+                                        fillOpacity="0.52"
                                     />
                                 )}
                             </mask>
@@ -340,6 +356,7 @@ export default function CockpitTour({ open, onClose }) {
 
                     {/* Floating Glass Tour Card */}
                     <motion.div
+                        ref={cardRef}
                         initial={false}
                         animate={{
                             x: cardPos.left,
@@ -347,7 +364,7 @@ export default function CockpitTour({ open, onClose }) {
                             width: cardPos.width,
                         }}
                         transition={springTransition}
-                        className="fixed top-0 left-0 sp-glass rounded-2xl overflow-hidden"
+                        className="fixed top-0 left-0 sp-glass rounded-2xl overflow-hidden max-h-[calc(100dvh-24px)]"
                         style={{
                             border: '1px solid var(--border-strong)',
                             boxShadow: 'var(--shadow-float)',
@@ -363,20 +380,24 @@ export default function CockpitTour({ open, onClose }) {
                             aria-hidden="true"
                         />
 
-                        <div className="p-4 sm:p-5 space-y-3.5">
-                            {/* Top Row: Step Eyebrow + Close */}
+                        <div className="p-4 sm:p-5 space-y-3">
+                            {/* Top Row: Brand/Step Eyebrow + Close */}
                             <div className="flex items-center justify-between gap-2">
                                 <div className="inline-flex items-center gap-2 min-w-0">
-                                    <div
-                                        className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0"
-                                        style={{
-                                            background: 'var(--accent-soft)',
-                                            border: '1px solid var(--accent-border)',
-                                            color: 'var(--accent)',
-                                        }}
-                                    >
-                                        <StepIcon size={14} strokeWidth={2.2} />
-                                    </div>
+                                    {isFirst ? (
+                                        <SkyPilotLogo size={28} animated className="shrink-0" />
+                                    ) : (
+                                        <div
+                                            className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0"
+                                            style={{
+                                                background: 'var(--accent-soft)',
+                                                border: '1px solid var(--accent-border)',
+                                                color: 'var(--accent)',
+                                            }}
+                                        >
+                                            <StepIcon size={14} strokeWidth={2.2} />
+                                        </div>
+                                    )}
                                     <span
                                         className="font-mono-tab text-[10.5px] font-semibold uppercase tracking-wider truncate"
                                         style={{ color: 'var(--accent)' }}
@@ -407,20 +428,52 @@ export default function CockpitTour({ open, onClose }) {
                                     animate={{ opacity: 1, y: 0 }}
                                     exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -4 }}
                                     transition={{ duration: prefersReducedMotion ? 0.01 : 0.16 }}
-                                    className="space-y-1.5"
+                                    className="space-y-2.5"
                                 >
-                                    <h2
-                                        className="font-display text-base font-semibold tracking-tight"
-                                        style={{ color: 'var(--text-primary)' }}
-                                    >
-                                        {step.title}
-                                    </h2>
-                                    <p
-                                        className="text-xs sm:text-[13px] leading-relaxed"
-                                        style={{ color: 'var(--text-secondary)' }}
-                                    >
-                                        {step.description}
-                                    </p>
+                                    <div className="space-y-1.5">
+                                        <h2
+                                            className="font-display text-base sm:text-[17px] font-semibold tracking-tight leading-snug"
+                                            style={{ color: 'var(--text-primary)' }}
+                                        >
+                                            {step.title}
+                                        </h2>
+                                        <p
+                                            className="text-xs sm:text-[13px] leading-relaxed"
+                                            style={{ color: 'var(--text-secondary)' }}
+                                        >
+                                            {step.description}
+                                        </p>
+                                    </div>
+
+                                    {/* Step 1 Crisp Micro-Badges */}
+                                    {Array.isArray(step.badges) && step.badges.length > 0 && (
+                                        <div className="flex flex-wrap items-center gap-1.5">
+                                            {step.badges.map((badge, idx) => (
+                                                <span
+                                                    key={badge}
+                                                    className="font-mono-tab text-[10.5px] font-semibold px-2 py-0.5 rounded-full"
+                                                    style={{
+                                                        background: idx === 2 ? 'var(--go-soft)' : 'var(--accent-soft)',
+                                                        border: `1px solid ${idx === 2 ? 'var(--go-border)' : 'var(--accent-border)'}`,
+                                                        color: idx === 2 ? 'var(--go)' : 'var(--accent)',
+                                                    }}
+                                                >
+                                                    {badge}
+                                                </span>
+                                            ))}
+                                        </div>
+                                    )}
+
+                                    {/* Step 1 Subtle 1-Line Aviation Safety Reminder */}
+                                    {step.safetyNote && (
+                                        <div
+                                            className="flex items-start gap-1.5 text-[11px] leading-snug pt-0.5"
+                                            style={{ color: 'var(--text-muted)' }}
+                                        >
+                                            <ShieldAlert size={12} className="shrink-0 mt-0.5" style={{ color: 'var(--marg)' }} aria-hidden="true" />
+                                            <span>{step.safetyNote}</span>
+                                        </div>
+                                    )}
                                 </motion.div>
                             </AnimatePresence>
 
@@ -444,7 +497,7 @@ export default function CockpitTour({ open, onClose }) {
                                                     onClick={() => setStepIndex(idx)}
                                                     className="h-2 rounded-full transition-all cursor-pointer"
                                                     style={{
-                                                        width: active ? '20px' : '7px',
+                                                        width: active ? '18px' : '7px',
                                                         background: active ? 'var(--accent)' : 'var(--border-strong)',
                                                     }}
                                                 />
@@ -452,7 +505,7 @@ export default function CockpitTour({ open, onClose }) {
                                         })}
                                     </div>
                                     <span
-                                        className="font-mono-tab text-[11px]"
+                                        className="font-mono-tab text-[11px] hidden sm:inline"
                                         style={{ color: 'var(--text-muted)' }}
                                     >
                                         {stepIndex + 1} / {TOUR_STEPS.length}
@@ -460,15 +513,15 @@ export default function CockpitTour({ open, onClose }) {
                                 </div>
 
                                 {/* Navigation Buttons */}
-                                <div className="flex items-center gap-1.5">
-                                    {stepIndex === 0 ? (
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                    {isFirst ? (
                                         <button
                                             type="button"
                                             onClick={onClose}
-                                            className="press px-2.5 py-1.5 rounded-xl text-xs font-medium"
-                                            style={{ color: 'var(--text-muted)' }}
+                                            className="press px-2.5 py-1.5 rounded-xl text-xs font-medium whitespace-nowrap"
+                                            style={{ color: 'var(--text-secondary)' }}
                                         >
-                                            Skip
+                                            Skip &amp; Explore
                                         </button>
                                     ) : (
                                         <button
@@ -485,7 +538,7 @@ export default function CockpitTour({ open, onClose }) {
                                     <button
                                         type="button"
                                         onClick={handleNext}
-                                        className="press inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold"
+                                        className="press inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap"
                                         style={{
                                             background: isLast ? 'var(--go)' : 'var(--accent-solid)',
                                             color: '#ffffff',
@@ -495,6 +548,11 @@ export default function CockpitTour({ open, onClose }) {
                                             <>
                                                 <span>Let&apos;s Fly</span>
                                                 <Sparkles size={12} />
+                                            </>
+                                        ) : isFirst ? (
+                                            <>
+                                                <span>Start 20s Tour</span>
+                                                <ArrowRight size={12} />
                                             </>
                                         ) : (
                                             <>

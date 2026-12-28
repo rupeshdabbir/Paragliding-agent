@@ -60,6 +60,8 @@ export function AppConfigProvider({ children }) {
     const [lastSeenVersion, setLastSeenVersion] = useState(readLastSeenVersion);
     const [whatsNewOpen, setWhatsNewOpen] = useState(false);
     const [tourOpen, setTourOpen] = useState(false);
+    const [aiUpsellOpen, setAiUpsellOpen] = useState(false);
+    const [aiUpsellContext, setAiUpsellContext] = useState(null);
 
     useEffect(() => {
         try {
@@ -117,10 +119,22 @@ export function AppConfigProvider({ children }) {
     const closeTour = useCallback(() => {
         try {
             localStorage.setItem(TOUR_COMPLETED_KEY, 'true');
+            localStorage.setItem('skypilot_disclaimer_accepted', 'true');
         } catch {
             // Ignore storage errors
         }
+        markChangelogSeen();
         setTourOpen(false);
+    }, [markChangelogSeen]);
+
+    const openAiUpsell = useCallback((context = {}) => {
+        setAiUpsellContext(context || {});
+        setAiUpsellOpen(true);
+    }, []);
+
+    const closeAiUpsell = useCallback(() => {
+        setAiUpsellOpen(false);
+        setAiUpsellContext(null);
     }, []);
 
     useEffect(() => {
@@ -141,6 +155,7 @@ export function AppConfigProvider({ children }) {
         const handleOpenProfile = () => setProfileOpen(true);
         const handleOpenWhatsNew = () => openWhatsNew();
         const handleStartTour = () => startTour();
+        const handleOpenAiUpsell = (e) => openAiUpsell(e?.detail || {});
 
         window.addEventListener('ai-config-changed', syncAi);
         window.addEventListener('storage', syncStorage);
@@ -148,6 +163,7 @@ export function AppConfigProvider({ children }) {
         window.addEventListener('open-pilot-profile', handleOpenProfile);
         window.addEventListener('open-whats-new', handleOpenWhatsNew);
         window.addEventListener('start-cockpit-tour', handleStartTour);
+        window.addEventListener('open-ai-upsell', handleOpenAiUpsell);
 
         return () => {
             window.removeEventListener('ai-config-changed', syncAi);
@@ -156,8 +172,9 @@ export function AppConfigProvider({ children }) {
             window.removeEventListener('open-pilot-profile', handleOpenProfile);
             window.removeEventListener('open-whats-new', handleOpenWhatsNew);
             window.removeEventListener('start-cockpit-tour', handleStartTour);
+            window.removeEventListener('open-ai-upsell', handleOpenAiUpsell);
         };
-    }, [openWhatsNew, startTour]);
+    }, [openWhatsNew, startTour, openAiUpsell]);
 
     const toggleFavorite = useCallback((site) => {
         if (!site) return;
@@ -206,6 +223,10 @@ export function AppConfigProvider({ children }) {
             tourOpen,
             startTour,
             closeTour,
+            aiUpsellOpen,
+            aiUpsellContext,
+            openAiUpsell,
+            closeAiUpsell,
         }),
         [
             aiState,
@@ -229,6 +250,10 @@ export function AppConfigProvider({ children }) {
             tourOpen,
             startTour,
             closeTour,
+            aiUpsellOpen,
+            aiUpsellContext,
+            openAiUpsell,
+            closeAiUpsell,
         ]
     );
 

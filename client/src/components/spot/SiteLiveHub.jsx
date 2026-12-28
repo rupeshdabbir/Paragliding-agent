@@ -114,13 +114,13 @@ function SiteLiveHub({ feed }) {
 
     return (
         <section
-            className="sp-card rounded-2xl overflow-hidden stagger-2"
+            className="sp-card rounded-2xl overflow-hidden min-w-0 max-w-full stagger-2"
             aria-label="Live at Launch Hub"
         >
             {/* Slim Default Bar (~60px) */}
-            <div className="px-3.5 sm:px-4 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
+            <div className="px-3 sm:px-4 py-2.5 flex flex-wrap items-center justify-between gap-2.5 min-w-0 max-w-full">
                 {/* Left: Live Dot + Micro-Label + Live Glance Pills + Credit */}
-                <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 min-w-0">
+                <div className="flex flex-wrap items-center gap-1.5 sm:gap-2.5 min-w-0 max-w-full">
                     <span className="inline-flex items-center gap-1.5 shrink-0">
                         <span
                             className="w-2 h-2 rounded-full live-dot shrink-0"
@@ -136,28 +136,28 @@ function SiteLiveHub({ feed }) {
                     </span>
 
                     {liveGlancePills.length > 0 ? (
-                        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5 min-w-0 max-w-full">
                             {liveGlancePills.map((pill) => (
                                 <button
                                     key={pill.id}
                                     type="button"
                                     onClick={() => toggleLens('sensors')}
-                                    className="press px-2 py-0.5 rounded-full text-[11px] font-mono-tab inline-flex items-center gap-1 sp-elevated hover:border-[var(--border-strong)]"
+                                    className="press px-2 py-0.5 rounded-full text-[11px] font-mono-tab inline-flex items-center gap-1 sp-elevated hover:border-[var(--border-strong)] max-w-full truncate"
                                     style={{ color: 'var(--text-primary)' }}
                                     title="Inspect local bluff sensors"
                                 >
-                                    <span className="font-sans font-medium" style={{ color: 'var(--text-secondary)' }}>
+                                    <span className="font-sans font-medium truncate" style={{ color: 'var(--text-secondary)' }}>
                                         {pill.label}
                                     </span>
-                                    <span className="font-semibold">{pill.windText}</span>
+                                    <span className="font-semibold shrink-0">{pill.windText}</span>
                                     {pill.dir && (
-                                        <span style={{ color: 'var(--accent)' }}>{pill.dir}</span>
+                                        <span className="shrink-0" style={{ color: 'var(--accent)' }}>{pill.dir}</span>
                                     )}
                                 </button>
                             ))}
                         </div>
                     ) : (
-                        <span className="text-xs font-medium truncate" style={{ color: 'var(--text-secondary)' }}>
+                        <span className="text-xs font-medium truncate max-w-full" style={{ color: 'var(--text-secondary)' }}>
                             {feed.hubName || 'Local Cams & Bluff Sensors'}
                         </span>
                     )}
@@ -177,13 +177,13 @@ function SiteLiveHub({ feed }) {
                 </div>
 
                 {/* Right: 3 Tactile Lens Toggles */}
-                <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                <div className="flex flex-wrap items-center gap-1.5 min-w-0 max-w-full">
                     {cams.length > 0 && (
                         <button
                             type="button"
                             onClick={() => toggleLens('cams')}
                             aria-expanded={activeLens === 'cams'}
-                            className="press px-2.5 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5"
+                            className="press px-2 sm:px-2.5 py-1.5 rounded-xl text-[11.5px] sm:text-xs font-semibold inline-flex items-center gap-1.5"
                             style={{
                                 background: activeLens === 'cams' ? 'var(--accent-soft)' : 'var(--bg-elevated)',
                                 border: `1px solid ${activeLens === 'cams' ? 'var(--accent-border)' : 'var(--border-hairline)'}`,
@@ -209,7 +209,7 @@ function SiteLiveHub({ feed }) {
                             type="button"
                             onClick={() => toggleLens('sensors')}
                             aria-expanded={activeLens === 'sensors'}
-                            className="press px-2.5 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5"
+                            className="press px-2 sm:px-2.5 py-1.5 rounded-xl text-[11.5px] sm:text-xs font-semibold inline-flex items-center gap-1.5"
                             style={{
                                 background: activeLens === 'sensors' ? 'var(--accent-soft)' : 'var(--bg-elevated)',
                                 border: `1px solid ${activeLens === 'sensors' ? 'var(--accent-border)' : 'var(--border-hairline)'}`,
@@ -235,7 +235,7 @@ function SiteLiveHub({ feed }) {
                             type="button"
                             onClick={() => toggleLens('pilot')}
                             aria-expanded={activeLens === 'pilot'}
-                            className="press px-2.5 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5"
+                            className="press px-2 sm:px-2.5 py-1.5 rounded-xl text-[11.5px] sm:text-xs font-semibold inline-flex items-center gap-1.5"
                             style={{
                                 background: activeLens === 'pilot' ? 'var(--accent-soft)' : 'var(--bg-elevated)',
                                 border: `1px solid ${activeLens === 'pilot' ? 'var(--accent-border)' : 'var(--border-hairline)'}`,

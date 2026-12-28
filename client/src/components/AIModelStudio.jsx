@@ -17,7 +17,7 @@ import { subscribeWebAiState, ensureModelLoaded } from '../services/webAiEngine.
 const WEBAI_MODELS = PROVIDER_MODELS.webai || [];
 
 /**
- * Streamlined AI Setup component used by both `SettingsModal` and `OnboardingStepper`.
+ * Streamlined AI Setup component used by both `SettingsModal` and `AiUpsellModal`.
  *
  * Users simply pick a provider and paste their API key — SkyPilot automatically
  * selects the fastest, most reliable model for that key (with smart fallback)

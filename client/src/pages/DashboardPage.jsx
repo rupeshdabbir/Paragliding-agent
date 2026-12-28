@@ -184,7 +184,7 @@ function compactWindowLabel(day) {
 
 export default function DashboardPage({ hideCommandDock = false }) {
     const navigate = useNavigate();
-    const { favorites } = useAppConfig();
+    const { favorites, hasKey, isWebAI, hasServerOrUserAi, openAiUpsell, configVersion } = useAppConfig();
     const { location, loading: locLoading, requestLocation } = useGeolocation();
 
     const initialAnchor = useMemo(() => readSavedMapCenter() || { lat: SF_BAY_FALLBACK.lat, lng: SF_BAY_FALLBACK.lng }, []);
@@ -217,6 +217,8 @@ export default function DashboardPage({ hideCommandDock = false }) {
     const aiAbortRef = useRef(null);
     const lastStage2Ref = useRef(null);
     const fetchedCoordsRef = useRef(null);
+    const hasServerOrUserAiRef = useRef(hasServerOrUserAi);
+    hasServerOrUserAiRef.current = hasServerOrUserAi;
 
     // 1. Trigger passive browser GPS (only if already granted!) + fast Edge Geo hint on mount
     useEffect(() => {
@@ -365,11 +367,58 @@ export default function DashboardPage({ hideCommandDock = false }) {
         }
     }, []);
 
+    const runWebAiRegionalRefinement = useCallback(async (briefBaseUrl, sitesSummary, pilotProfileStr, parentSignal = null) => {
+        if (!Array.isArray(sitesSummary) || sitesSummary.length === 0) return;
+        if (aiAbortRef.current) aiAbortRef.current.abort();
+        const runController = new AbortController();
+        aiAbortRef.current = runController;
+
+        const onParentAbort = () => runController.abort();
+        parentSignal?.addEventListener('abort', onParentAbort, { once: true });
+
+        setAiBriefState({ phase: 'refining', attempt: 0, maxAttempts: 2, message: '✦ Refining local AI brief…' });
+        let parsedProfile = null;
+        try { parsedProfile = pilotProfileStr ? JSON.parse(pilotProfileStr) : null; } catch { /* ignore */ }
+
+        try {
+            const localBrief = await generateLocalRegionalBrief(sitesSummary, parsedProfile);
+            if (runController.signal.aborted) return;
+            if (localBrief?.regionHeadline) {
+                setBriefData((prev) => {
+                    const merged = prev ? { ...prev, ...localBrief, aiGenerated: true } : prev;
+                    if (merged) setCachedJson(briefBaseUrl, merged);
+                    return merged;
+                });
+                setAiBriefState({ phase: 'ready', attempt: 0, maxAttempts: 2, message: null });
+            } else {
+                setAiBriefState({ phase: 'idle', attempt: 0, maxAttempts: 2, message: null });
+            }
+        } catch {
+            if (!runController.signal.aborted) {
+                setAiBriefState({ phase: 'idle', attempt: 0, maxAttempts: 2, message: null });
+            }
+        } finally {
+            parentSignal?.removeEventListener('abort', onParentAbort);
+        }
+    }, []);
+
     const handleRetryAiBrief = useCallback(() => {
         if (!lastStage2Ref.current) return;
         const { briefBaseUrl, headers } = lastStage2Ref.current;
         runStage2AiRefinement(briefBaseUrl, headers, abortRef.current?.signal);
     }, [runStage2AiRefinement]);
+
+    const handleOpenAiUpsell = useCallback((siteName = null) => {
+        const detail = {
+            feature: 'dashboard',
+            ...(siteName ? { siteName } : {}),
+        };
+        if (typeof openAiUpsell === 'function') {
+            openAiUpsell(detail);
+        } else {
+            window.dispatchEvent(new CustomEvent('open-ai-upsell', { detail }));
+        }
+    }, [openAiUpsell]);
 
     // 2. Main Dashboard Hydration (Brief + Nearby Sites -> METAR Pulse + 5-Day Matrix)
     const loadDashboard = useCallback(async (coords, { force = false } = {}) => {
@@ -380,6 +429,7 @@ export default function DashboardPage({ hideCommandDock = false }) {
 
         if (abortRef.current) abortRef.current.abort();
         if (aiAbortRef.current) aiAbortRef.current.abort();
+        lastStage2Ref.current = null;
         const controller = new AbortController();
         abortRef.current = controller;
 
@@ -518,29 +568,22 @@ export default function DashboardPage({ hideCommandDock = false }) {
             setLoadingMain(false);
 
             // Stage 2 (Non-blocking Background AI Enhancement): skip if fresh AI brief already cached
+            if (briefRes) {
+                lastStage2Ref.current = {
+                    briefBaseUrl,
+                    headers,
+                    sitesSummary: briefRes.sitesSummary || [],
+                };
+            }
+
             if (!cachedAiBrief && briefRes && isWebAIActive() && briefRes.sitesSummary?.length > 0) {
-                setAiBriefState({ phase: 'refining', attempt: 0, maxAttempts: 2, message: '✦ Refining local AI brief…' });
-                let parsedProfile = null;
-                try { parsedProfile = pilotProfile ? JSON.parse(pilotProfile) : null; } catch { /* ignore */ }
-                generateLocalRegionalBrief(briefRes.sitesSummary, parsedProfile)
-                    .then((localBrief) => {
-                        if (!controller.signal.aborted && localBrief?.regionHeadline) {
-                            setBriefData((prev) => {
-                                const merged = prev ? { ...prev, ...localBrief, aiGenerated: true } : prev;
-                                if (merged) setCachedJson(briefBaseUrl, merged);
-                                return merged;
-                            });
-                            setAiBriefState({ phase: 'ready', attempt: 0, maxAttempts: 2, message: null });
-                        } else if (!controller.signal.aborted) {
-                            setAiBriefState({ phase: 'idle', attempt: 0, maxAttempts: 2, message: null });
-                        }
-                    })
-                    .catch(() => {
-                        if (!controller.signal.aborted) {
-                            setAiBriefState({ phase: 'idle', attempt: 0, maxAttempts: 2, message: null });
-                        }
-                    });
-            } else if (!cachedAiBrief && briefRes && (briefRes.aiGenerated === false || briefRes.usedModel === 'rule-based' || briefRes.usedModel === 'deterministic')) {
+                runWebAiRegionalRefinement(briefBaseUrl, briefRes.sitesSummary, pilotProfile, controller.signal);
+            } else if (
+                !cachedAiBrief &&
+                briefRes &&
+                hasServerOrUserAiRef.current &&
+                (briefRes.aiGenerated === false || briefRes.usedModel === 'rule-based' || briefRes.usedModel === 'deterministic')
+            ) {
                 runStage2AiRefinement(briefBaseUrl, headers, controller.signal);
             }
 
@@ -738,13 +781,43 @@ export default function DashboardPage({ hideCommandDock = false }) {
             setLoadingObs(false);
             setLoadingMatrix(false);
         }
-    }, [favorites, runStage2AiRefinement]);
+    }, [favorites, runStage2AiRefinement, runWebAiRegionalRefinement]);
 
     useEffect(() => {
         if (activeCoords) {
             loadDashboard(activeCoords);
         }
     }, [activeCoords, loadDashboard]);
+
+    // Smooth in-place Stage 2 AI upgrade when user connects a key or Chrome Gemini Nano (no skeleton reload!)
+    const hasPersonalAi = Boolean(hasKey || isWebAI);
+    const prevAiFlagsRef = useRef({ hasServerOrUserAi, hasPersonalAi });
+    useEffect(() => {
+        const prev = prevAiFlagsRef.current;
+        prevAiFlagsRef.current = { hasServerOrUserAi, hasPersonalAi };
+        const becameEnabled =
+            (!prev.hasServerOrUserAi && hasServerOrUserAi) ||
+            (!prev.hasPersonalAi && hasPersonalAi);
+        if (!becameEnabled) return;
+
+        const pending = lastStage2Ref.current;
+        if (!pending?.briefBaseUrl || briefData?.aiGenerated === true) return;
+
+        const aiHeaders = getAIHeaders();
+        const pilotProfile = localStorage.getItem('skypilot_pilot_profile') || '';
+        const freshHeaders = {
+            ...aiHeaders,
+            ...(pilotProfile ? { 'x-pilot-profile': pilotProfile } : {}),
+        };
+        lastStage2Ref.current = { ...pending, headers: freshHeaders };
+
+        const sitesSummary = briefData?.sitesSummary?.length > 0 ? briefData.sitesSummary : pending.sitesSummary;
+        if (isWebAIActive() && sitesSummary?.length > 0) {
+            runWebAiRegionalRefinement(pending.briefBaseUrl, sitesSummary, pilotProfile, abortRef.current?.signal);
+        } else {
+            runStage2AiRefinement(pending.briefBaseUrl, freshHeaders, abortRef.current?.signal);
+        }
+    }, [hasServerOrUserAi, hasPersonalAi, configVersion, briefData?.aiGenerated, briefData?.sitesSummary, runStage2AiRefinement, runWebAiRegionalRefinement]);
 
     useEffect(() => {
         return () => {
@@ -1082,12 +1155,33 @@ export default function DashboardPage({ hideCommandDock = false }) {
                                                             <Sparkles size={10} /> AI
                                                         </span>
                                                     ) : (
-                                                        <span
-                                                            className="text-[11px] font-mono-tab font-semibold px-2 py-0.5 rounded-full sp-elevated"
-                                                            style={{ color: 'var(--text-muted)' }}
-                                                        >
-                                                            RULE
-                                                        </span>
+                                                        <>
+                                                            <span
+                                                                className="text-[11px] font-mono-tab font-semibold px-2 py-0.5 rounded-full sp-elevated"
+                                                                style={{ color: 'var(--text-muted)' }}
+                                                            >
+                                                                RULE
+                                                            </span>
+                                                            {!hasKey &&
+                                                                !isWebAI &&
+                                                                aiBriefState.phase !== 'refining' &&
+                                                                aiBriefState.phase !== 'retrying' && (
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => handleOpenAiUpsell(topPick.site?.name)}
+                                                                        className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full inline-flex items-center gap-1 cursor-pointer transition-all hover:brightness-110 active:scale-95 max-w-full text-left"
+                                                                        style={{
+                                                                            background: 'linear-gradient(135deg, rgba(56, 189, 248, 0.14) 0%, rgba(99, 102, 241, 0.18) 55%, rgba(168, 85, 247, 0.15) 100%)',
+                                                                            color: 'var(--accent)',
+                                                                            border: '1px solid var(--accent-border)',
+                                                                        }}
+                                                                        title="Connect a free Gemini API key or Chrome Gemini Nano for detailed AI flight insights"
+                                                                    >
+                                                                        <Sparkles size={10} className="shrink-0" />
+                                                                        <span>Add AI key (free/paid) for detailed insights</span>
+                                                                    </button>
+                                                                )}
+                                                        </>
                                                     )}
                                                     {aiBriefState.phase === 'refining' && (
                                                         <span
@@ -1485,7 +1579,7 @@ export default function DashboardPage({ hideCommandDock = false }) {
                             </div>
 
                             <div className="overflow-x-auto">
-                                <table className="w-full text-left border-collapse min-w-[620px]">
+                                <table className="w-full text-left border-collapse min-w-[580px] sm:min-w-[620px]">
                                     <thead>
                                         <tr
                                             className="text-xs border-b"
@@ -1494,9 +1588,9 @@ export default function DashboardPage({ hideCommandDock = false }) {
                                                 color: 'var(--text-muted)',
                                             }}
                                         >
-                                            <th className="py-2.5 pr-4 font-semibold">Launch Site</th>
+                                            <th className="py-2.5 pr-2 sm:pr-4 font-semibold min-w-[136px] max-w-[150px] sm:min-w-[200px] sm:max-w-none">Launch Site</th>
                                             {matrixColumns.map((col) => (
-                                                <th key={col.index} className="py-2.5 px-2 text-center font-semibold">
+                                                <th key={col.index} className="py-2.5 px-1 sm:px-2 text-center font-semibold whitespace-nowrap">
                                                     {col.label}
                                                 </th>
                                             ))}
@@ -1531,19 +1625,19 @@ export default function DashboardPage({ hideCommandDock = false }) {
                                                         className="border-b last:border-b-0"
                                                         style={{ borderColor: 'var(--border-hairline)' }}
                                                     >
-                                                        <td className="py-3 pr-4">
+                                                        <td className="py-3 pr-2 sm:pr-4 min-w-[136px] max-w-[150px] sm:min-w-[200px] sm:max-w-none">
                                                             <button
                                                                 type="button"
                                                                 onClick={() => openSpot(site)}
-                                                                className="press text-left group"
+                                                                className="press text-left group w-full min-w-0"
                                                             >
                                                                 <div
-                                                                    className="font-semibold text-sm group-hover:underline"
+                                                                    className="font-semibold text-[13px] sm:text-sm group-hover:underline truncate"
                                                                     style={{ color: 'var(--text-primary)' }}
                                                                 >
                                                                     {site.name}
                                                                 </div>
-                                                                <div className="text-[11.5px]" style={{ color: 'var(--text-muted)' }}>
+                                                                <div className="text-[11px] sm:text-[11.5px] truncate" style={{ color: 'var(--text-muted)' }}>
                                                                     {[
                                                                         site.region,
                                                                         site.altitude > 0 ? `${Math.round(site.altitude).toLocaleString()} ft` : null,
@@ -1557,7 +1651,7 @@ export default function DashboardPage({ hideCommandDock = false }) {
                                                             const day = days?.[dayIdx];
                                                             if (!day) {
                                                                 return (
-                                                                    <td key={dayIdx} className="py-2.5 px-1.5 text-center">
+                                                                    <td key={dayIdx} className="py-2.5 px-1 sm:px-2 text-center">
                                                                         <span
                                                                             className="inline-block w-20 py-1.5 rounded-lg font-mono-tab text-[11px]"
                                                                             style={{
@@ -1573,14 +1667,14 @@ export default function DashboardPage({ hideCommandDock = false }) {
                                                             const norm = normalizeForecastDay(day);
                                                             const rm = getRatingMeta(norm?.rating);
                                                             return (
-                                                                <td key={day.date || dayIdx} className="py-2.5 px-1.5 text-center">
+                                                                <td key={day.date || dayIdx} className="py-2.5 px-1 sm:px-2 text-center">
                                                                     <button
                                                                         type="button"
                                                                         onClick={() => openSpot(site, day.date)}
                                                                         onMouseEnter={() => prefetchSpot(site)}
                                                                         onFocus={() => prefetchSpot(site)}
                                                                         title={`${site.name} · ${day.dayName || day.date}: ${rm.label} (${Math.round(norm?.avgWindMph ?? 0)} G ${Math.round(norm?.maxGustMph ?? 0)} mph)`}
-                                                                        className="press w-full max-w-[104px] py-1.5 px-2 rounded-lg font-mono-tab font-semibold text-[11.5px] transition-transform"
+                                                                        className="press w-full max-w-[92px] sm:max-w-[104px] py-1.5 px-1.5 sm:px-2 rounded-lg font-mono-tab font-semibold text-[11px] sm:text-[11.5px] whitespace-nowrap transition-transform"
                                                                         style={{
                                                                             background: rm.bg,
                                                                             color: rm.color,

@@ -55,7 +55,7 @@ export default function ChatPage() {
 
     const { location, loading: locLoading, requestLocation } = useGeolocation();
     const { hasProfile, summary: profileSummary } = usePilotProfile();
-    const { hasServerOrUserAi, activeEngineLabel, openSettings, openProfile } = useAppConfig();
+    const { hasServerOrUserAi, activeEngineLabel, openSettings, openProfile, openAiUpsell } = useAppConfig();
 
     const autoSentQueryRef = useRef(false);
 
@@ -126,11 +126,17 @@ export default function ChatPage() {
         navigate(backTarget, { state: contextSite ? { site: contextSite } : undefined });
     };
 
+    const handleSendPrompt = async (promptText) => {
+        const text = String(promptText || '').trim();
+        if (!text || loading) return;
+        await sendMessage(text, shareLocation && effectiveLocation ? effectiveLocation : null);
+    };
+
     const handleSend = async () => {
         if (!input.trim() || loading) return;
         const text = input.trim();
         setInput('');
-        await sendMessage(text, shareLocation && effectiveLocation ? effectiveLocation : null);
+        await handleSendPrompt(text);
     };
 
     const handleLocationToggle = () => {
@@ -156,7 +162,7 @@ export default function ChatPage() {
 
     return (
         <div
-            className="flex flex-col h-dvh w-full pt-[72px] sm:pt-[78px] overflow-hidden"
+            className="flex flex-col h-dvh w-full pt-[60px] sm:pt-[78px] overflow-hidden"
             style={{ background: 'var(--bg-canvas)', color: 'var(--text-primary)' }}
         >
             <ChatPanel
@@ -167,11 +173,13 @@ export default function ChatPage() {
                 input={input}
                 setInput={setInput}
                 onSend={handleSend}
+                onSendPrompt={handleSendPrompt}
                 onRetry={retryMessage}
                 onStop={stopStreaming}
                 onClear={clearMessages}
                 hasKey={hasServerOrUserAi}
                 onOpenSettings={openSettings}
+                onOpenUpsell={openAiUpsell}
                 shareLocation={shareLocation}
                 onToggleLocation={handleLocationToggle}
                 locationLoading={locLoading}

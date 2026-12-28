@@ -7,7 +7,6 @@ import {
 } from 'lucide-react';
 import TopCommandDock from '../components/TopCommandDock.jsx';
 import SkyPilotLoader from '../components/SkyPilotLoader.jsx';
-import DisclaimerModal from '../components/DisclaimerModal.jsx';
 import ChatDrawer from '../components/map/ChatDrawer.jsx';
 import RadiusFilterControl from '../components/map/RadiusFilterControl.jsx';
 import QuickLookFlightCard from '../components/map/QuickLookFlightCard.jsx';
@@ -838,7 +837,6 @@ export default function MapView({ hideCommandDock = false }) {
             style={{ height: '100dvh', background: 'var(--bg-canvas)' }}
         >
             {!hideCommandDock && <TopCommandDock />}
-            <DisclaimerModal />
 
             <div className="relative flex-1 w-full overflow-hidden">
                 {/* Full-Bleed Leaflet Map Canvas (exact same dark & light tile layers!) */}
@@ -1011,7 +1009,7 @@ export default function MapView({ hideCommandDock = false }) {
                         className="flex items-center gap-1.5"
                         style={{
                             position: 'absolute',
-                            bottom: isMobile ? 90 : 28,
+                            bottom: isMobile ? 116 : 28,
                             right: isMobile ? 12 : 16,
                             zIndex: 1260,
                         }}

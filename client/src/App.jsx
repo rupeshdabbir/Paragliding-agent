@@ -1,12 +1,12 @@
-import { useState, useEffect, lazy, Suspense } from 'react';
+import { useEffect, useRef, lazy, Suspense } from 'react';
 import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import TopCommandDock from './components/TopCommandDock.jsx';
 import CommandPalette from './components/CommandPalette.jsx';
 import SettingsModal from './components/SettingsModal.jsx';
 import PilotProfileModal from './components/PilotProfileModal.jsx';
-import OnboardingStepper from './components/OnboardingStepper.jsx';
 import WhatsNewModal from './components/WhatsNewModal.jsx';
 import CockpitTour from './components/CockpitTour.jsx';
+import AiUpsellModal from './components/AiUpsellModal.jsx';
 import SkyPilotLoader from './components/SkyPilotLoader.jsx';
 import ErrorBoundary from './components/ErrorBoundary.jsx';
 import { toast } from './components/UpdateToast.jsx';
@@ -74,24 +74,35 @@ function AppShell() {
         tourOpen,
         startTour,
         closeTour,
+        aiUpsellOpen,
+        aiUpsellContext,
+        closeAiUpsell,
     } = useAppConfig();
 
-    const [needsOnboarding, setNeedsOnboarding] = useState(false);
+    const didAutoTourRef = useRef(false);
 
+    // Zero-Friction First-Time Visitor Flow: land straight on live Map, then gently open the dismissible Welcome Tour
     useEffect(() => {
+        if (didAutoTourRef.current || location.pathname !== '/') return undefined;
         try {
-            const hasAccepted = localStorage.getItem('skypilot_disclaimer_accepted');
-            if (!hasAccepted) {
-                setNeedsOnboarding(true);
-            }
+            const tourDone = localStorage.getItem('skypilot_tour_completed') === 'true';
+            const returningUser = localStorage.getItem('skypilot_disclaimer_accepted') === 'true';
+            if (tourDone || returningUser) return undefined;
         } catch {
-            // Ignore restricted storage environments
+            return undefined;
         }
-    }, []);
+
+        const timer = window.setTimeout(() => {
+            if (didAutoTourRef.current) return;
+            didAutoTourRef.current = true;
+            startTour();
+        }, 650);
+        return () => window.clearTimeout(timer);
+    }, [location.pathname, startTour]);
 
     // Returning users with an unseen release get ONE crisp non-blocking Sonner toast per session
     useEffect(() => {
-        if (needsOnboarding || !hasUnseenChangelog || location.pathname === '/welcome') return;
+        if (!hasUnseenChangelog || location.pathname === '/welcome') return;
         try {
             if (localStorage.getItem('skypilot_disclaimer_accepted') !== 'true') return;
             if (sessionStorage.getItem('skypilot_whats_new_toasted') === CURRENT_VERSION) return;
@@ -165,26 +176,7 @@ function AppShell() {
             ),
             { id: 'skypilot-whats-new-toast', duration: 9000 }
         );
-    }, [needsOnboarding, hasUnseenChangelog, location.pathname, openWhatsNew, markChangelogSeen]);
-
-    const handleCompleteOnboarding = () => {
-        let shouldStartTour = false;
-        try {
-            localStorage.setItem('skypilot_disclaimer_accepted', 'true');
-            shouldStartTour = !localStorage.getItem('skypilot_tour_completed');
-        } catch {
-            // Ignore restricted storage environments
-        }
-        markChangelogSeen();
-        setNeedsOnboarding(false);
-        if (shouldStartTour) {
-            window.setTimeout(() => {
-                startTour();
-            }, 350);
-        }
-    };
-
-    const showOnboarding = needsOnboarding && location.pathname !== '/welcome';
+    }, [hasUnseenChangelog, location.pathname, openWhatsNew, markChangelogSeen]);
 
     return (
         <>
@@ -206,8 +198,8 @@ function AppShell() {
             <SettingsModal open={settingsOpen} onClose={closeSettings} />
             <PilotProfileModal open={profileOpen} onClose={closeProfile} />
             <WhatsNewModal open={whatsNewOpen} onClose={closeWhatsNew} />
+            <AiUpsellModal open={aiUpsellOpen} context={aiUpsellContext} onClose={closeAiUpsell} />
             <CockpitTour open={tourOpen} onClose={closeTour} />
-            {showOnboarding && <OnboardingStepper onComplete={handleCompleteOnboarding} />}
         </>
     );
 }

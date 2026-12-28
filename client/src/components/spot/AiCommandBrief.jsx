@@ -22,7 +22,7 @@ import {
     CheckCircle2,
 } from 'lucide-react';
 import { toast } from '../UpdateToast.jsx';
-import { getAIHeaders, getModelMeta, getAIProvider } from '../../utils/aiHeaders.jsx';
+import { getAIHeaders, getModelMeta, getAIProvider, isWebAIActive } from '../../utils/aiHeaders.jsx';
 import { prefetchRoute } from '../../utils/routePrefetch.js';
 import { useAppConfig } from '../../context/AppConfigContext.jsx';
 import { runLocalChatAgent } from '../../services/aiOrchestrator.js';
@@ -126,6 +126,27 @@ function formatAiModelName(rawModel) {
             .replace(/\bGPT (\d)/g, 'GPT-$1');
     }
     return str;
+}
+
+function isAuthKeyError(raw, status = null) {
+    if (status === 401 || status === 403) return true;
+    if (!raw) return false;
+    const lower = String(typeof raw === 'string' ? raw : (raw?.message || '')).toLowerCase();
+    return (
+        lower.includes('api_key_invalid') ||
+        lower.includes('invalid api key') ||
+        lower.includes('missing api key') ||
+        lower.includes('no api key') ||
+        (lower.includes('api key') && (
+            lower.includes('invalid') ||
+            lower.includes('expired') ||
+            lower.includes('missing') ||
+            lower.includes('not valid') ||
+            lower.includes('not found') ||
+            lower.includes('unauthorized') ||
+            lower.includes('required')
+        ))
+    );
 }
 
 /**
@@ -463,7 +484,16 @@ function AiCommandBrief({
 }) {
     const navigate = useNavigate();
     const location = useLocation();
-    const { isWebAI, openSettings } = useAppConfig();
+    const { hasKey, isWebAI, hasServerOrUserAi, openSettings, openAiUpsell } = useAppConfig();
+    const hasNoUserAi = !hasKey && !isWebAI;
+
+    const triggerAiUpsell = (ctx = {}) => {
+        if (typeof openAiUpsell === 'function') {
+            openAiUpsell(ctx);
+        } else {
+            openSettings();
+        }
+    };
 
     const [question, setQuestion] = useState('');
     const [asking, setAsking] = useState(false);
@@ -541,9 +571,23 @@ function AiCommandBrief({
                 ? 'var(--accent)'
                 : 'var(--text-secondary)';
 
-    const runInlineAsk = async (rawPrompt) => {
+    const runInlineAsk = async (rawPrompt, { bypassAuthGate = false } = {}) => {
         const promptText = String(rawPrompt || '').trim();
         if (!promptText || !site) return;
+
+        // Smart contextual AI upsell: intercept before firing a doomed unauthenticated request
+        if (!bypassAuthGate && !hasServerOrUserAi) {
+            triggerAiUpsell({
+                feature: 'ask-ai',
+                siteName: site?.name,
+                prompt: promptText,
+                onConnected: () => {
+                    setQuestion('');
+                    runInlineAsk(promptText, { bypassAuthGate: true });
+                },
+            });
+            return;
+        }
 
         abortRef.current?.abort();
         const controller = new AbortController();
@@ -581,7 +625,7 @@ function AiCommandBrief({
         try { parsedProfile = rawProfile ? JSON.parse(rawProfile) : null; } catch { /* ignore */ }
 
         try {
-            if (isWebAI) {
+            if (isWebAI || isWebAIActive()) {
                 const localRes = await runLocalChatAgent({
                     message: contextualMessage,
                     history: [],
@@ -688,10 +732,48 @@ function AiCommandBrief({
                 }
 
                 const detail = data?.error || fetchErr?.message || (res ? `AI request failed (${res.status})` : 'Unable to reach SkyPilot AI.');
+
+                // If the user has zero personal keys configured and the server key failed auth,
+                // seamlessly open AiUpsellModal instead of showing a red error banner.
+                if (hasNoUserAi && !bypassAuthGate && isAuthKeyError(detail, res?.status)) {
+                    setAskError(null);
+                    setAskBusy(false);
+                    setInlineAnswer(null);
+                    setAskStatus({ phase: 'idle', attempt: 0, maxAttempts: INLINE_MAX_RETRIES, message: null });
+                    setQuestion(promptText);
+                    triggerAiUpsell({
+                        feature: 'ask-ai',
+                        siteName: site?.name,
+                        prompt: promptText,
+                        onConnected: () => {
+                            setQuestion('');
+                            runInlineAsk(promptText, { bypassAuthGate: true });
+                        },
+                    });
+                    return;
+                }
+
                 throw new Error(detail);
             }
         } catch (err) {
             if (err.name === 'AbortError' || controller.signal.aborted) return;
+            if (hasNoUserAi && !bypassAuthGate && isAuthKeyError(err.message)) {
+                setAskError(null);
+                setAskBusy(false);
+                setInlineAnswer(null);
+                setAskStatus({ phase: 'idle', attempt: 0, maxAttempts: INLINE_MAX_RETRIES, message: null });
+                setQuestion(promptText);
+                triggerAiUpsell({
+                    feature: 'ask-ai',
+                    siteName: site?.name,
+                    prompt: promptText,
+                    onConnected: () => {
+                        setQuestion('');
+                        runInlineAsk(promptText, { bypassAuthGate: true });
+                    },
+                });
+                return;
+            }
             setAskError(sanitizeAiErrorMessage(err.message, 'Unable to reach SkyPilot AI — check AI Studio settings.'));
             setAskStatus({ phase: 'error', attempt: 0, maxAttempts: INLINE_MAX_RETRIES, message: null });
         } finally {
@@ -705,11 +787,11 @@ function AiCommandBrief({
         e.preventDefault();
         const trimmed = question.trim();
         if (!trimmed || asking) return;
-        setQuestion('');
+        if (hasServerOrUserAi) setQuestion('');
         runInlineAsk(trimmed);
     };
 
-    const handleLiveVoice = () => {
+    const navigateToLiveVoice = () => {
         const siteIdentifier = site?.id || site?.name;
         const siteQuery = siteIdentifier ? `&site=${encodeURIComponent(String(siteIdentifier))}` : '';
         navigate(`/chat?mode=voice${siteQuery}`, {
@@ -719,6 +801,18 @@ function AiCommandBrief({
                 returnLabel: site?.name || 'Spot Cockpit',
             },
         });
+    };
+
+    const handleLiveVoice = () => {
+        if (!hasServerOrUserAi) {
+            triggerAiUpsell({
+                feature: 'live-voice',
+                siteName: site?.name,
+                onConnected: () => navigateToLiveVoice(),
+            });
+            return;
+        }
+        navigateToLiveVoice();
     };
 
     const handleContinueInFullChat = () => {
@@ -751,6 +845,9 @@ function AiCommandBrief({
 
     const verdictModelLabel = isAiVerdict ? formatAiModelName(verdict?.usedModel) : null;
     const inlineModelLabel = formatAiModelName(inlineAnswer?.usedModel);
+    const suppressVerdictKeyError = Boolean(hasNoUserAi && verdictError && isAuthKeyError(verdictError));
+    const showVisibleVerdictError = Boolean(verdictError && !suppressVerdictKeyError);
+    const showUnlockStrip = Boolean(hasNoUserAi && !isAiVerdict && !verdictLoading && !isSynthesizingAi);
 
     return (
         <section className="ai-hero-card rounded-2xl p-4 sm:p-5 space-y-3.5 stagger-1" aria-label="SkyPilot AI Command Brief">
@@ -857,13 +954,13 @@ function AiCommandBrief({
                                             className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5 gap-2 mt-3"
                                             aria-label="Preflight Safety Gate Matrix"
                                         >
-                                            {preflightGates.map((gate) => {
+                                            {preflightGates.map((gate, idx) => {
                                                 const tk = getGateToneTokens(gate.tone);
                                                 return (
                                                     <div
                                                         key={gate.id}
                                                         title={gate.title || `${gate.label}: ${gate.value} (${gate.sub})`}
-                                                        className="rounded-xl px-3 py-2 space-y-0.5 min-w-0"
+                                                        className={`rounded-xl px-3 py-2 space-y-0.5 min-w-0 ${idx === 4 ? 'col-span-2 sm:col-span-1' : ''}`}
                                                         style={{
                                                             background: tk.bg,
                                                             border: `1px solid ${tk.border}`,
@@ -917,9 +1014,9 @@ function AiCommandBrief({
                         </AnimatePresence>
                     </div>
 
-                    {/* Live AI Upgrade Bar (2-Stage Pipeline: ✓ Instant Flight Rules -> ✦ SkyPilot AI Synthesis / Busy Fallback) */}
+                    {/* Live AI Upgrade Bar OR Sleek Contextual AI Unlock Strip (when hasNoUserAi & no AI verdict active) */}
                     <AnimatePresence initial={false}>
-                        {!isAiVerdict && (isSynthesizingAi || verdictStatus?.phase === 'busy' || verdictError) && (
+                        {!isAiVerdict && (isSynthesizingAi || verdictStatus?.phase === 'busy' || showVisibleVerdictError) ? (
                             <motion.div
                                 key={isSynthesizingAi ? 'ai-synth-live' : 'ai-synth-fallback'}
                                 initial={{ opacity: 0, y: -4 }}
@@ -1046,7 +1143,46 @@ function AiCommandBrief({
                                     </>
                                 )}
                             </motion.div>
-                        )}
+                        ) : showUnlockStrip ? (
+                            <motion.div
+                                key="ai-unlock-strip"
+                                initial={{ opacity: 0, y: -4 }}
+                                animate={{ opacity: 1, y: 0 }}
+                                exit={{ opacity: 0, y: -4 }}
+                                transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+                                className="relative overflow-hidden rounded-xl px-3.5 py-2.5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5"
+                                style={{
+                                    background: 'linear-gradient(135deg, rgba(56, 189, 248, 0.08) 0%, rgba(99, 102, 241, 0.07) 52%, rgba(168, 85, 247, 0.06) 100%), var(--bg-surface)',
+                                    border: '1px solid rgba(99, 102, 241, 0.34)',
+                                }}
+                            >
+                                <div className="flex flex-wrap items-center gap-2 min-w-0 text-xs">
+                                    <span className="badge-go px-2 py-0.5 rounded-full text-[10.5px] font-semibold inline-flex items-center gap-1 shrink-0">
+                                        <CheckCircle2 size={11} />
+                                        <span>Instant Flight Rules</span>
+                                    </span>
+                                    <span className="inline-flex items-center gap-1.5 min-w-0" style={{ color: 'var(--text-secondary)' }}>
+                                        <Sparkles size={12} style={{ color: 'var(--accent)' }} className="shrink-0" />
+                                        <span className="text-[12px] leading-snug">
+                                            <strong style={{ color: 'var(--text-primary)', fontWeight: 600 }}>
+                                                Add AI key (free/paid) for detailed insights
+                                            </strong>{' '}
+                                            <span style={{ color: 'var(--text-muted)' }}>or free Chrome Gemini Nano</span>
+                                        </span>
+                                    </span>
+                                </div>
+
+                                <button
+                                    type="button"
+                                    onClick={() => triggerAiUpsell({ feature: 'spot-brief', siteName: site?.name })}
+                                    className="press px-3 py-1.5 rounded-xl text-xs font-semibold shrink-0 inline-flex items-center gap-1.5"
+                                    style={{ background: 'var(--accent-solid)', color: '#ffffff' }}
+                                >
+                                    <span>Add AI Key</span>
+                                    <ArrowRight size={12} />
+                                </button>
+                            </motion.div>
+                        ) : null}
                     </AnimatePresence>
 
                     {(consensus?.warning || safetyNotes.length > 0) && (

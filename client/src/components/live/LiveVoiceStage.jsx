@@ -20,6 +20,7 @@ import {
     Loader2,
 } from 'lucide-react';
 import SkyPilotAvatar from './SkyPilotAvatar.jsx';
+import { useAppConfig } from '../../context/AppConfigContext.jsx';
 import { LIVE_VOICE_PRESETS } from '../../hooks/useGeminiLive.js';
 import {
     getStoredLiveEngine,
@@ -123,6 +124,7 @@ export default function LiveVoiceStage({
     onOpenSettings,
 }) {
     const navigate = useNavigate();
+    const { hasServerOrUserAi, openAiUpsell } = useAppConfig();
     const [showBargeInput, setShowBargeInput] = useState(false);
     const [bargeDraft, setBargeDraft] = useState('');
     const [voiceConfigured, setVoiceConfigured] = useState(isVoiceConfigured);
@@ -131,8 +133,11 @@ export default function LiveVoiceStage({
     const [idleSceneHint, setIdleSceneHint] = useState(null);
     const [lastTelemetrySite, setLastTelemetrySite] = useState(contextSite);
     const [lastTelemetryNote, setLastTelemetryNote] = useState('');
+    const [isCompactViewport, setIsCompactViewport] = useState(
+        () => typeof window !== 'undefined' && (window.innerWidth < 640 || window.innerHeight < 740)
+    );
 
-    const captionsEndRef = useRef(null);
+    const captionsBoxRef = useRef(null);
     const autoStartedRef = useRef(false);
     const queuedPromptRef = useRef(null);
 
@@ -159,7 +164,19 @@ export default function LiveVoiceStage({
     const isPage = variant === 'page';
     const currentEngine = getStoredLiveEngine();
     const isDuplex = (sessionMeta?.model || engineToGeminiModel(currentEngine)) === 'gemini-live-duplex-1';
-    const avatarSize = isPage ? 228 : 188;
+    const avatarSize = isCompactViewport
+        ? (isActive ? 128 : 144)
+        : isPage
+            ? (isActive ? 204 : 228)
+            : (isActive ? 160 : 188);
+
+    useEffect(() => {
+        const syncViewport = () => {
+            setIsCompactViewport(window.innerWidth < 640 || window.innerHeight < 740);
+        };
+        window.addEventListener('resize', syncViewport);
+        return () => window.removeEventListener('resize', syncViewport);
+    }, []);
 
     // Keep live model & voice synced with Settings (`skypilot_live_engine`, `skypilot_live_voice`)
     useEffect(() => {
@@ -193,11 +210,22 @@ export default function LiveVoiceStage({
     }, [activeToolStep]);
 
     useEffect(() => {
-        captionsEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+        const box = captionsBoxRef.current;
+        if (box) box.scrollTop = box.scrollHeight;
     }, [captions]);
 
     const handleStartBriefing = useCallback(
         async (initialPrompt = null) => {
+            if (!hasServerOrUserAi) {
+                stopVoicePreview();
+                setPreviewState({ voice: null, phase: 'idle' });
+                openAiUpsell({
+                    feature: 'live-voice',
+                    siteName: contextSite?.name || briefContext?.topPickName || undefined,
+                    prompt: initialPrompt || undefined,
+                });
+                return;
+            }
             stopVoicePreview();
             setPreviewState({ voice: null, phase: 'idle' });
             markVoiceConfigured();
@@ -210,7 +238,7 @@ export default function LiveVoiceStage({
                 overrideModel: engineToGeminiModel(getStoredLiveEngine()),
             });
         },
-        [startSession, voice]
+        [hasServerOrUserAi, openAiUpsell, contextSite?.name, briefContext?.topPickName, startSession, voice]
     );
 
     // Seamless auto-start when launched from Dashboard "Play Voice Brief"
@@ -624,27 +652,27 @@ export default function LiveVoiceStage({
                             animate={{ opacity: 1, y: 0, scale: 1 }}
                             exit={{ opacity: 0, y: 6, scale: 0.97 }}
                             transition={{ type: 'spring', stiffness: 380, damping: 30 }}
-                            className="w-full max-w-lg ai-hero-card rounded-2xl px-4 py-3 flex items-center justify-between gap-3 text-left"
+                            className="w-full max-w-lg ai-hero-card rounded-xl sm:rounded-2xl px-3 py-2 sm:px-4 sm:py-3 flex items-center justify-between gap-2.5 sm:gap-3 text-left shrink-0"
                         >
-                            <div className="min-w-0 space-y-0.5">
+                            <div className="min-w-0 flex-1 space-y-0.5">
                                 <div
-                                    className="text-[10.5px] font-mono-tab font-semibold uppercase tracking-wider flex items-center gap-1.5"
+                                    className="text-[10px] sm:text-[10.5px] font-mono-tab font-semibold uppercase tracking-wider flex items-center gap-1.5 min-w-0"
                                     style={{ color: status === 'thinking' ? 'var(--accent)' : 'var(--go)' }}
                                 >
                                     <span
-                                        className="w-1.5 h-1.5 rounded-full live-dot"
+                                        className="w-1.5 h-1.5 rounded-full live-dot shrink-0"
                                         style={{ background: status === 'thinking' ? 'var(--accent)' : 'var(--go)' }}
                                     />
-                                    <span>
+                                    <span className="truncate">
                                         {activeToolStep
                                             ? 'Live Tool Telemetry'
                                             : `Active Launch · ${lastTelemetrySite?.name || 'Telemetry'}`}
                                     </span>
                                 </div>
-                                <div className="text-sm font-semibold font-display truncate">
+                                <div className="text-[13px] sm:text-sm font-semibold font-display truncate">
                                     {lastTelemetrySite?.name || 'Checking regional launches…'}
                                 </div>
-                                <div className="text-xs font-mono-tab truncate" style={{ color: 'var(--text-secondary)' }}>
+                                <div className="text-[11px] sm:text-xs font-mono-tab truncate" style={{ color: 'var(--text-secondary)' }}>
                                     {activeToolStep
                                         || [
                                             telemetryWind,
@@ -660,13 +688,14 @@ export default function LiveVoiceStage({
                                 <button
                                     type="button"
                                     onClick={handleOpenTelemetryCockpit}
-                                    className="press inline-flex items-center gap-1 px-3 py-2 rounded-xl text-xs font-semibold shrink-0"
+                                    className="press inline-flex items-center gap-1 px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-xl text-xs font-semibold shrink-0"
                                     style={{
                                         background: 'var(--accent-solid)',
                                         color: '#ffffff',
                                     }}
                                 >
-                                    <span>Open Cockpit</span>
+                                    <span className="sm:hidden">Cockpit</span>
+                                    <span className="hidden sm:inline">Open Cockpit</span>
                                     <ArrowRight size={12} />
                                 </button>
                             )}
@@ -677,7 +706,7 @@ export default function LiveVoiceStage({
                 {/* FIRST-TIME VISIT ONLY: Compact Voice Selection Strip with Audible Previews */}
                 {showFirstTimePicker && (
                     <div
-                        className="w-full max-w-lg sp-elevated rounded-2xl p-3.5 space-y-2.5 text-left"
+                        className="w-full max-w-lg sp-elevated rounded-2xl p-2.5 sm:p-3.5 space-y-2 sm:space-y-2.5 text-left shrink-0"
                         style={{ borderColor: 'var(--border-hairline)' }}
                     >
                         <div className="flex items-center justify-between text-[11px]">
@@ -760,10 +789,11 @@ export default function LiveVoiceStage({
                     </div>
                 )}
 
-                {/* Live Rolling 3-Row Captions (Active Session) */}
+                {/* Live Rolling 3-Row Captions (Active Session — internal scroll only, never scrolls ancestor) */}
                 {isActive && (
                     <div
-                        className="live-captions-box sp-elevated rounded-2xl"
+                        ref={captionsBoxRef}
+                        className="live-captions-box sp-elevated rounded-2xl shrink-0"
                         aria-live="polite"
                     >
                         {captions.length === 0 ? (
@@ -782,7 +812,6 @@ export default function LiveVoiceStage({
                                 </div>
                             ))
                         )}
-                        <div ref={captionsEndRef} />
                     </div>
                 )}
 

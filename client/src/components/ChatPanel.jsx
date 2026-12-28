@@ -24,6 +24,7 @@ import {
 import { toast } from './UpdateToast.jsx';
 import SkyPilotLogo from './SkyPilotLogo.jsx';
 import { getModelMeta, getAIProvider } from '../utils/aiHeaders.jsx';
+import { useAppConfig } from '../context/AppConfigContext.jsx';
 
 const DRAWER_PROMPTS = [
     { text: 'Can I fly here today?', icon: '🪂' },
@@ -374,7 +375,7 @@ function MarkdownBody({ content = '' }) {
     );
 }
 
-function AffectMessageItem({ message, onOpenSpot, onEnterLive, onRetry }) {
+function AffectMessageItem({ message, onOpenSpot, onEnterLive, onRetry, onOpenUpsell, hasNoUserAi }) {
     const [copied, setCopied] = useState(false);
     const isUser = message.role === 'user';
     const toolResults = message.toolResults || [];
@@ -383,8 +384,15 @@ function AffectMessageItem({ message, onOpenSpot, onEnterLive, onRetry }) {
         [isUser, toolResults]
     );
     const isBusyError = Boolean(message.isError && (message.providerBusy || message.errorCode === '503'));
+    const isAuthKeyError = Boolean(
+        message.isError &&
+        (message.errorCode === 'auth' ||
+            /api\s*key|invalid.*key|missing.*key|unconfigured|unauthorized/i.test(String(message.content || '')))
+    );
+    const showAddKeyAction = Boolean(isAuthKeyError && typeof onOpenUpsell === 'function');
     const canRetry = Boolean(
         message.isError
+        && !showAddKeyAction
         && message.retryPrompt
         && typeof onRetry === 'function'
         && ['503', 'timeout', 'network', '429', 'unknown'].includes(message.errorCode || 'unknown')
@@ -434,17 +442,21 @@ function AffectMessageItem({ message, onOpenSpot, onEnterLive, onRetry }) {
             <div
                 className="relative overflow-hidden rounded-2xl rounded-bl-md px-4 py-3.5"
                 style={{
-                    background: isBusyError
-                        ? 'var(--marg-soft)'
-                        : message.isError
-                            ? 'var(--nogo-soft)'
-                            : 'var(--bg-surface)',
-                    border: `1px solid ${
-                        isBusyError
-                            ? 'var(--marg-border)'
+                    background: showAddKeyAction
+                        ? 'var(--accent-soft)'
+                        : isBusyError
+                            ? 'var(--marg-soft)'
                             : message.isError
-                                ? 'var(--nogo-border)'
-                                : 'var(--border-hairline)'
+                                ? 'var(--nogo-soft)'
+                                : 'var(--bg-surface)',
+                    border: `1px solid ${
+                        showAddKeyAction
+                            ? 'var(--accent-border)'
+                            : isBusyError
+                                ? 'var(--marg-border)'
+                                : message.isError
+                                    ? 'var(--nogo-border)'
+                                    : 'var(--border-hairline)'
                     }`,
                 }}
             >
@@ -461,33 +473,82 @@ function AffectMessageItem({ message, onOpenSpot, onEnterLive, onRetry }) {
                             <div
                                 className="w-8 h-8 rounded-xl shrink-0 flex items-center justify-center"
                                 style={{
-                                    background: isBusyError ? 'var(--marg-soft)' : 'var(--nogo-soft)',
-                                    color: isBusyError ? 'var(--marg)' : 'var(--nogo)',
-                                    border: `1px solid ${isBusyError ? 'var(--marg-border)' : 'var(--nogo-border)'}`,
+                                    background: showAddKeyAction
+                                        ? 'var(--bg-surface)'
+                                        : isBusyError
+                                            ? 'var(--marg-soft)'
+                                            : 'var(--nogo-soft)',
+                                    color: showAddKeyAction
+                                        ? 'var(--accent)'
+                                        : isBusyError
+                                            ? 'var(--marg)'
+                                            : 'var(--nogo)',
+                                    border: `1px solid ${
+                                        showAddKeyAction
+                                            ? 'var(--accent-border)'
+                                            : isBusyError
+                                                ? 'var(--marg-border)'
+                                                : 'var(--nogo-border)'
+                                    }`,
                                 }}
                             >
-                                <AlertTriangle size={15} />
+                                {showAddKeyAction ? <Key size={15} /> : <AlertTriangle size={15} />}
                             </div>
                             <div className="min-w-0">
                                 <div
                                     className="text-xs font-semibold mb-1"
-                                    style={{ color: isBusyError ? 'var(--marg)' : 'var(--nogo)' }}
+                                    style={{
+                                        color: showAddKeyAction
+                                            ? 'var(--accent)'
+                                            : isBusyError
+                                                ? 'var(--marg)'
+                                                : 'var(--nogo)',
+                                    }}
                                 >
-                                    {isBusyError
-                                        ? 'AI Temporarily Busy (High Demand)'
-                                        : message.errorCode === '429'
-                                            ? 'Rate Limited'
-                                            : message.errorCode === 'auth'
-                                                ? 'API Key Error'
-                                                : message.errorCode === 'network'
-                                                    ? 'Network Error'
-                                                    : 'Something went wrong'}
+                                    {showAddKeyAction
+                                        ? hasNoUserAi
+                                            ? 'Add AI Key (Free/Paid) for Detailed Insights'
+                                            : 'Check Your AI API Key'
+                                        : isBusyError
+                                            ? 'AI Temporarily Busy (High Demand)'
+                                            : message.errorCode === '429'
+                                                ? 'Rate Limited'
+                                                : message.errorCode === 'auth'
+                                                    ? 'API Key Error'
+                                                    : message.errorCode === 'network'
+                                                        ? 'Network Error'
+                                                        : 'Something went wrong'}
                                 </div>
                                 <p className="text-[13.5px] leading-relaxed" style={{ color: 'var(--text-primary)' }}>
-                                    {message.content}
+                                    {showAddKeyAction && hasNoUserAi
+                                        ? 'Add an AI key (free/paid) for detailed insights — Gemini, Claude, GPT, Grok, or free Chrome Gemini Nano.'
+                                        : message.content}
                                 </p>
                             </div>
                         </div>
+
+                        {showAddKeyAction && (
+                            <button
+                                type="button"
+                                onClick={() =>
+                                    onOpenUpsell(
+                                        'ask-ai',
+                                        message.retryPrompt || null,
+                                        message.retryPrompt && typeof onRetry === 'function'
+                                            ? () => onRetry(message)
+                                            : null
+                                    )
+                                }
+                                className="press inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold shrink-0 self-start"
+                                style={{
+                                    background: 'var(--accent-solid)',
+                                    color: '#ffffff',
+                                }}
+                            >
+                                <span>Add AI Key</span>
+                                <ArrowRight size={12} />
+                            </button>
+                        )}
 
                         {canRetry && (
                             <button
@@ -611,11 +672,13 @@ export default function ChatPanel({
     input = '',
     setInput,
     onSend,
+    onSendPrompt = null,
     onRetry = null,
     onStop,
     onClear,
     hasKey = false,
     onOpenSettings,
+    onOpenUpsell = null,
     shareLocation = false,
     onToggleLocation,
     locationLoading = false,
@@ -638,13 +701,69 @@ export default function ChatPanel({
     liveStageNode = null,
 }) {
     const navigate = useNavigate();
+    const { hasKey: ctxHasKey, isWebAI, openAiUpsell: ctxOpenAiUpsell } = useAppConfig();
+    const hasNoUserAi = !ctxHasKey && !isWebAI;
     const isPage = variant === 'page';
     const isEmpty = messages.length === 0;
-    const messagesEndRef = useRef(null);
+    const messagesContainerRef = useRef(null);
     const inputRef = useRef(null);
 
+    const triggerAiUpsell = (feature = 'ask-ai', promptText = null, onConnected = null) => {
+        const opener = onOpenUpsell || ctxOpenAiUpsell;
+        if (typeof opener === 'function') {
+            opener({
+                feature,
+                siteName: contextSite?.name || undefined,
+                prompt: promptText || undefined,
+                onConnected: onConnected || undefined,
+            });
+        } else {
+            onOpenSettings?.();
+        }
+    };
+
+    const handleSubmitComposer = () => {
+        const trimmed = String(input || '').trim();
+        if (!trimmed || loading) return;
+        if (!hasKey) {
+            triggerAiUpsell('ask-ai', trimmed, () => {
+                if (typeof onSendPrompt === 'function') {
+                    setInput?.('');
+                    onSendPrompt(trimmed);
+                } else {
+                    onSend?.();
+                }
+            });
+            return;
+        }
+        onSend?.();
+    };
+
+    const handlePromptClick = (promptText) => {
+        if (!hasKey) {
+            setInput?.(promptText);
+            triggerAiUpsell('ask-ai', promptText, () => {
+                if (typeof onSendPrompt === 'function') {
+                    setInput?.('');
+                    onSendPrompt(promptText);
+                } else {
+                    onSend?.();
+                }
+            });
+            return;
+        }
+        setInput?.(promptText);
+        inputRef.current?.focus();
+    };
+
     useEffect(() => {
-        messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+        const el = messagesContainerRef.current;
+        if (!el) return;
+        if (messages.length === 0 && !loading) {
+            el.scrollTop = 0;
+            return;
+        }
+        el.scrollTop = el.scrollHeight;
     }, [messages, loading]);
 
     useEffect(() => {
@@ -658,7 +777,7 @@ export default function ChatPanel({
     const handleKeyDown = (e) => {
         if (e.key === 'Enter' && !e.shiftKey) {
             e.preventDefault();
-            onSend?.();
+            handleSubmitComposer();
         }
     };
 
@@ -677,35 +796,40 @@ export default function ChatPanel({
     return (
         <div
             className={`flex flex-col flex-1 min-h-0 relative ${
-                isPage ? 'max-w-[980px] w-full mx-auto px-3 sm:px-5 pt-3 pb-4 gap-3' : ''
+                isPage ? 'max-w-[980px] w-full mx-auto px-2.5 sm:px-5 pt-1.5 sm:pt-3 pb-2.5 sm:pb-4 gap-2 sm:gap-3' : ''
             }`}
         >
-            {/* v12 Page Header with Optional Back-to-Spot Pill + Framer Motion `layoutId` Text | Live Voice Segmented Toggle */}
+            {/* v12 Page Header: compact single-row mode toggle on mobile, full title on sm+ */}
             {showModeHeader && (
-                <div className="w-full flex flex-wrap items-center justify-between gap-3 shrink-0">
-                    <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-full flex items-center justify-between gap-2 sm:gap-3 shrink-0">
+                    <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
                         {onBack && backLabel && (
                             <button
                                 type="button"
                                 onClick={onBack}
+                                title={`Back to ${backLabel}`}
+                                aria-label={`Back to ${backLabel}`}
                                 className="press sp-elevated inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-medium shrink-0"
                                 style={{ color: 'var(--text-primary)' }}
                             >
                                 <ArrowLeft size={13} style={{ color: 'var(--accent)' }} />
-                                <span className="truncate max-w-[160px] sm:max-w-[220px]">
+                                <span className="sm:hidden">Back</span>
+                                <span className="hidden sm:inline truncate max-w-[220px]">
                                     Back to {backLabel}
                                 </span>
                             </button>
                         )}
-                        <SkyPilotLogo size={36} />
-                        <div className="min-w-0">
-                            <h1 className="text-base sm:text-lg font-semibold font-display truncate">
-                                SkyPilot AI Co-Pilot
-                            </h1>
-                            <div className="text-xs truncate" style={{ color: 'var(--text-secondary)' }}>
-                                {contextSite?.name
-                                    ? `Briefing ${contextSite.name} · Tool traces & Live Voice`
-                                    : 'Live telemetry traces, Flight Cards & 60 FPS Live Voice'}
+                        <div className="hidden sm:flex items-center gap-2.5 min-w-0">
+                            <SkyPilotLogo size={36} />
+                            <div className="min-w-0">
+                                <h1 className="text-base sm:text-lg font-semibold font-display truncate">
+                                    SkyPilot AI Co-Pilot
+                                </h1>
+                                <div className="text-xs truncate" style={{ color: 'var(--text-secondary)' }}>
+                                    {contextSite?.name
+                                        ? `Briefing ${contextSite.name} · Tool traces & Live Voice`
+                                        : 'Live telemetry traces, Flight Cards & 60 FPS Live Voice'}
+                                </div>
                             </div>
                         </div>
                     </div>
@@ -713,7 +837,9 @@ export default function ChatPanel({
                     <div
                         role="tablist"
                         aria-label="Co-pilot mode"
-                        className="relative inline-flex items-center p-[3px] rounded-xl"
+                        className={`relative inline-flex items-center p-[3px] rounded-xl shrink-0 ${
+                            onBack && backLabel ? 'ml-auto' : 'mx-auto sm:mx-0'
+                        }`}
                         style={{
                             background: 'var(--bg-subtle)',
                             border: '1px solid var(--border-hairline)',
@@ -849,7 +975,8 @@ export default function ChatPanel({
 
                     {/* Messages Viewport */}
                     <div
-                        className={`flex-1 overflow-y-auto relative ${isPage ? 'px-4 sm:px-6 py-5' : 'px-4 py-5'}`}
+                        ref={messagesContainerRef}
+                        className={`flex-1 min-h-0 overflow-y-auto overscroll-contain relative ${isPage ? 'px-4 sm:px-6 py-4 sm:py-5' : 'px-4 py-5'}`}
                     >
                         {loading && (
                             <div
@@ -870,47 +997,11 @@ export default function ChatPanel({
                             </div>
                         )}
 
-                        {!hasKey && (
-                            <div
-                                className="absolute inset-0 z-30 flex flex-col items-center justify-center p-6 text-center"
-                                style={{
-                                    background: 'var(--bg-glass)',
-                                    backdropFilter: 'blur(14px)',
-                                    WebkitBackdropFilter: 'blur(14px)',
-                                }}
-                            >
-                                <div className="w-14 h-14 rounded-2xl mb-4 flex items-center justify-center badge-accent">
-                                    <Sparkles size={26} />
-                                </div>
-                                <h3 className="font-display text-xl font-semibold mb-2">
-                                    Wake SkyPilot AI
-                                </h3>
-                                <p
-                                    className="text-sm leading-relaxed mb-6 max-w-xs"
-                                    style={{ color: 'var(--text-secondary)' }}
-                                >
-                                    Connect a free Gemini key, bring your own Claude/GPT/Grok key, or activate Chrome Gemini Nano.
-                                </p>
-                                <button
-                                    type="button"
-                                    onClick={onOpenSettings}
-                                    className="press inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-semibold"
-                                    style={{
-                                        background: 'var(--accent-solid)',
-                                        color: '#ffffff',
-                                    }}
-                                >
-                                    <Key size={15} />
-                                    <span>Open AI Settings</span>
-                                </button>
-                            </div>
-                        )}
-
                         <div className="flex flex-col flex-1 min-h-full w-full">
                             {isEmpty ? (
-                                <div className="flex-1 flex flex-col items-center justify-center py-6 screen-enter">
-                                    <div className="mb-4">
-                                        <SkyPilotLogo size={56} animated />
+                                <div className="flex-1 flex flex-col items-center justify-center py-4 sm:py-6 screen-enter">
+                                    <div className="mb-3.5">
+                                        <SkyPilotLogo size={52} animated />
                                     </div>
                                     <div className="font-display font-semibold text-xl sm:text-2xl text-center mb-1.5">
                                         {contextSite
@@ -920,7 +1011,7 @@ export default function ChatPanel({
                                                 : 'SkyPilot AI'}
                                     </div>
                                     <p
-                                        className="text-xs sm:text-sm text-center max-w-md mb-5 leading-relaxed"
+                                        className="text-xs sm:text-sm text-center max-w-md mb-4 leading-relaxed"
                                         style={{ color: 'var(--text-secondary)' }}
                                     >
                                         {contextSite
@@ -928,11 +1019,56 @@ export default function ChatPanel({
                                             : 'Ask about flyable windows, multi-model consensus, vertical wind shear, or live METAR deltas.'}
                                     </p>
 
+                                    {!hasKey && (
+                                        <div
+                                            className="w-full max-w-xl ai-hero-card rounded-2xl p-3.5 sm:p-4 mb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-left"
+                                        >
+                                            <div className="flex items-start gap-2.5 min-w-0">
+                                                <div
+                                                    className="w-8 h-8 rounded-xl flex items-center justify-center shrink-0 mt-0.5"
+                                                    style={{
+                                                        background: 'var(--accent-soft)',
+                                                        border: '1px solid var(--accent-border)',
+                                                        color: 'var(--accent)',
+                                                    }}
+                                                >
+                                                    <Sparkles size={15} />
+                                                </div>
+                                                <div className="min-w-0 space-y-0.5">
+                                                    <div className="font-display text-xs sm:text-[13px] font-semibold" style={{ color: 'var(--text-primary)' }}>
+                                                        Unlock SkyPilot AI Co-Pilot
+                                                    </div>
+                                                    <p className="text-[11.5px] leading-snug" style={{ color: 'var(--text-secondary)' }}>
+                                                        Add an AI key (free/paid) for detailed insights — Gemini, Claude, GPT, Grok, or free Chrome Gemini Nano.
+                                                    </p>
+                                                </div>
+                                            </div>
+                                            <button
+                                                type="button"
+                                                onClick={() => triggerAiUpsell('ask-ai')}
+                                                className="press self-start sm:self-center inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold shrink-0"
+                                                style={{
+                                                    background: 'var(--accent-solid)',
+                                                    color: '#ffffff',
+                                                }}
+                                            >
+                                                <span>Unlock AI Co-Pilot</span>
+                                                <ArrowRight size={12} />
+                                            </button>
+                                        </div>
+                                    )}
+
                                     {onEnterLive && (
                                         <button
                                             type="button"
-                                            className="press ai-pill-brand inline-flex items-center gap-2 px-4 py-2.5 rounded-full text-xs font-semibold mb-5 shadow-md"
-                                            onClick={onEnterLive}
+                                            className="press ai-pill-brand inline-flex items-center gap-2 px-4 py-2.5 rounded-full text-xs font-semibold mb-4 shadow-md"
+                                            onClick={() => {
+                                                if (!hasKey) {
+                                                    triggerAiUpsell('live-voice', null, () => onEnterLive?.());
+                                                } else {
+                                                    onEnterLive();
+                                                }
+                                            }}
                                         >
                                             <AudioLines size={15} />
                                             <span>Talk Live with SkyPilot</span>
@@ -948,10 +1084,7 @@ export default function ChatPanel({
                                             <button
                                                 key={p.text}
                                                 type="button"
-                                                onClick={() => {
-                                                    setInput?.(p.text);
-                                                    inputRef.current?.focus();
-                                                }}
+                                                onClick={() => handlePromptClick(p.text)}
                                                 className="press sp-elevated sp-card-hover rounded-xl px-3 py-2.5 flex items-center gap-2.5 text-left"
                                             >
                                                 <span className="text-base shrink-0">{p.icon}</span>
@@ -984,10 +1117,11 @@ export default function ChatPanel({
                                             onOpenSpot={handleOpenSpot}
                                             onEnterLive={onEnterLive}
                                             onRetry={onRetry}
+                                            onOpenUpsell={triggerAiUpsell}
+                                            hasNoUserAi={hasNoUserAi}
                                         />
                                     ))}
                                     {loading && <LiveThinkingPill step={thinkingStep} />}
-                                    <div ref={messagesEndRef} />
                                 </div>
                             )}
                         </div>
@@ -1000,8 +1134,6 @@ export default function ChatPanel({
                             borderColor: 'var(--border-hairline)',
                             background: isPage ? 'var(--bg-elevated)' : 'var(--bg-surface)',
                             paddingBottom: isMobile ? 'max(12px, env(safe-area-inset-bottom))' : '12px',
-                            opacity: hasKey ? 1 : 0.45,
-                            pointerEvents: hasKey ? 'auto' : 'none',
                         }}
                     >
                         <div className="w-full">
@@ -1066,7 +1198,7 @@ export default function ChatPanel({
                                     onKeyDown={handleKeyDown}
                                     placeholder="Ask about conditions, sites, or weather..."
                                     rows={1}
-                                    className="flex-1 rounded-xl px-3.5 py-2.5 text-[16px] sm:text-[14px] leading-snug outline-none resize-none max-h-28 overflow-y-auto"
+                                    className="flex-1 rounded-xl px-3 py-2.5 min-h-[42px] text-[13.5px] sm:text-[14px] leading-[1.35] placeholder:whitespace-nowrap placeholder:overflow-hidden placeholder:text-ellipsis outline-none resize-none max-h-28 overflow-y-auto"
                                     style={{
                                         background: 'var(--bg-surface)',
                                         border: '1px solid var(--border-hairline)',
@@ -1090,7 +1222,13 @@ export default function ChatPanel({
                                         {onEnterLive && (
                                             <button
                                                 type="button"
-                                                onClick={onEnterLive}
+                                                onClick={() => {
+                                                    if (!hasKey) {
+                                                        triggerAiUpsell('live-voice', null, () => onEnterLive?.());
+                                                    } else {
+                                                        onEnterLive();
+                                                    }
+                                                }}
                                                 title="Switch to SkyPilot Live Voice"
                                                 aria-label="Start SkyPilot Live Voice"
                                                 className={`press w-10 h-10 rounded-xl shrink-0 flex items-center justify-center ${
@@ -1102,7 +1240,7 @@ export default function ChatPanel({
                                         )}
                                         <button
                                             type="button"
-                                            onClick={onSend}
+                                            onClick={handleSubmitComposer}
                                             disabled={!input.trim()}
                                             aria-label="Send message"
                                             className="press w-10 h-10 rounded-xl shrink-0 flex items-center justify-center disabled:opacity-40 disabled:cursor-not-allowed"

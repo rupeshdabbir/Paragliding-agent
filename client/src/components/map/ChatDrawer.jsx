@@ -19,7 +19,7 @@ export default function ChatDrawer({
     onDragStart,
 }) {
     const { messages, loading, thinkingStep, sendMessage, retryMessage, stopStreaming, clearMessages, appendLiveTranscripts } = useChat();
-    const { hasServerOrUserAi, model: activeModelLabel, openSettings } = useAppConfig();
+    const { hasServerOrUserAi, model: activeModelLabel, openSettings, openAiUpsell } = useAppConfig();
     const [input, setInput] = useState('');
     const [shareLocation, setShareLocation] = useState(true);
     const [liveMode, setLiveMode] = useState(false);
@@ -41,11 +41,17 @@ export default function ChatDrawer({
         if (!open) setLiveMode(false);
     }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
+    const handleSendPrompt = async (promptText) => {
+        const text = String(promptText || '').trim();
+        if (!text || loading) return;
+        await sendMessage(text, shareLocation && effectiveLocation ? effectiveLocation : null);
+    };
+
     const handleSend = async () => {
         if (!input.trim() || loading) return;
         const text = input.trim();
         setInput('');
-        await sendMessage(text, shareLocation && effectiveLocation ? effectiveLocation : null);
+        await handleSendPrompt(text);
     };
 
     return (
@@ -184,11 +190,13 @@ export default function ChatDrawer({
                 input={input}
                 setInput={setInput}
                 onSend={handleSend}
+                onSendPrompt={handleSendPrompt}
                 onRetry={retryMessage}
                 onStop={stopStreaming}
                 onClear={clearMessages}
                 hasKey={hasServerOrUserAi}
                 onOpenSettings={openSettings}
+                onOpenUpsell={openAiUpsell}
                 shareLocation={shareLocation}
                 onToggleLocation={() => setShareLocation((v) => !v)}
                 effectiveLocation={effectiveLocation}
