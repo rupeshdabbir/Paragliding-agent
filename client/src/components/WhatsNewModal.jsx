@@ -18,8 +18,8 @@ import SkyPilotLogo from './SkyPilotLogo.jsx';
 import { useAppConfig } from '../context/AppConfigContext.jsx';
 import {
     CURRENT_VERSION,
-    CHANGELOG,
-    getLatestRelease,
+    getPublicChangelog,
+    getLatestPublicRelease,
 } from '../../../shared/changelog.js';
 
 const ICON_MAP = {
@@ -65,7 +65,8 @@ export default function WhatsNewModal({ open, onClose }) {
     const navigate = useNavigate();
     const { startTour } = useAppConfig();
     const dialogRef = useRef(null);
-    const latest = getLatestRelease() || CHANGELOG[0];
+    const publicChangelog = getPublicChangelog();
+    const latest = getLatestPublicRelease() || publicChangelog[0];
     const [selectedVersion, setSelectedVersion] = useState(latest?.version || CURRENT_VERSION);
 
     useEffect(() => {
@@ -108,7 +109,7 @@ export default function WhatsNewModal({ open, onClose }) {
     }, [open, onClose]);
 
     const activeRelease =
-        CHANGELOG.find((r) => r.version === selectedVersion) || latest || CHANGELOG[0];
+        publicChangelog.find((r) => r.version === selectedVersion) || latest || publicChangelog[0];
     const changes = Array.isArray(activeRelease?.changes) ? activeRelease.changes : [];
 
     if (!open || !activeRelease) return null;
@@ -240,8 +241,8 @@ export default function WhatsNewModal({ open, onClose }) {
                         </button>
                     </div>
 
-                    {/* Spring-Sliding Version Switcher */}
-                    {CHANGELOG.length > 1 && (
+                    {/* Spring-Sliding Version Switcher (Public Releases Only) */}
+                    {publicChangelog.length > 1 && (
                         <div
                             role="tablist"
                             aria-label="Release versions"
@@ -251,7 +252,7 @@ export default function WhatsNewModal({ open, onClose }) {
                                 border: '1px solid var(--border-hairline)',
                             }}
                         >
-                            {CHANGELOG.map((rel) => {
+                            {publicChangelog.map((rel) => {
                                 const active = rel.version === activeRelease.version;
                                 return (
                                     <button

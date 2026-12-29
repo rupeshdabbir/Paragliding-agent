@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { useAppConfig } from '../context/AppConfigContext.jsx';
 import { formatSupportedWindDirections } from '../../../shared/pilotProfile.js';
+import { CURRENT_VERSION, formatShortVersion, getLatestPublicRelease } from '../../../shared/changelog.js';
 
 function slugifySiteId(site) {
     if (site?.id) return String(site.id);
@@ -68,10 +69,10 @@ function buildQuickJumps(navigate, openSettings, openWhatsNew, startTour) {
         {
             id: 'jump-whats-new',
             kind: 'jump',
-            title: "What's New in v12.0 — Release Notes",
-            subtitle: 'Stratosphere Cockpit changelog & interactive highlights',
+            title: `What's New in ${formatShortVersion(getLatestPublicRelease()?.version || CURRENT_VERSION)} — Release Notes`,
+            subtitle: `${getLatestPublicRelease()?.codename || 'SkyPilot'} changelog & interactive highlights`,
             icon: Gift,
-            keywords: 'whats new changelog release notes version v12 updates',
+            keywords: `whats new changelog release notes version ${formatShortVersion(getLatestPublicRelease()?.version || CURRENT_VERSION)} ${getLatestPublicRelease()?.version || CURRENT_VERSION} updates`,
             action: () => openWhatsNew(),
         },
         {

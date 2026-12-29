@@ -11,7 +11,7 @@ import SkyPilotLoader from './components/SkyPilotLoader.jsx';
 import ErrorBoundary from './components/ErrorBoundary.jsx';
 import { toast } from './components/UpdateToast.jsx';
 import { Sparkles, ArrowRight, X } from 'lucide-react';
-import { CURRENT_VERSION, getLatestRelease } from '../../shared/changelog.js';
+import { CURRENT_VERSION, formatShortVersion, getLatestPublicRelease } from '../../shared/changelog.js';
 import { ThemeProvider } from './context/ThemeContext.jsx';
 import { AppConfigProvider, useAppConfig } from './context/AppConfigContext.jsx';
 import {
@@ -100,20 +100,21 @@ function AppShell() {
         return () => window.clearTimeout(timer);
     }, [location.pathname, startTour]);
 
-    // Returning users with an unseen release get ONE crisp non-blocking Sonner toast per session
+    // Returning users with an unseen PUBLIC release get ONE crisp non-blocking Sonner toast per session
     useEffect(() => {
         if (!hasUnseenChangelog || location.pathname === '/welcome') return;
+        const latestPublic = getLatestPublicRelease();
+        if (!latestPublic) return;
         try {
             if (localStorage.getItem('skypilot_disclaimer_accepted') !== 'true') return;
-            if (sessionStorage.getItem('skypilot_whats_new_toasted') === CURRENT_VERSION) return;
-            sessionStorage.setItem('skypilot_whats_new_toasted', CURRENT_VERSION);
+            if (sessionStorage.getItem('skypilot_whats_new_toasted') === latestPublic.version) return;
+            sessionStorage.setItem('skypilot_whats_new_toasted', latestPublic.version);
         } catch {
             return;
         }
 
-        const latest = getLatestRelease();
-        const shortVer = CURRENT_VERSION.split('.').slice(0, 2).join('.');
-        const codename = latest?.codename || 'Stratosphere Cockpit';
+        const shortVerLabel = formatShortVersion(latestPublic.version || CURRENT_VERSION);
+        const codename = latestPublic.codename || 'Stratosphere Cockpit';
 
         toast.custom(
             (t) => (
@@ -137,7 +138,7 @@ function AppShell() {
                     </div>
                     <div className="min-w-0 flex-1">
                         <div className="text-xs font-semibold font-display truncate">
-                            Updated to SkyPilot v{shortVer}
+                            Updated to SkyPilot {shortVerLabel}
                         </div>
                         <div className="text-[11px] truncate" style={{ color: 'var(--text-secondary)' }}>
                             {codename}

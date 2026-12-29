@@ -7,6 +7,7 @@ import { useAppConfig } from '../context/AppConfigContext.jsx';
 import SkyPilotLogo from './SkyPilotLogo.jsx';
 import { prefetchRoute } from '../utils/routePrefetch.js';
 import { PROFILE_OPTIONS } from '../../../shared/pilotProfile.js';
+import { CURRENT_VERSION, formatShortVersion, getLatestPublicRelease } from '../../../shared/changelog.js';
 
 const NAV_ITEMS = [
     { id: 'map', label: 'Map', to: '/' },
@@ -77,6 +78,8 @@ export default function TopCommandDock({
     }, []);
 
     const activeNav = resolveActiveNav(location.pathname);
+    const latestPublic = getLatestPublicRelease();
+    const shortVersionLabel = formatShortVersion(latestPublic?.version || CURRENT_VERSION);
 
     const handleOpenSearch = useCallback(() => {
         if (typeof onOpenCommandPalette === 'function') {
@@ -285,13 +288,13 @@ export default function TopCommandDock({
                             )}
                         </button>
 
-                        {/* Unseen Release Notes Aurora Pill (sm+ only; auto-hides once viewed) */}
-                        {hasUnseenChangelog && (
+                        {/* Unseen Release Notes Aurora Pill (sm+ only; auto-hides once viewed or on silent builds) */}
+                        {hasUnseenChangelog && latestPublic && (
                             <button
                                 type="button"
                                 onClick={openWhatsNew}
-                                aria-label="What's new in SkyPilot v12"
-                                title="What's new in SkyPilot v12"
+                                aria-label={`What's new in SkyPilot ${shortVersionLabel}`}
+                                title={`What's new in SkyPilot ${shortVersionLabel}`}
                                 className="press hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-mono-tab font-semibold"
                                 style={{
                                     background: 'var(--accent-soft)',
@@ -300,7 +303,7 @@ export default function TopCommandDock({
                                 }}
                             >
                                 <Sparkles size={11} aria-hidden="true" />
-                                <span>v12</span>
+                                <span>{shortVersionLabel}</span>
                                 <span
                                     className="w-1.5 h-1.5 rounded-full live-dot"
                                     style={{ background: 'var(--go)' }}

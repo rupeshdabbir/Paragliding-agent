@@ -408,6 +408,7 @@ export interface ChangelogRelease {
   codename: string;
   date: string;
   badge: string;
+  public?: boolean;
   headline: string;
   changes: ChangelogItem[];
 }

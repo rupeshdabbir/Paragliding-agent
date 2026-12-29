@@ -6,10 +6,58 @@
  * to match root, server, and client `package.json` versions.
  */
 
-export const CURRENT_VERSION = '12.0.0';
+export const CURRENT_VERSION = '12.1.0';
 
 /** @type {import('./types.d.ts').ChangelogRelease[]} */
 export const CHANGELOG = [
+    {
+        version: '12.1.0',
+        codename: 'Zero-Friction Cockpit & 1-Tap Live',
+        date: 'December 2026',
+        badge: 'New Release',
+        headline: 'Direct-to-map landing, 1-tap Live Voice calls, in-page spoken Dashboard briefs, 5-Gate Preflight telemetry, and full phone/tablet polish.',
+        changes: [
+            {
+                id: 'v12-1-onboarding-ai',
+                category: 'Onboarding & AI',
+                icon: 'sparkles',
+                title: 'Direct-to-Map Landing & Smart AI Upsell',
+                description: 'Removed blocking 4-screen onboarding walls — land straight on the live Wind Map with a dismissible Welcome Tour and browser-aware AI unlock (Free Chrome Gemini Nano or BYOK).',
+                action: { label: 'Replay Welcome Tour', event: 'start-cockpit-tour' },
+            },
+            {
+                id: 'v12-1-live-voice',
+                category: 'Live Voice',
+                icon: 'mic',
+                title: '1-Tap Live Calls & Automatic Location',
+                description: 'Tap Talk Live, Spot Live Voice, or Ask Pilot Live to jump straight onto the call with automatic GPS/Edge-Geo location and smooth phone, tablet & desktop keyboard handling.',
+                action: { label: 'Open Live Voice', to: '/chat?mode=voice' },
+            },
+            {
+                id: 'v12-1-flight-desk',
+                category: 'Flight Desk',
+                icon: 'radio',
+                title: 'In-Page Spoken Voice Brief & Ask Pilot Live',
+                description: 'Listen to a natural spoken morning brief directly on the Dashboard via Gemini TTS with zero page navigation, or jump into 2-way voice via Ask Pilot Live.',
+                action: { label: 'Open Flight Desk', to: '/dashboard' },
+            },
+            {
+                id: 'v12-1-spot-telemetry',
+                category: 'Spot Telemetry',
+                icon: 'wind',
+                title: '5-Gate Preflight Matrix, Rain Alerts & Spot Now',
+                description: 'Instant glass-cockpit flight gates + animated 2-stage AI synthesis bar, Open-Meteo rain/WMO storm warnings across all tools, and site-local Now selected by default.',
+                action: { label: 'Inspect Spot Cockpit', to: '/spot/pgs_37.6718_-122.4932' },
+            },
+            {
+                id: 'v12-1-settings-ux',
+                category: 'Settings UX',
+                icon: 'compass',
+                title: 'Spacious 4-Tab Settings Cockpit',
+                description: 'Adaptive 2-pane desktop/tablet layout and zero-truncation mobile sheet with a dedicated Voice Co-Pilot tab and cleaner AI Engine setup.',
+            },
+        ],
+    },
     {
         version: '12.0.0',
         codename: 'Stratosphere Cockpit',
@@ -176,13 +224,61 @@ export function getReleaseByVersion(version) {
 }
 
 /**
- * Determine whether the user has not yet seen the current SkyPilot release.
- * Returns `true` if `lastSeenVersion` is empty/null or strictly older than `CURRENT_VERSION`.
+ * Return `true` if a release should be shown in public "What's New" UI & upgrade toasts.
+ * Releases default to public unless explicitly marked `public: false` (e.g. silent security patches).
  *
- * @param {string | null | undefined} lastSeenVersion
+ * @param {import('./types.d.ts').ChangelogRelease | null | undefined} release
  * @returns {boolean}
  */
-export function hasUnseenRelease(lastSeenVersion) {
+export function isPublicRelease(release) {
+    return Boolean(release && release.public !== false);
+}
+
+/**
+ * Return only public release entries (filtering out `public: false` silent/internal releases).
+ * @param {import('./types.d.ts').ChangelogRelease[]} [entries=CHANGELOG]
+ * @returns {import('./types.d.ts').ChangelogRelease[]}
+ */
+export function getPublicChangelog(entries = CHANGELOG) {
+    return Array.isArray(entries) ? entries.filter(isPublicRelease) : [];
+}
+
+/**
+ * Return the newest public release entry, or `null` if none exist.
+ * @param {import('./types.d.ts').ChangelogRelease[]} [entries=CHANGELOG]
+ * @returns {import('./types.d.ts').ChangelogRelease | null}
+ */
+export function getLatestPublicRelease(entries = CHANGELOG) {
+    return getPublicChangelog(entries)[0] || null;
+}
+
+/**
+ * Determine whether the user has not yet seen the latest PUBLIC SkyPilot release.
+ * Compares against `getLatestPublicRelease(entries)?.version` so silent `public: false`
+ * security/internal bumps never flash the unseen version pill or fire a release toast.
+ *
+ * @param {string | null | undefined} lastSeenVersion
+ * @param {import('./types.d.ts').ChangelogRelease[]} [entries=CHANGELOG]
+ * @returns {boolean}
+ */
+export function hasUnseenRelease(lastSeenVersion, entries = CHANGELOG) {
+    const latestPublic = getLatestPublicRelease(entries);
+    if (!latestPublic?.version) return false;
     if (!lastSeenVersion || !String(lastSeenVersion).trim()) return true;
-    return compareSemver(CURRENT_VERSION, lastSeenVersion) > 0;
+    return compareSemver(latestPublic.version, lastSeenVersion) > 0;
+}
+
+/**
+ * Format a semver string into a compact display tag:
+ * - `'12.1.0'` → `'v12.1'`
+ * - `'12.1.2'` → `'v12.1.2'`
+ * - `'13.0.0'` → `'v13.0'`
+ *
+ * @param {string | null | undefined} [version=CURRENT_VERSION]
+ * @returns {string}
+ */
+export function formatShortVersion(version = CURRENT_VERSION) {
+    const raw = version && String(version).trim() ? version : CURRENT_VERSION;
+    const [major, minor, patch] = parseSemver(raw);
+    return patch > 0 ? `v${major}.${minor}.${patch}` : `v${major}.${minor}`;
 }

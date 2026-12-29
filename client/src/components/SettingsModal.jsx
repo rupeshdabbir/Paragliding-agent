@@ -18,7 +18,7 @@ import {
     Compass,
     ArrowRight,
 } from 'lucide-react';
-import { CURRENT_VERSION, getLatestRelease } from '../../../shared/changelog.js';
+import { CURRENT_VERSION, formatShortVersion, getLatestPublicRelease } from '../../../shared/changelog.js';
 import {
     getAIProvider,
     PROVIDERS,
@@ -144,7 +144,7 @@ export default function SettingsModal({ open, onClose, initialTab = null }) {
     const dialogRef = useRef(null);
     const { theme, setTheme } = useTheme();
     const { hasUnseenChangelog, openWhatsNew, startTour } = useAppConfig();
-    const latestRelease = getLatestRelease();
+    const latestPublicRelease = getLatestPublicRelease();
     const { profile, saveProfile } = usePilotProfile();
 
     const [activeTab, setActiveTab] = useState(() =>
@@ -246,7 +246,7 @@ export default function SettingsModal({ open, onClose, initialTab = null }) {
 
     const engineShortLabel = liveEngine === 'duplex-1' ? 'Duplex 1' : 'Live 1';
     const appVersion = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : CURRENT_VERSION;
-    const shortVersion = appVersion.split('.').slice(0, 2).join('.');
+    const shortVersionLabel = formatShortVersion(appVersion);
 
     const persistProfile = (next) => {
         setLocalProfile(next);
@@ -350,7 +350,7 @@ export default function SettingsModal({ open, onClose, initialTab = null }) {
             value: 'display',
             label: 'Display & Updates',
             shortLabel: 'Display',
-            subLabel: `${theme === 'dark' ? 'Dark' : 'Light'} · v${shortVersion}`,
+            subLabel: `${theme === 'dark' ? 'Dark' : 'Light'} · ${shortVersionLabel}`,
             icon: SlidersHorizontal,
         },
     ];
@@ -1053,7 +1053,7 @@ export default function SettingsModal({ open, onClose, initialTab = null }) {
                                                 <div className="flex items-center justify-between gap-2">
                                                     <div className="inline-flex items-center gap-1.5 text-xs font-semibold font-display">
                                                         <Sparkles size={13} style={{ color: 'var(--accent)' }} />
-                                                        <span>What&apos;s New · v{CURRENT_VERSION}</span>
+                                                        <span>What&apos;s New · v{latestPublicRelease?.version || CURRENT_VERSION}</span>
                                                     </div>
                                                     {hasUnseenChangelog && (
                                                         <span
@@ -1074,7 +1074,7 @@ export default function SettingsModal({ open, onClose, initialTab = null }) {
                                                     )}
                                                 </div>
                                                 <p className="text-[11.5px] leading-snug" style={{ color: 'var(--text-secondary)' }}>
-                                                    {latestRelease?.codename || 'Stratosphere Cockpit'} release highlights.
+                                                    {latestPublicRelease?.codename || 'Stratosphere Cockpit'} release highlights.
                                                 </p>
                                             </div>
                                             <button

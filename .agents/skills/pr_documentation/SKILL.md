@@ -14,15 +14,24 @@ Check modified files via `git status` and `git diff --stat`.
 - **`README.md`**: Ensure setup instructions, supported AI models (`shared/aiCatalog.js`), architecture diagrams, and feature lists match the codebase.
 - **`AGENTS.md`, `server/AGENTS.md`, `client/AGENTS.md`, & `CLAUDE.md`**: Update if new routes, shared modules, skills, hooks, or guardrails were added.
 
-## 3. Keep All Three Package Versions Synchronized
-Update the `version` field identically across ALL THREE manifests (`npm run check` enforces parity):
+## 3. Mandatory Version Bump & Changelog Sync
+**Every user-facing change MUST bump the version** AND add a matching release notes entry to `shared/changelog.js` so returning pilots automatically see the unseen version pill and "What's New" release toast!
+
+Run the atomic bumper CLI:
+```bash
+npm run release:bump -- minor            # small/incremental features & polish (e.g. 12.1.0 -> 12.2.0)
+npm run release:bump -- major            # huge architectural overhauls (e.g. 12.1.0 -> 13.0.0)
+npm run release:bump -- patch --silent   # internal/security patch hidden from public UI (`public: false`)
+```
+
+This keeps all four sources synchronized (enforced by Guardrail #6 in `npm run check`):
 - `package.json` (root)
 - `server/package.json`
-- `client/package.json` (displayed in the UI as `v{__APP_VERSION__}` inside SettingsDropdown)
+- `client/package.json`
+- `shared/changelog.js` (`CURRENT_VERSION` AND `CHANGELOG[0].version`)
 
-Use semver:
-- **Patch bump (`x.y.Z`)**: Bug fixes or minor UI tweaks.
-- **Minor bump (`x.Y.0`)**: New features, new AI models/providers, guardrails, or architectural upgrades.
+For default public releases, immediately prepend the matching release object (`version`, `codename`, `date`, `badge`, `headline`, `changes[]`) at the top of `CHANGELOG` in `shared/changelog.js`.
+For silent/private security or internal releases, pass `--silent` (or `--private` / `--no-public`): `bump-version.mjs` automatically prepends a `public: false` entry that passes Guardrail #6 while staying hidden from `getPublicChangelog()`, `WhatsNewModal`, the unseen top-bar pill, and the release toast.
 
 ## 4. Verify
-Run `npm run verify` to confirm version parity, guardrails, tests, and build all pass.
+Run `npm run verify` to confirm version parity, changelog sync, guardrails, tests, and build all pass.

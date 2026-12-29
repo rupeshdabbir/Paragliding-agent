@@ -1,6 +1,6 @@
 {
     "name": "paragliding-agent",
-    "version": "12.0.0",
+    "version": "12.1.0",
     "private": true,
     "type": "module",
     "scripts": {
@@ -14,6 +14,7 @@
         "sync:sites": "node scripts/sync-sites-db.mjs",
         "import:kmz": "node scripts/import-kmz.mjs",
         "enrich:sites": "node scripts/enrich-sites.mjs",
+        "release:bump": "node scripts/bump-version.mjs",
         "test": "cd server && npm test",
         "test:e2e": "playwright test",
         "verify": "npm run check && npm run typecheck && npm test && npm run build"
