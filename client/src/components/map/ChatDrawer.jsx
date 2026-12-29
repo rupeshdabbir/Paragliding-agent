@@ -133,7 +133,14 @@ export default function ChatDrawer({
                         <button
                             type="button"
                             className={`live-launch-pill ${live.isActive ? 'is-live' : ''}`}
-                            onClick={() => setLiveMode(true)}
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={() => {
+                                if (document.activeElement instanceof HTMLElement) {
+                                    document.activeElement.blur();
+                                }
+                                window.scrollTo(0, 0);
+                                setLiveMode(true);
+                            }}
                             title="Open SkyPilot Co-Pilot Voice"
                         >
                             <AudioLines size={12} />
@@ -203,7 +210,7 @@ export default function ChatDrawer({
                 effectiveLocation={effectiveLocation}
                 contextSite={contextSite}
                 isMobile={isMobile}
-                autoFocus={open && !liveMode}
+                autoFocus={open && !liveMode && !isMobile}
                 liveMode={liveMode}
                 liveActive={live.isActive}
                 onEnterLive={() => setLiveMode(true)}

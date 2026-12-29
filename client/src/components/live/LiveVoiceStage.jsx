@@ -18,6 +18,7 @@ import {
     ChevronDown,
     Check,
     Loader2,
+    X,
 } from 'lucide-react';
 import SkyPilotAvatar from './SkyPilotAvatar.jsx';
 import { useAppConfig } from '../../context/AppConfigContext.jsx';
@@ -134,9 +135,14 @@ export default function LiveVoiceStage({
     const [idleSceneHint, setIdleSceneHint] = useState(null);
     const [lastTelemetrySite, setLastTelemetrySite] = useState(contextSite);
     const [lastTelemetryNote, setLastTelemetryNote] = useState('');
-    const [isCompactViewport, setIsCompactViewport] = useState(
-        () => typeof window !== 'undefined' && (window.innerWidth < 640 || window.innerHeight < 740)
-    );
+    const [viewportDims, setViewportDims] = useState(() => {
+        if (typeof window === 'undefined') return { vw: 1280, vh: 800 };
+        const vv = window.visualViewport;
+        return {
+            vw: Math.round(vv?.width || window.innerWidth),
+            vh: Math.round(vv?.height || window.innerHeight),
+        };
+    });
 
     const captionsBoxRef = useRef(null);
     const autoStartedRef = useRef(false);
@@ -165,18 +171,37 @@ export default function LiveVoiceStage({
     const isPage = variant === 'page';
     const currentEngine = getStoredLiveEngine();
     const isDuplex = (sessionMeta?.model || engineToGeminiModel(currentEngine)) === 'gemini-live-duplex-1';
-    const avatarSize = isCompactViewport
-        ? (isActive ? 128 : 144)
-        : isPage
-            ? (isActive ? 204 : 228)
-            : (isActive ? 160 : 188);
+    const isCompactViewport = viewportDims.vw < 640 || viewportDims.vh < 700;
+    const isTabletViewport = !isCompactViewport && viewportDims.vw < 1024;
+    const showFirstTimePicker = status === 'idle' && !voiceConfigured && !autoStart;
+
+    const avatarSize = (() => {
+        if (isCompactViewport) {
+            if (isActive && showBargeInput) return 88;
+            if (isActive) return 116;
+            if (showFirstTimePicker && viewportDims.vh < 700) return 124;
+            return 140;
+        }
+        if (isTabletViewport) {
+            return isActive ? 168 : 196;
+        }
+        return isPage ? (isActive ? 176 : 228) : (isActive ? 152 : 188);
+    })();
 
     useEffect(() => {
+        if (typeof window === 'undefined') return undefined;
+        const vv = window.visualViewport;
         const syncViewport = () => {
-            setIsCompactViewport(window.innerWidth < 640 || window.innerHeight < 740);
+            const vw = Math.round(vv?.width || window.innerWidth);
+            const vh = Math.round(vv?.height || window.innerHeight);
+            setViewportDims((prev) => (prev.vw === vw && prev.vh === vh ? prev : { vw, vh }));
         };
         window.addEventListener('resize', syncViewport);
-        return () => window.removeEventListener('resize', syncViewport);
+        vv?.addEventListener('resize', syncViewport);
+        return () => {
+            window.removeEventListener('resize', syncViewport);
+            vv?.removeEventListener('resize', syncViewport);
+        };
     }, []);
 
     // Keep live model & voice synced with Settings (`skypilot_live_engine`, `skypilot_live_voice`)
@@ -288,6 +313,13 @@ export default function LiveVoiceStage({
         const text = bargeDraft.trim();
         if (!text) return;
         setBargeDraft('');
+        if (isCompactViewport) {
+            if (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) {
+                document.activeElement.blur();
+            }
+            setShowBargeInput(false);
+            if (typeof window !== 'undefined') window.scrollTo(0, 0);
+        }
         await sendTextBargeIn(text);
     };
 
@@ -374,7 +406,6 @@ export default function LiveVoiceStage({
             ? Math.max(0, sessionMeta.maxDurationSec - elapsedSec)
             : null;
 
-    const showFirstTimePicker = status === 'idle' && !voiceConfigured && !autoStart;
     const showRepeatStarters = status === 'idle' && !showFirstTimePicker;
     const showFloatingTelemetry = Boolean(isActive && (lastTelemetrySite || activeToolStep || lastTelemetryNote));
 
@@ -650,7 +681,7 @@ export default function LiveVoiceStage({
 
                 <div className="live-status-copy max-w-lg px-2">
                     <h3 className="live-status-title font-display">{statusCopy.title}</h3>
-                    {status !== 'thinking' && (
+                    {!isActive && status !== 'thinking' && (
                         <p className="live-status-sub">{statusCopy.sub}</p>
                     )}
                 </div>
@@ -807,29 +838,30 @@ export default function LiveVoiceStage({
                     </div>
                 )}
 
-                {/* Live Rolling 3-Row Captions (Active Session — internal scroll only, never scrolls ancestor) */}
+                {/* Live Rolling 3-Row Captions (Active Session — outer bordered frame + inner scroll so text never clips top border) */}
                 {isActive && (
                     <div
-                        ref={captionsBoxRef}
-                        className="live-captions-box sp-elevated rounded-2xl shrink-0"
+                        className="live-captions-box sp-elevated rounded-2xl shrink-0 mt-0.5"
                         aria-live="polite"
                     >
-                        {captions.length === 0 ? (
-                            <div className="live-captions-empty">
-                                {contextSite?.name
-                                    ? `Try saying: “Can I fly at ${contextSite.name} right now?”`
-                                    : 'Try saying: “What are the best flyable sites near me today?”'}
-                            </div>
-                        ) : (
-                            captions.map((c) => (
-                                <div key={c.id} className={`live-caption-row is-${c.source} ${c.isFinal ? 'is-final' : 'is-interim'}`}>
-                                    <span className="live-caption-speaker font-mono-tab">
-                                        {c.source === 'user' ? 'You' : 'SkyPilot'}
-                                    </span>
-                                    <span className="live-caption-text">{c.text}</span>
+                        <div ref={captionsBoxRef} className="live-captions-scroll">
+                            {captions.length === 0 ? (
+                                <div className="live-captions-empty">
+                                    {contextSite?.name
+                                        ? `Try saying: “Can I fly at ${contextSite.name} right now?”`
+                                        : 'Try saying: “What are the best flyable sites near me today?”'}
                                 </div>
-                            ))
-                        )}
+                            ) : (
+                                captions.map((c) => (
+                                    <div key={c.id} className={`live-caption-row is-${c.source} ${c.isFinal ? 'is-final' : 'is-interim'}`}>
+                                        <span className="live-caption-speaker font-mono-tab">
+                                            {c.source === 'user' ? 'You' : 'SkyPilot'}
+                                        </span>
+                                        <span className="live-caption-text">{c.text}</span>
+                                    </div>
+                                ))
+                            )}
+                        </div>
                     </div>
                 )}
 
@@ -897,11 +929,28 @@ export default function LiveVoiceStage({
                     />
                     <button
                         type="submit"
+                        onMouseDown={(e) => e.preventDefault()}
                         className="live-barge-send press"
                         disabled={!bargeDraft.trim()}
                         aria-label="Send interruption"
                     >
                         <Send size={14} />
+                    </button>
+                    <button
+                        type="button"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => {
+                            if (document.activeElement instanceof HTMLElement) {
+                                document.activeElement.blur();
+                            }
+                            setShowBargeInput(false);
+                            window.scrollTo(0, 0);
+                        }}
+                        className="live-barge-close press"
+                        aria-label="Close typing"
+                        title="Close typing"
+                    >
+                        <X size={14} />
                     </button>
                 </form>
             )}
@@ -912,6 +961,7 @@ export default function LiveVoiceStage({
                     <>
                         <button
                             type="button"
+                            onMouseDown={(e) => e.preventDefault()}
                             className={`live-dock-btn press ${muted ? 'is-muted' : ''}`}
                             onClick={toggleMute}
                             aria-label={muted ? 'Unmute microphone' : 'Mute microphone'}
@@ -923,6 +973,7 @@ export default function LiveVoiceStage({
 
                         <button
                             type="button"
+                            onMouseDown={(e) => e.preventDefault()}
                             className="live-dock-hangup press"
                             onClick={() => stopSession('user')}
                             aria-label="End live voice session"
@@ -934,6 +985,7 @@ export default function LiveVoiceStage({
                         {!isDuplex ? (
                             <button
                                 type="button"
+                                onMouseDown={(e) => e.preventDefault()}
                                 className={`live-dock-btn press ${showBargeInput ? 'is-active' : ''}`}
                                 onClick={() => setShowBargeInput((v) => !v)}
                                 aria-label="Type a quick interruption"
@@ -949,6 +1001,7 @@ export default function LiveVoiceStage({
                 ) : (
                     <button
                         type="button"
+                        onMouseDown={(e) => e.preventDefault()}
                         className="live-dock-start press ai-pill-brand"
                         disabled={status === 'connecting'}
                         onClick={() => handleStartBriefing()}

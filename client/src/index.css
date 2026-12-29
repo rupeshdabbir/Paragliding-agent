@@ -1990,15 +1990,15 @@
   flex-direction: column;
   align-items: center;
   justify-content: flex-start;
-  gap: 8px;
-  padding: 10px 12px 12px;
+  gap: 7px;
+  padding: 6px 12px 8px;
 }
 
 @media (min-width: 640px) and (min-height: 740px) {
   .live-center-stage {
     justify-content: safe center;
-    gap: 12px;
-    padding: 14px 20px;
+    gap: 9px;
+    padding: 8px 20px 10px;
   }
 }
 
@@ -2087,25 +2087,33 @@
 .live-captions-box {
   width: 100%;
   max-width: 480px;
-  min-height: 74px;
-  max-height: 132px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  padding: 11px 14px;
+  padding: 10px 14px;
   border-radius: 15px;
   background: var(--color-glass-subtle-bg);
-  border: 1px solid var(--color-border-base);
+  border: 1px solid var(--border-strong);
+  flex-shrink: 0;
+  overflow: hidden;
+}
+
+.live-captions-scroll {
+  min-height: 44px;
+  max-height: 88px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 6px;
 }
 
 @media (max-width: 639px) {
   .live-captions-box {
-    min-height: 56px;
-    max-height: 108px;
-    padding: 9px 12px;
-    gap: 6px;
+    padding: 8px 12px;
+  }
+
+  .live-captions-scroll {
+    min-height: 40px;
+    max-height: 80px;
+    gap: 5px;
   }
 }
 
@@ -2214,23 +2222,32 @@
 
 .live-barge-form {
   display: flex;
+  align-items: center;
   gap: 8px;
-  padding: 8px 0 4px;
+  padding: 8px 12px 6px;
   width: 100%;
   max-width: 480px;
   margin: 0 auto;
+  flex-shrink: 0;
 }
 
 .live-barge-input {
   flex: 1;
+  min-width: 0;
   background: var(--color-input-bg);
   border: 1px solid var(--color-border-glow);
   border-radius: 12px;
   padding: 9px 12px;
   color: var(--color-text-primary);
   font-family: var(--font-body);
-  font-size: 0.82rem;
+  font-size: 16px;
   outline: none;
+}
+
+@media (min-width: 640px) {
+  .live-barge-input {
+    font-size: 0.85rem;
+  }
 }
 
 .live-barge-send {
@@ -2250,6 +2267,25 @@
 .live-barge-send:disabled {
   opacity: 0.4;
   cursor: not-allowed;
+}
+
+.live-barge-close {
+  width: 36px;
+  height: 38px;
+  border-radius: 11px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-elevated);
+  color: var(--text-muted);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.live-barge-close:hover {
+  color: var(--text-primary);
+  border-color: var(--border-strong);
 }
 
 .live-error-card {

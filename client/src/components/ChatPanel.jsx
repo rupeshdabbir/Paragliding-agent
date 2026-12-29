@@ -640,7 +640,14 @@ function AffectMessageItem({ message, onOpenSpot, onEnterLive, onRetry, onOpenUp
                         {onEnterLive && (
                             <button
                                 type="button"
-                                onClick={onEnterLive}
+                                onMouseDown={(e) => e.preventDefault()}
+                                onClick={() => {
+                                    if (document.activeElement instanceof HTMLElement) {
+                                        document.activeElement.blur();
+                                    }
+                                    window.scrollTo(0, 0);
+                                    onEnterLive();
+                                }}
                                 className="press inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px]"
                                 style={{
                                     background: 'var(--accent-soft)',
@@ -766,8 +773,32 @@ export default function ChatPanel({
         el.scrollTop = el.scrollHeight;
     }, [messages, loading]);
 
+    const dismissKeyboard = () => {
+        inputRef.current?.blur();
+        if (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) {
+            document.activeElement.blur();
+        }
+        if (typeof window !== 'undefined') {
+            window.scrollTo(0, 0);
+        }
+    };
+
+    const handleTriggerLiveVoice = () => {
+        dismissKeyboard();
+        if (!hasKey) {
+            triggerAiUpsell('live-voice', null, () => onEnterLive?.());
+        } else {
+            onEnterLive?.();
+        }
+    };
+
     useEffect(() => {
         if (autoFocus && !liveMode) {
+            const isDesktopFine =
+                typeof window !== 'undefined' &&
+                window.matchMedia?.('(pointer: fine)')?.matches &&
+                window.innerWidth >= 768;
+            if (!isDesktopFine) return undefined;
             const t = window.setTimeout(() => inputRef.current?.focus(), 220);
             return () => window.clearTimeout(t);
         }
@@ -796,7 +827,7 @@ export default function ChatPanel({
     return (
         <div
             className={`flex flex-col flex-1 min-h-0 relative ${
-                isPage ? 'max-w-[980px] w-full mx-auto px-2.5 sm:px-5 pt-1.5 sm:pt-3 pb-2.5 sm:pb-4 gap-2 sm:gap-3' : ''
+                isPage ? 'max-w-[980px] w-full mx-auto px-2 sm:px-5 pt-1.5 sm:pt-3 pb-2 sm:pb-4 gap-2 sm:gap-3' : ''
             }`}
         >
             {/* v12 Page Header: compact single-row mode toggle on mobile, full title on sm+ */}
@@ -856,7 +887,9 @@ export default function ChatPanel({
                                     type="button"
                                     role="tab"
                                     aria-selected={tab.active}
+                                    onMouseDown={(e) => e.preventDefault()}
                                     onClick={() => {
+                                        dismissKeyboard();
                                         if (tab.id === 'voice') onEnterLive?.();
                                         else onExitLive?.();
                                     }}
@@ -1063,13 +1096,8 @@ export default function ChatPanel({
                                         <button
                                             type="button"
                                             className="press ai-pill-brand inline-flex items-center gap-2 px-4 py-2.5 rounded-full text-xs font-semibold mb-4 shadow-md"
-                                            onClick={() => {
-                                                if (!hasKey) {
-                                                    triggerAiUpsell('live-voice', null, () => onEnterLive?.());
-                                                } else {
-                                                    onEnterLive();
-                                                }
-                                            }}
+                                            onMouseDown={(e) => e.preventDefault()}
+                                            onClick={handleTriggerLiveVoice}
                                         >
                                             <AudioLines size={15} />
                                             <span>Talk Live with SkyPilot</span>
@@ -1200,7 +1228,7 @@ export default function ChatPanel({
                                     onKeyDown={handleKeyDown}
                                     placeholder="Ask about conditions, sites, or weather..."
                                     rows={1}
-                                    className="flex-1 rounded-xl px-3 py-2.5 min-h-[42px] text-[13.5px] sm:text-[14px] leading-[1.35] placeholder:whitespace-nowrap placeholder:overflow-hidden placeholder:text-ellipsis outline-none resize-none max-h-28 overflow-y-auto"
+                                    className="flex-1 rounded-xl px-3 py-2.5 min-h-[44px] text-[16px] sm:text-[14px] leading-[1.35] placeholder:text-[14px] placeholder:whitespace-nowrap placeholder:overflow-hidden placeholder:text-ellipsis outline-none resize-none max-h-28 overflow-y-auto"
                                     style={{
                                         background: 'var(--bg-surface)',
                                         border: '1px solid var(--border-hairline)',
@@ -1212,6 +1240,7 @@ export default function ChatPanel({
                                 {loading ? (
                                     <button
                                         type="button"
+                                        onMouseDown={(e) => e.preventDefault()}
                                         onClick={onStop}
                                         title="Stop streaming"
                                         aria-label="Stop streaming"
@@ -1224,13 +1253,8 @@ export default function ChatPanel({
                                         {onEnterLive && (
                                             <button
                                                 type="button"
-                                                onClick={() => {
-                                                    if (!hasKey) {
-                                                        triggerAiUpsell('live-voice', null, () => onEnterLive?.());
-                                                    } else {
-                                                        onEnterLive();
-                                                    }
-                                                }}
+                                                onMouseDown={(e) => e.preventDefault()}
+                                                onClick={handleTriggerLiveVoice}
                                                 title="Switch to SkyPilot Live Voice"
                                                 aria-label="Start SkyPilot Live Voice"
                                                 className={`press w-10 h-10 rounded-xl shrink-0 flex items-center justify-center ${
@@ -1242,7 +1266,13 @@ export default function ChatPanel({
                                         )}
                                         <button
                                             type="button"
-                                            onClick={handleSubmitComposer}
+                                            onMouseDown={(e) => e.preventDefault()}
+                                            onClick={() => {
+                                                if (typeof window !== 'undefined' && window.innerWidth < 768) {
+                                                    dismissKeyboard();
+                                                }
+                                                handleSubmitComposer();
+                                            }}
                                             disabled={!input.trim()}
                                             aria-label="Send message"
                                             className="press w-10 h-10 rounded-xl shrink-0 flex items-center justify-center disabled:opacity-40 disabled:cursor-not-allowed"

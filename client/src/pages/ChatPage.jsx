@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useMemo } from 'react';
+import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { useSearchParams, useLocation, useNavigate } from 'react-router-dom';
 import ChatPanel from '../components/ChatPanel.jsx';
 import LiveVoiceStage from '../components/live/LiveVoiceStage.jsx';
@@ -58,12 +58,56 @@ export default function ChatPage() {
     const [contextSite, setContextSite] = useState(routerLocation.state?.site || null);
     const [edgeLocation, setEdgeLocation] = useState(null);
     const [cachedLastLocation] = useState(readCachedLastLocation);
+    const [viewportBox, setViewportBox] = useState(null);
 
     const { location, loading: locLoading, requestLocation } = useGeolocation();
     const { hasProfile, summary: profileSummary } = usePilotProfile();
     const { hasServerOrUserAi, activeEngineLabel, openSettings, openProfile, openAiUpsell } = useAppConfig();
 
     const autoSentQueryRef = useRef(false);
+
+    const dismissMobileKeyboard = useCallback(() => {
+        if (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) {
+            document.activeElement.blur();
+        }
+        if (typeof window !== 'undefined') {
+            window.scrollTo(0, 0);
+        }
+    }, []);
+
+    // Sync fixed full-viewport shell to visualViewport (handles iOS Safari & Android Chrome virtual keyboards cleanly)
+    useEffect(() => {
+        if (typeof window === 'undefined') return undefined;
+        const vv = window.visualViewport;
+        if (!vv) return undefined;
+
+        const syncViewport = () => {
+            const height = Math.round(vv.height);
+            const offsetTop = Math.max(0, Math.round(vv.offsetTop));
+            setViewportBox((prev) =>
+                prev && prev.height === height && prev.offsetTop === offsetTop
+                    ? prev
+                    : { height, offsetTop }
+            );
+        };
+
+        syncViewport();
+        vv.addEventListener('resize', syncViewport);
+        vv.addEventListener('scroll', syncViewport);
+        window.addEventListener('resize', syncViewport);
+        return () => {
+            vv.removeEventListener('resize', syncViewport);
+            vv.removeEventListener('scroll', syncViewport);
+            window.removeEventListener('resize', syncViewport);
+        };
+    }, []);
+
+    // Ensure keyboard never stays stuck open when entering or mounting Live Voice mode
+    useEffect(() => {
+        if (liveMode) {
+            dismissMobileKeyboard();
+        }
+    }, [liveMode, dismissMobileKeyboard]);
 
     // Seed messages if navigated into an already-mounted ChatPage with handoff turns
     useEffect(() => {
@@ -164,6 +208,7 @@ export default function ChatPage() {
     };
 
     const handleEnterLive = () => {
+        dismissMobileKeyboard();
         setLiveMode(true);
         const next = new URLSearchParams(searchParams);
         next.set('mode', 'voice');
@@ -171,6 +216,7 @@ export default function ChatPage() {
     };
 
     const handleExitLive = async () => {
+        dismissMobileKeyboard();
         if (live.isActive) await live.stopSession('switch_to_text');
         setLiveMode(false);
         const next = new URLSearchParams(searchParams);
@@ -179,10 +225,20 @@ export default function ChatPage() {
         setSearchParams(next, { replace: true });
     };
 
+    const isDesktopFinePointer =
+        typeof window !== 'undefined' &&
+        window.matchMedia?.('(pointer: fine)')?.matches &&
+        window.innerWidth >= 768;
+
     return (
         <div
-            className="flex flex-col h-dvh w-full pt-[60px] sm:pt-[78px] overflow-hidden"
-            style={{ background: 'var(--bg-canvas)', color: 'var(--text-primary)' }}
+            className="fixed left-0 right-0 flex flex-col w-full pt-[60px] sm:pt-[78px] overflow-hidden"
+            style={{
+                top: viewportBox ? `${viewportBox.offsetTop}px` : 0,
+                height: viewportBox ? `${viewportBox.height}px` : '100dvh',
+                background: 'var(--bg-canvas)',
+                color: 'var(--text-primary)',
+            }}
         >
             <ChatPanel
                 variant="page"
@@ -210,7 +266,7 @@ export default function ChatPage() {
                 profileSummary={profileSummary}
                 onOpenProfile={openProfile}
                 activeEngineLabel={activeEngineLabel}
-                autoFocus={!liveMode}
+                autoFocus={!liveMode && isDesktopFinePointer}
                 liveMode={liveMode}
                 liveActive={live.isActive}
                 onEnterLive={handleEnterLive}
