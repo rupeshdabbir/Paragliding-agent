@@ -3,7 +3,8 @@ import { useNavigate } from 'react-router-dom';
 import { motion } from 'motion/react';
 import {
     Sparkles, Map as MapIcon, RefreshCw, AlertTriangle, Radio,
-    Star, ArrowRight, ArrowUpRight, Wind, Clock, Compass, Mountain, Mic, LocateFixed, Loader2
+    Star, ArrowRight, ArrowUpRight, Wind, Clock, Compass, Mountain,
+    Volume2, Square, AudioLines, LocateFixed, Loader2
 } from 'lucide-react';
 import TopCommandDock from '../components/TopCommandDock.jsx';
 import SkyPilotLoader from '../components/SkyPilotLoader.jsx';
@@ -105,6 +106,112 @@ function saveMapCenter(coords) {
     } catch {
         // Ignore storage errors
     }
+}
+
+const CARDINAL_SPOKEN = {
+    N: 'north',
+    NNE: 'north-northeast',
+    NE: 'northeast',
+    ENE: 'east-northeast',
+    E: 'east',
+    ESE: 'east-southeast',
+    SE: 'southeast',
+    SSE: 'south-southeast',
+    S: 'south',
+    SSW: 'south-southwest',
+    SW: 'southwest',
+    WSW: 'west-southwest',
+    W: 'west',
+    WNW: 'west-northwest',
+    NW: 'northwest',
+    NNW: 'north-northwest',
+};
+
+function cleanSpokenText(raw) {
+    if (!raw || typeof raw !== 'string') return '';
+    return raw
+        .replace(/[*_`#]+/g, '')
+        .replace(/[·|—–]/g, ', ')
+        .replace(/\bmph\b/gi, 'miles per hour')
+        .replace(/\bG\s*(\d+)/g, 'gusting to $1')
+        .replace(/\s+/g, ' ')
+        .replace(/\s+,/g, ',')
+        .replace(/,+/g, ',')
+        .trim();
+}
+
+function expandWindDirSpoken(dir) {
+    if (!dir || typeof dir !== 'string') return '';
+    const first = dir.trim().split(/[\s,/–-]+/)[0]?.toUpperCase();
+    return CARDINAL_SPOKEN[first] || cleanSpokenText(dir);
+}
+
+function buildDashboardBriefScript({ regionLabel, topPick, briefData, observations }) {
+    const region = cleanSpokenText(regionLabel) || 'your area';
+    const sentences = [];
+
+    if (topPick?.site?.name) {
+        const siteName = cleanSpokenText(topPick.site.name);
+        const ratingSpoken =
+            topPick.rating === 'GO'
+                ? 'a go'
+                : topPick.rating === 'NO_GO'
+                    ? 'a no-go'
+                    : 'marginal';
+
+        let s1 = `Morning flight brief for ${region}. Top pick today is ${siteName}, rated ${ratingSpoken}`;
+        if (topPick.windMph != null) {
+            const wind = Math.round(topPick.windMph);
+            s1 += ` with winds around ${wind} miles per hour`;
+            if (topPick.gustMph != null && Math.round(topPick.gustMph) > wind) {
+                s1 += `, gusting to ${Math.round(topPick.gustMph)}`;
+            }
+            const dirSpoken = expandWindDirSpoken(topPick.windDir);
+            if (dirSpoken) {
+                s1 += ` from the ${dirSpoken}`;
+            }
+        }
+        if (topPick.bestWindow && topPick.bestWindow !== 'Check hourly') {
+            s1 += `, best window ${cleanSpokenText(topPick.bestWindow)}`;
+        }
+        sentences.push(`${s1}.`);
+
+        const detail = cleanSpokenText(topPick.reasoning || topPick.regionHeadline || briefData?.regionHeadline || '');
+        if (detail) {
+            sentences.push(detail.endsWith('.') ? detail : `${detail}.`);
+        }
+    } else if (briefData?.regionHeadline) {
+        const headline = cleanSpokenText(briefData.regionHeadline);
+        sentences.push(`Morning flight brief for ${region}. ${headline.endsWith('.') ? headline : `${headline}.`}`);
+    } else {
+        sentences.push(`Morning flight brief for ${region}. Regional weather conditions are ready to review on your flight desk.`);
+    }
+
+    const obs = topPick?.matchingObs || observations?.[0] || null;
+    if (obs?.stationId) {
+        const spd = Math.round(obs.windSpeedMph ?? 0);
+        let metarSentence = `Nearest airport ${obs.stationId} reports ${spd} miles per hour`;
+        if (obs.windGustMph != null && Math.round(obs.windGustMph) > spd) {
+            metarSentence += ` gusting to ${Math.round(obs.windGustMph)}`;
+        }
+        const obsSummary = cleanSpokenText(obs.summary || '');
+        if (obsSummary) {
+            metarSentence += `, ${obsSummary}`;
+        }
+        sentences.push(`${metarSentence}.`);
+    }
+
+    const combined = sentences.join(' ').replace(/\s+/g, ' ').trim();
+    if (combined.length <= 540) return combined;
+
+    // Trim cleanly at a sentence or word boundary under 550 chars
+    const clipped = combined.slice(0, 536);
+    const lastPeriod = clipped.lastIndexOf('.');
+    if (lastPeriod >= 220) {
+        return clipped.slice(0, lastPeriod + 1).trim();
+    }
+    const lastSpace = clipped.lastIndexOf(' ');
+    return `${(lastSpace > 0 ? clipped.slice(0, lastSpace) : clipped).replace(/[,;:\s]+$/, '')}.`;
 }
 
 function getRatingMeta(rating) {
@@ -212,13 +319,36 @@ export default function DashboardPage({ hideCommandDock = false }) {
     const [loadingMatrix, setLoadingMatrix] = useState(false);
     const [matrixError, setMatrixError] = useState(null);
     const [error, setError] = useState(null);
+    const [ttsState, setTtsState] = useState('idle'); // 'idle' | 'loading' | 'playing'
 
     const abortRef = useRef(null);
     const aiAbortRef = useRef(null);
+    const ttsAbortRef = useRef(null);
+    const ttsAudioRef = useRef(null);
+    const ttsUrlRef = useRef(null);
     const lastStage2Ref = useRef(null);
     const fetchedCoordsRef = useRef(null);
     const hasServerOrUserAiRef = useRef(hasServerOrUserAi);
     hasServerOrUserAiRef.current = hasServerOrUserAi;
+
+    const stopVoiceBrief = useCallback(() => {
+        if (ttsAbortRef.current) {
+            ttsAbortRef.current.abort();
+            ttsAbortRef.current = null;
+        }
+        if (ttsAudioRef.current) {
+            const audio = ttsAudioRef.current;
+            audio.onended = null;
+            audio.onerror = null;
+            try { audio.pause(); } catch { /* ignore */ }
+            ttsAudioRef.current = null;
+        }
+        if (ttsUrlRef.current) {
+            try { URL.revokeObjectURL(ttsUrlRef.current); } catch { /* ignore */ }
+            ttsUrlRef.current = null;
+        }
+        setTtsState('idle');
+    }, []);
 
     // 1. Trigger passive browser GPS (only if already granted!) + fast Edge Geo hint on mount
     useEffect(() => {
@@ -823,9 +953,10 @@ export default function DashboardPage({ hideCommandDock = false }) {
         return () => {
             abortRef.current?.abort();
             aiAbortRef.current?.abort();
+            stopVoiceBrief();
             fetchedCoordsRef.current = null;
         };
-    }, []);
+    }, [stopVoiceBrief]);
 
     // Resolve Hero "Top Pick Today" combining briefData + nearbySites + matrixRows
     const topPick = useMemo(() => {
@@ -915,7 +1046,123 @@ export default function DashboardPage({ hideCommandDock = false }) {
         navigate(`/spot/${encodeURIComponent(id)}${qs}`, { state: { site } });
     }, [navigate]);
 
+    const handlePlayVoiceBrief = useCallback(async () => {
+        if (ttsState === 'loading' || ttsState === 'playing') {
+            stopVoiceBrief();
+            return;
+        }
+        if (!hasServerOrUserAi) {
+            handleOpenAiUpsell(topPick?.site?.name);
+            return;
+        }
+
+        const text = buildDashboardBriefScript({
+            regionLabel,
+            topPick,
+            briefData,
+            observations,
+        });
+
+        let voice = 'Fola';
+        try {
+            voice = localStorage.getItem('skypilot_live_voice') || 'Fola';
+        } catch {
+            // ignore storage errors
+        }
+
+        stopVoiceBrief();
+        const controller = new AbortController();
+        ttsAbortRef.current = controller;
+        setTtsState('loading');
+        trackEvent('dashboard_voice_brief_played', { site: topPick?.site?.name || regionLabel });
+
+        try {
+            const baseAiHeaders = getAIHeaders();
+            let savedGeminiKey = '';
+            try { savedGeminiKey = (localStorage.getItem('geminiApiKey') || '').trim(); } catch { /* ignore */ }
+            const res = await fetch('/api/live/tts-brief', {
+                method: 'POST',
+                signal: controller.signal,
+                headers: {
+                    'Content-Type': 'application/json',
+                    ...baseAiHeaders,
+                    ...(savedGeminiKey && !baseAiHeaders['x-gemini-api-key']
+                        ? { 'x-gemini-api-key': savedGeminiKey }
+                        : {}),
+                },
+                body: JSON.stringify({ text, voice }),
+            });
+
+            if (controller.signal.aborted) return;
+
+            if (res.status === 401) {
+                await res.json().catch(() => ({}));
+                stopVoiceBrief();
+                handleOpenAiUpsell(topPick?.site?.name);
+                return;
+            }
+
+            if (!res.ok) {
+                const errData = await res.json().catch(() => ({}));
+                stopVoiceBrief();
+                if (errData?.needsGeminiKey) {
+                    handleOpenAiUpsell(topPick?.site?.name);
+                    return;
+                }
+                toast.error('Voice brief unavailable', {
+                    description: errData?.error || 'Could not generate spoken brief right now.',
+                });
+                return;
+            }
+
+            const blob = await res.blob();
+            if (controller.signal.aborted) return;
+
+            const blobUrl = URL.createObjectURL(blob);
+            ttsUrlRef.current = blobUrl;
+
+            const audio = new Audio(blobUrl);
+            ttsAudioRef.current = audio;
+            audio.onended = () => {
+                if (ttsAudioRef.current === audio) {
+                    stopVoiceBrief();
+                }
+            };
+            audio.onerror = () => {
+                if (ttsAudioRef.current === audio) {
+                    stopVoiceBrief();
+                    toast.error('Audio playback failed', {
+                        description: 'Unable to play the spoken brief audio.',
+                    });
+                }
+            };
+
+            await audio.play();
+            if (controller.signal.aborted || ttsAudioRef.current !== audio) {
+                try { audio.pause(); } catch { /* ignore */ }
+                return;
+            }
+            setTtsState('playing');
+        } catch (err) {
+            if (err?.name === 'AbortError' || controller.signal.aborted) return;
+            stopVoiceBrief();
+            toast.error('Voice brief unavailable', {
+                description: err?.message || 'Unable to play spoken brief right now.',
+            });
+        }
+    }, [
+        ttsState,
+        stopVoiceBrief,
+        hasServerOrUserAi,
+        handleOpenAiUpsell,
+        regionLabel,
+        topPick,
+        briefData,
+        observations,
+    ]);
+
     const launchVoiceBrief = useCallback(() => {
+        stopVoiceBrief();
         const focusSite = topPick?.site || nearbySites[0] || null;
         const focusSiteId = focusSite ? getCanonicalSiteId(focusSite) : null;
         const windSummary = topPick?.windMph != null
@@ -942,7 +1189,7 @@ export default function DashboardPage({ hideCommandDock = false }) {
                 },
             },
         });
-    }, [navigate, topPick, nearbySites, regionLabel, briefData, observations]);
+    }, [stopVoiceBrief, navigate, topPick, nearbySites, regionLabel, briefData, observations]);
 
     const handleUseMyLocation = useCallback(async () => {
         const res = await requestLocation();
@@ -1002,15 +1249,45 @@ export default function DashboardPage({ hideCommandDock = false }) {
 
                         <button
                             type="button"
-                            onClick={launchVoiceBrief}
-                            onMouseEnter={() => prefetchRoute('/chat')}
-                            onFocus={() => prefetchRoute('/chat')}
-                            className="press px-3.5 py-2 rounded-xl text-xs font-semibold sp-card inline-flex items-center gap-2"
-                            style={{ color: 'var(--text-primary)' }}
+                            onClick={handlePlayVoiceBrief}
+                            disabled={loadingMain && !topPick && !briefData}
+                            aria-pressed={ttsState === 'playing'}
+                            aria-busy={ttsState === 'loading'}
+                            className="press px-3.5 py-2 rounded-xl text-xs font-semibold sp-card inline-flex items-center gap-2 transition-colors"
+                            style={
+                                ttsState === 'playing'
+                                    ? {
+                                        color: 'var(--go)',
+                                        background: 'var(--go-soft)',
+                                        borderColor: 'var(--go-border)',
+                                    }
+                                    : { color: 'var(--text-primary)' }
+                            }
+                            title={
+                                ttsState === 'playing'
+                                    ? 'Stop spoken audio brief'
+                                    : ttsState === 'loading'
+                                        ? 'Cancel preparing brief'
+                                        : 'Listen to a spoken summary of today’s conditions right on this page'
+                            }
                         >
-                            <span className="w-2 h-2 rounded-full live-dot" style={{ background: 'var(--accent)' }} />
-                            <Mic size={13} style={{ color: 'var(--accent)' }} />
-                            <span>Play Voice Brief</span>
+                            {ttsState === 'loading' ? (
+                                <>
+                                    <Loader2 size={13} className="animate-spin" style={{ color: 'var(--accent)' }} />
+                                    <span>Preparing Brief…</span>
+                                </>
+                            ) : ttsState === 'playing' ? (
+                                <>
+                                    <span className="w-2 h-2 rounded-full live-dot" style={{ background: 'var(--go)' }} />
+                                    <Square size={11} fill="currentColor" style={{ color: 'var(--go)' }} />
+                                    <span>Stop Brief</span>
+                                </>
+                            ) : (
+                                <>
+                                    <Volume2 size={13} style={{ color: 'var(--accent)' }} />
+                                    <span>Play Voice Brief</span>
+                                </>
+                            )}
                         </button>
 
                         <button
@@ -1345,8 +1622,8 @@ export default function DashboardPage({ hideCommandDock = false }) {
                                                     className="press px-3 py-2 rounded-xl text-xs font-semibold sp-elevated inline-flex items-center gap-1.5"
                                                     style={{ color: 'var(--text-primary)' }}
                                                 >
-                                                    <Mic size={13} style={{ color: 'var(--accent)' }} />
-                                                    <span>Voice Brief</span>
+                                                    <AudioLines size={14} style={{ color: 'var(--accent)' }} />
+                                                    <span>Ask Pilot Live</span>
                                                 </button>
                                                 <button
                                                     type="button"

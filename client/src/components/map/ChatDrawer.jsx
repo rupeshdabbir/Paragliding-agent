@@ -8,6 +8,12 @@ import { useChat } from '../../hooks/useChat.js';
 import { useGeminiLive } from '../../hooks/useGeminiLive.js';
 import { readCachedLastLocation } from '../../hooks/useGeolocation.js';
 import { useAppConfig } from '../../context/AppConfigContext.jsx';
+import {
+    getStoredLiveEngine,
+    engineToGeminiModel,
+    markVoiceConfigured,
+    stopVoicePreview,
+} from '../../utils/voicePreview.js';
 
 export default function ChatDrawer({
     open,
@@ -53,6 +59,43 @@ export default function ChatDrawer({
         const text = input.trim();
         setInput('');
         await handleSendPrompt(text);
+    };
+
+    const handleEnterLive = (options = {}) => {
+        const { autoStart = true } = options && typeof options === 'object' ? options : {};
+        if (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) {
+            document.activeElement.blur();
+        }
+        if (typeof window !== 'undefined') {
+            window.scrollTo(0, 0);
+        }
+
+        const startCallNow = () => {
+            setLiveMode(true);
+            stopVoicePreview();
+            markVoiceConfigured();
+            if (!live.isActive && live.status !== 'connecting') {
+                live.startSession({
+                    overrideVoice: live.voice,
+                    overrideModel: engineToGeminiModel(getStoredLiveEngine()),
+                });
+            }
+        };
+
+        if (autoStart && !hasServerOrUserAi) {
+            openAiUpsell({
+                feature: 'live-voice',
+                siteName: contextSite?.name || undefined,
+                onConnected: startCallNow,
+            });
+            return;
+        }
+
+        if (autoStart) {
+            startCallNow();
+        } else {
+            setLiveMode(true);
+        }
     };
 
     return (
@@ -134,14 +177,8 @@ export default function ChatDrawer({
                             type="button"
                             className={`live-launch-pill ${live.isActive ? 'is-live' : ''}`}
                             onMouseDown={(e) => e.preventDefault()}
-                            onClick={() => {
-                                if (document.activeElement instanceof HTMLElement) {
-                                    document.activeElement.blur();
-                                }
-                                window.scrollTo(0, 0);
-                                setLiveMode(true);
-                            }}
-                            title="Open SkyPilot Co-Pilot Voice"
+                            onClick={() => handleEnterLive({ autoStart: true })}
+                            title="Start SkyPilot Live Voice Call"
                         >
                             <AudioLines size={12} />
                             <span>Live</span>
@@ -213,7 +250,7 @@ export default function ChatDrawer({
                 autoFocus={open && !liveMode && !isMobile}
                 liveMode={liveMode}
                 liveActive={live.isActive}
-                onEnterLive={() => setLiveMode(true)}
+                onEnterLive={handleEnterLive}
                 liveStageNode={
                     <LiveVoiceStage
                         live={live}

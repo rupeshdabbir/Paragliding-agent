@@ -85,6 +85,11 @@ export const LiveToolRequestSchema = z.object({
     args: z.record(z.string(), z.any()).catch({}).default({}),
 });
 
+export const LiveTtsBriefRequestSchema = z.object({
+    text: z.string().trim().min(5).max(700),
+    voice: z.string().trim().optional(),
+});
+
 const SkillRatingEnum = z
     .string()
     .nullable()

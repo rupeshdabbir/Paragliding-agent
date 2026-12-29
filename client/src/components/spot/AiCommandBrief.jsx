@@ -794,9 +794,10 @@ function AiCommandBrief({
     const navigateToLiveVoice = () => {
         const siteIdentifier = site?.id || site?.name;
         const siteQuery = siteIdentifier ? `&site=${encodeURIComponent(String(siteIdentifier))}` : '';
-        navigate(`/chat?mode=voice${siteQuery}`, {
+        navigate(`/chat?mode=voice&autostart=1${siteQuery}`, {
             state: {
                 site: site || undefined,
+                autoStart: true,
                 returnTo: `${location.pathname}${location.search}`,
                 returnLabel: site?.name || 'Spot Cockpit',
             },

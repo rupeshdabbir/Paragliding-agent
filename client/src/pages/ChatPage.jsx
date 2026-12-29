@@ -11,6 +11,12 @@ import {
 } from '../hooks/useGeolocation.js';
 import { usePilotProfile } from '../hooks/usePilotProfile.js';
 import { useAppConfig } from '../context/AppConfigContext.jsx';
+import {
+    getStoredLiveEngine,
+    engineToGeminiModel,
+    markVoiceConfigured,
+    stopVoicePreview,
+} from '../utils/voicePreview.js';
 
 /**
  * SkyPilot v12 Full-Page AI Co-Pilot Cockpit (`/chat`)
@@ -207,12 +213,41 @@ export default function ChatPage() {
         setShareLocation((v) => !v);
     };
 
-    const handleEnterLive = () => {
+    const startDirectLiveCall = useCallback(() => {
+        stopVoicePreview();
+        markVoiceConfigured();
+        if (!live.isActive && live.status !== 'connecting') {
+            live.startSession({
+                overrideVoice: live.voice,
+                overrideModel: engineToGeminiModel(getStoredLiveEngine()),
+            });
+        }
+    }, [live]);
+
+    const handleEnterLive = (options = {}) => {
+        const { autoStart = false } = options && typeof options === 'object' ? options : {};
         dismissMobileKeyboard();
+        if (autoStart && !hasServerOrUserAi) {
+            openAiUpsell({
+                feature: 'live-voice',
+                siteName: contextSite?.name || briefContextState?.topPickName || undefined,
+                onConnected: () => {
+                    setLiveMode(true);
+                    const next = new URLSearchParams(searchParams);
+                    next.set('mode', 'voice');
+                    setSearchParams(next, { replace: true });
+                    startDirectLiveCall();
+                },
+            });
+            return;
+        }
         setLiveMode(true);
         const next = new URLSearchParams(searchParams);
         next.set('mode', 'voice');
         setSearchParams(next, { replace: true });
+        if (autoStart) {
+            startDirectLiveCall();
+        }
     };
 
     const handleExitLive = async () => {

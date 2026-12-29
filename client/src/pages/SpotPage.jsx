@@ -172,20 +172,26 @@ function computeDistanceMi(lat1, lng1, lat2, lng2) {
 function findInitialHourIndex(hourly, currentIso, requestedDay) {
     if (!Array.isArray(hourly) || hourly.length === 0) return 0;
 
-    if (requestedDay) {
+    const todayPrefix = currentIso && typeof currentIso === 'string'
+        ? currentIso.slice(0, 10)
+        : null;
+
+    // Only jump to noon (12:00 PM) when a future/non-today day was explicitly requested (?day=YYYY-MM-DD)
+    if (requestedDay && requestedDay !== todayPrefix) {
         const noonIdx = hourly.findIndex((h) => h.time?.startsWith(requestedDay) && h.hour === 12);
         if (noonIdx !== -1) return noonIdx;
         const dayIdx = hourly.findIndex((h) => h.time?.startsWith(requestedDay));
         if (dayIdx !== -1) return dayIdx;
     }
 
+    // For today (no ?day= OR ?day=today), always start squarely on site-local "Now"
     if (currentIso && typeof currentIso === 'string') {
         const hourPrefix = currentIso.slice(0, 13); // YYYY-MM-DDTHH
         const exactIdx = hourly.findIndex((h) => h.time?.startsWith(hourPrefix));
         if (exactIdx !== -1) return exactIdx;
     }
 
-    // Default to first noon or daylight hour
+    // Fallback to first noon or hour 0
     const firstNoon = hourly.findIndex((h) => h.hour === 12);
     return firstNoon !== -1 ? firstNoon : 0;
 }
@@ -290,10 +296,50 @@ export default function SpotPage({ hideDock = false }) {
     const verdictAbortRef = useRef(null);
     const cockpitAbortRef = useRef(null);
 
-    // Unified synchronized cockpit timeline state
-    const [selectedHourIndex, setSelectedHourIndex] = useState(0);
+    // Unified synchronized cockpit timeline state (anchored to site-local "Now" on initial load)
+    const [selectedHourIndex, setSelectedHourIndex] = useState(() => (
+        initialCachedForecast?.hourly?.length
+            ? findInitialHourIndex(initialCachedForecast.hourly, initialCachedForecast.current?.time, requestedDay)
+            : 0
+    ));
     const [isPlaying, setIsPlaying] = useState(false);
     const didInitHourRef = useRef(false);
+    const selectedHourTimeRef = useRef(
+        initialCachedForecast?.hourly?.[
+            initialCachedForecast?.hourly?.length
+                ? findInitialHourIndex(initialCachedForecast.hourly, initialCachedForecast.current?.time, requestedDay)
+                : 0
+        ]?.time || null
+    );
+    const lastSiteIdRef = useRef(initialPassedSite?.id || id || null);
+    const lastRequestedDayRef = useRef(requestedDay);
+
+    // Re-anchor timeline cleanly whenever navigating to a different site or external ?day= target
+    useEffect(() => {
+        const nextSiteKey = site?.id || id || null;
+        if (nextSiteKey !== lastSiteIdRef.current) {
+            lastSiteIdRef.current = nextSiteKey;
+            didInitHourRef.current = false;
+            selectedHourTimeRef.current = null;
+        }
+    }, [site?.id, id]);
+
+    useEffect(() => {
+        if (requestedDay === lastRequestedDayRef.current) return;
+        lastRequestedDayRef.current = requestedDay;
+        if (!forecast?.hourly?.length) {
+            didInitHourRef.current = false;
+            selectedHourTimeRef.current = null;
+            return;
+        }
+        // If user didn't already jump into this day via Meteogram day pill, anchor cleanly via findInitialHourIndex
+        if (!requestedDay || !selectedHourTimeRef.current?.startsWith(requestedDay)) {
+            const targetIdx = findInitialHourIndex(forecast.hourly, forecast.current?.time, requestedDay);
+            setSelectedHourIndex(targetIdx);
+            selectedHourTimeRef.current = forecast.hourly[targetIdx]?.time || null;
+            didInitHourRef.current = true;
+        }
+    }, [requestedDay, forecast?.hourly, forecast?.current?.time]);
 
     useEffect(() => () => {
         verdictAbortRef.current?.abort();
@@ -327,6 +373,7 @@ export default function SpotPage({ hideDock = false }) {
         setBetterNearbySite(null);
         setIsPlaying(false);
         didInitHourRef.current = false;
+        selectedHourTimeRef.current = null;
 
         if (cachedEntry?.site) {
             setSite(cachedEntry.site);
@@ -667,13 +714,24 @@ export default function SpotPage({ hideDock = false }) {
             if (data.siteGuide && !siteGuide) setSiteGuide(data.siteGuide);
             setForecastLoading(false);
 
-            const hourly = data.hourly || [];
+            const nextHourly = data.hourly || [];
             if (!didInitHourRef.current) {
-                const initIdx = findInitialHourIndex(hourly, data.current?.time, requestedDay);
+                const initIdx = findInitialHourIndex(nextHourly, data.current?.time, requestedDay);
                 setSelectedHourIndex(initIdx);
+                selectedHourTimeRef.current = nextHourly[initIdx]?.time || null;
                 didInitHourRef.current = true;
             } else {
-                setSelectedHourIndex((prev) => Math.max(0, Math.min(Math.max(0, hourly.length - 1), prev)));
+                // Preserve the exact selected clock hour (ISO time) across weather model switches,
+                // falling back cleanly to site-local "Now" if the new model's horizon doesn't include it.
+                const prevTime = selectedHourTimeRef.current;
+                const matchedIdx = prevTime
+                    ? nextHourly.findIndex((h) => h.time === prevTime || h.time?.slice(0, 13) === prevTime.slice(0, 13))
+                    : -1;
+                const nextIdx = matchedIdx !== -1
+                    ? matchedIdx
+                    : findInitialHourIndex(nextHourly, data.current?.time, null);
+                setSelectedHourIndex(nextIdx);
+                selectedHourTimeRef.current = nextHourly[nextIdx]?.time || null;
             }
 
             // Trigger non-blocking AI verdict right away (hits 0ms localStorage cache if already computed!)
@@ -819,6 +877,11 @@ export default function SpotPage({ hideDock = false }) {
 
     const clampedHourIdx = Math.max(0, Math.min(Math.max(0, hourly.length - 1), selectedHourIndex));
     const selectedHour = hourly[clampedHourIdx] || null;
+    useEffect(() => {
+        if (selectedHour?.time) {
+            selectedHourTimeRef.current = selectedHour.time;
+        }
+    }, [selectedHour?.time]);
     const selectedDate = selectedHour?.time?.slice(0, 10) || todayStr;
     const selectedDay = useMemo(
         () => days.find((d) => d.date === selectedDate) || days[0] || null,

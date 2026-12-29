@@ -783,12 +783,12 @@ export default function ChatPanel({
         }
     };
 
-    const handleTriggerLiveVoice = () => {
+    const handleTriggerLiveVoice = (autoStart = true) => {
         dismissKeyboard();
         if (!hasKey) {
-            triggerAiUpsell('live-voice', null, () => onEnterLive?.());
+            triggerAiUpsell('live-voice', null, () => onEnterLive?.({ autoStart: true }));
         } else {
-            onEnterLive?.();
+            onEnterLive?.({ autoStart });
         }
     };
 
@@ -890,7 +890,7 @@ export default function ChatPanel({
                                     onMouseDown={(e) => e.preventDefault()}
                                     onClick={() => {
                                         dismissKeyboard();
-                                        if (tab.id === 'voice') onEnterLive?.();
+                                        if (tab.id === 'voice') onEnterLive?.({ autoStart: false });
                                         else onExitLive?.();
                                     }}
                                     className="press relative z-10 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[9px] text-xs whitespace-nowrap"
@@ -1097,7 +1097,7 @@ export default function ChatPanel({
                                             type="button"
                                             className="press ai-pill-brand inline-flex items-center gap-2 px-4 py-2.5 rounded-full text-xs font-semibold mb-4 shadow-md"
                                             onMouseDown={(e) => e.preventDefault()}
-                                            onClick={handleTriggerLiveVoice}
+                                            onClick={() => handleTriggerLiveVoice(true)}
                                         >
                                             <AudioLines size={15} />
                                             <span>Talk Live with SkyPilot</span>
@@ -1144,7 +1144,7 @@ export default function ChatPanel({
                                             key={msg.id || i}
                                             message={msg}
                                             onOpenSpot={handleOpenSpot}
-                                            onEnterLive={onEnterLive}
+                                            onEnterLive={onEnterLive ? () => handleTriggerLiveVoice(true) : null}
                                             onRetry={onRetry}
                                             onOpenUpsell={triggerAiUpsell}
                                             hasNoUserAi={hasNoUserAi}
@@ -1254,7 +1254,7 @@ export default function ChatPanel({
                                             <button
                                                 type="button"
                                                 onMouseDown={(e) => e.preventDefault()}
-                                                onClick={handleTriggerLiveVoice}
+                                                onClick={() => handleTriggerLiveVoice(true)}
                                                 title="Switch to SkyPilot Live Voice"
                                                 aria-label="Start SkyPilot Live Voice"
                                                 className={`press w-10 h-10 rounded-xl shrink-0 flex items-center justify-center ${

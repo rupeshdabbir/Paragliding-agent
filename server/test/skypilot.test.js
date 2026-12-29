@@ -101,6 +101,7 @@ import {
   parseRegionalBriefJson,
   parseSiteGuideEnrichmentJson,
   ChatRequestBodySchema,
+  LiveTtsBriefRequestSchema,
   ObservationReportSchema,
   VerticalProfileSchema,
   ModelConsensusSchema,
@@ -1161,6 +1162,37 @@ describe('Express API Route Contracts (live ephemeral server)', () => {
       const defaultVoiceBody = await defaultVoiceRes.json();
       assert.equal(defaultVoiceBody.voice, 'Fola');
       assert.equal(defaultVoiceBody.fallback, true);
+
+      // POST /api/live/tts-brief: schema validation + 400 on empty/too-short/too-long + 401 needsGeminiKey without key
+      assert.equal(LiveTtsBriefRequestSchema.safeParse({ text: 'Mussel Rock is GO at 12 miles per hour.' }).success, true);
+      assert.equal(LiveTtsBriefRequestSchema.safeParse({ text: 'hi' }).success, false);
+      assert.equal(LiveTtsBriefRequestSchema.safeParse({ text: 'x'.repeat(701) }).success, false);
+
+      const ttsEmptyRes = await fetch(`${baseUrl}/api/live/tts-brief`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: '' }),
+      });
+      assert.equal(ttsEmptyRes.status, 400);
+
+      const ttsTooLongRes = await fetch(`${baseUrl}/api/live/tts-brief`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: 'A'.repeat(705) }),
+      });
+      assert.equal(ttsTooLongRes.status, 400);
+
+      const ttsNoKeyRes = await fetch(`${baseUrl}/api/live/tts-brief`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text: 'Good morning pilot. Mussel Rock is GO today with west winds at 12 miles per hour.',
+          voice: 'Fola',
+        }),
+      });
+      assert.equal(ttsNoKeyRes.status, 401);
+      const ttsNoKeyBody = await ttsNoKeyRes.json();
+      assert.equal(ttsNoKeyBody.needsGeminiKey, true);
     } finally {
       if (prevKey !== undefined) process.env.GEMINI_API_KEY = prevKey;
     }

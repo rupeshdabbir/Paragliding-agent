@@ -267,13 +267,23 @@ export default function LiveVoiceStage({
         [hasServerOrUserAi, openAiUpsell, contextSite?.name, briefContext?.topPickName, startSession, voice]
     );
 
-    // Seamless auto-start when launched from Dashboard "Play Voice Brief"
+    // Seamless StrictMode-safe auto-start when launched via ?autostart=1 (Dashboard "Play Voice Brief" / SpotPage "Live Voice")
     useEffect(() => {
-        if (!autoStart || autoStartedRef.current) return;
-        autoStartedRef.current = true;
-        const briefPrompt = buildAutoBriefPrompt(briefContext, contextSite);
-        handleStartBriefing(briefPrompt);
-    }, [autoStart, briefContext, contextSite, handleStartBriefing]);
+        if (!autoStart || autoStartedRef.current || isActive || status === 'connecting') return undefined;
+        const timer = window.setTimeout(() => {
+            if (autoStartedRef.current || isActive || status === 'connecting') return;
+            autoStartedRef.current = true;
+            const hasTargetedContext = Boolean(
+                (briefContext && (briefContext.topPickName || briefContext.headline || briefContext.region))
+                || contextSite?.name
+            );
+            const briefPrompt = hasTargetedContext
+                ? buildAutoBriefPrompt(briefContext, contextSite)
+                : null;
+            handleStartBriefing(briefPrompt);
+        }, 0);
+        return () => window.clearTimeout(timer);
+    }, [autoStart, isActive, status, briefContext, contextSite, handleStartBriefing]);
 
     // Dispatch queued starter / auto-brief prompt as soon as WebRTC voice connects & enters listening
     useEffect(() => {
