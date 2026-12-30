@@ -6,10 +6,51 @@
  * to match root, server, and client `package.json` versions.
  */
 
-export const CURRENT_VERSION = '12.1.0';
+export const CURRENT_VERSION = '12.2.0';
 
 /** @type {import('./types.d.ts').ChangelogRelease[]} */
 export const CHANGELOG = [
+    {
+        version: '12.2.0',
+        codename: 'Ground-Truth Cockpit',
+        date: 'December 2026',
+        badge: 'New Release',
+        headline: 'Unified aviation Wind & Gust instruments, live Community Pilot Feed with 1-tap launch check-ins, and 6 new iconic US Live Launch Hubs.',
+        changes: [
+            {
+                id: 'v12-2-wind-gust-readout',
+                category: 'Flight Instruments',
+                icon: 'wind',
+                title: 'Unified Wind & Gust Readout across Map & Dashboard',
+                description: 'Consistent Steady Wind and Gust Surge aviation instruments with color-coded gust spread and synced Now + Today Daylight Peak figures across Map Quick-Look and Morning Flight Desk.',
+                action: { label: 'Open Flight Desk', to: '/dashboard' },
+            },
+            {
+                id: 'v12-2-pilot-feed',
+                category: 'Community Ground-Truth',
+                icon: 'radio',
+                title: 'Live Community Pilot Feed & 1-Tap Launch Check-Ins',
+                description: 'Post 1-tap launch status (Flyable, Parawaiting, Blown Out), observed wind, and wings-in-air across all 2,366 sites—merged with public Telegram channel bridges and surfaced in Spot Cockpit, Dashboard, and Live Voice.',
+                action: { label: 'Inspect Spot Cockpit', to: '/spot/pgs_37.6718_-122.4932' },
+            },
+            {
+                id: 'v12-2-expanded-hubs',
+                category: 'Local Telemetry',
+                icon: 'compass',
+                title: '6 New Iconic US Live Launch Hubs',
+                description: 'Expanded local webcams, buoys, and ridge sensor hubs beyond Mussel Rock & Fort Funston to Ed Levin/Mission Peak, Torrey Pines (NOAA Buoy 46254), Point of the Mountain, Tiger Mountain, Santa Barbara, and Dunlap.',
+                action: { label: 'Explore Live Map', to: '/' },
+            },
+            {
+                id: 'site-info-dossier',
+                category: 'Site Dossier',
+                icon: 'compass',
+                title: 'Site Intelligence & Launch Dossier (#site)',
+                description: 'Dedicated launch dossier with interactive Esri Topo/Satellite terrain & 360° flyable wind cone, 8-sector wind matrix, radio & XC specs, live webcam previews, sibling launches, hazards, and local pilot beta.',
+                action: { label: 'View Site Dossier', to: '/spot/pgs_37.6727_-122.4937#site' },
+            },
+        ],
+    },
     {
         version: '12.1.0',
         codename: 'Zero-Friction Cockpit & 1-Tap Live',

@@ -1018,10 +1018,85 @@ function pickConsensusHourIndex(times = [], currentTime = null, targetHourIso = 
     return Math.min(13, times.length - 1);
 }
 
+const CONSENSUS_HOURLY_VARS = [
+    'wind_speed_10m',
+    'wind_direction_10m',
+    'wind_gusts_10m',
+    'cloud_cover',
+    'precipitation',
+];
+
+function sleepMs(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function isRetryableUpstreamError(err) {
+    if (!err) return false;
+    const status = Number(err.response?.status || err.status || 0);
+    if (status === 429 || status >= 500) return true;
+    const code = String(err.code || '').toUpperCase();
+    return code === 'ECONNABORTED' || code === 'ETIMEDOUT' || code === 'ECONNRESET' || code === 'ENOTFOUND';
+}
+
 /**
- * 15-minute cached parallel multi-model consensus across HRRR, ECMWF, GFS, and ICON.
- * Fetches lean surface variables (`mph`) with `Promise.allSettled` so single-model
- * outages or out-of-domain models (e.g. HRRR in Europe) degrade gracefully.
+ * Split a single combined Open-Meteo multi-model response (`models=gfs_hrrr,ecmwf_ifs025,gfs_global,icon_seamless`)
+ * into per-model `{ spec, data }` payloads compatible with `computeModelConsensus()`.
+ *
+ * Open-Meteo suffixes hourly keys with `_${openMeteoModel}` (e.g. `wind_speed_10m_gfs_hrrr`).
+ * When a model is out-of-domain (e.g. HRRR in Europe) its suffixed arrays are missing or all-null,
+ * which yields `{ spec, data: null }` without leaking other models' data.
+ *
+ * @param {any} rawData
+ * @param {Array<import('../../shared/types.d.ts').WeatherModelSpec>} [models=CONSENSUS_MODELS]
+ */
+export function splitCombinedConsensusPayload(rawData, models = CONSENSUS_MODELS) {
+    const hourly = rawData?.hourly || {};
+    const times = Array.isArray(hourly.time) ? hourly.time : [];
+    const currentTime = rawData?.current?.time || null;
+
+    if (times.length === 0) {
+        return models.map((spec) => ({ spec, data: null }));
+    }
+
+    const hasAnySuffixedKey = models.some(
+        (spec) => Array.isArray(hourly[`wind_speed_10m_${spec.openMeteoModel}`])
+    );
+
+    return models.map((spec) => {
+        const suffix = `_${spec.openMeteoModel}`;
+        const ws = hasAnySuffixedKey ? hourly[`wind_speed_10m${suffix}`] : hourly.wind_speed_10m;
+        const wg = hasAnySuffixedKey ? hourly[`wind_gusts_10m${suffix}`] : hourly.wind_gusts_10m;
+        const wd = hasAnySuffixedKey ? hourly[`wind_direction_10m${suffix}`] : hourly.wind_direction_10m;
+        const cc = hasAnySuffixedKey ? hourly[`cloud_cover${suffix}`] : hourly.cloud_cover;
+        const pr = hasAnySuffixedKey ? hourly[`precipitation${suffix}`] : hourly.precipitation;
+
+        const hasValidWind = Array.isArray(ws) && ws.some((v) => v !== null && v !== undefined && Number.isFinite(Number(v)));
+        if (!hasValidWind) {
+            return { spec, data: null };
+        }
+
+        return {
+            spec,
+            data: {
+                current: { time: currentTime },
+                hourly: {
+                    time: times,
+                    wind_speed_10m: ws,
+                    wind_gusts_10m: Array.isArray(wg) ? wg : [],
+                    wind_direction_10m: Array.isArray(wd) ? wd : [],
+                    cloud_cover: Array.isArray(cc) ? cc : [],
+                    precipitation: Array.isArray(pr) ? pr : [],
+                },
+            },
+        };
+    });
+}
+
+/**
+ * 15-minute cached multi-model consensus across HRRR, ECMWF, GFS, and ICON.
+ * Fetches ALL 4 models in ONE SINGLE Open-Meteo request (`models=gfs_hrrr,ecmwf_ifs025,gfs_global,icon_seamless`)
+ * to prevent burst 429 rate-limits on shared serverless IPs, with 1 clean retry (650ms backoff, 7s timeout)
+ * and a per-model `Promise.allSettled` fallback only if the combined request fails completely.
  */
 export async function getModelConsensus(
     lat,
@@ -1033,31 +1108,69 @@ export async function getModelConsensus(
     let rawPayloads = consensusCache.get(cacheKey);
 
     if (!rawPayloads) {
-        const settled = await Promise.allSettled(
-            CONSENSUS_MODELS.map(async (spec) => {
+        const combinedModelsParam = CONSENSUS_MODELS.map((m) => m.openMeteoModel).join(',');
+        let combinedData = null;
+
+        // Single batched HTTP call with 1 clean retry on transient 429 / 5xx / timeout
+        for (let attempt = 0; attempt < 2; attempt++) {
+            try {
                 const response = await axios.get('https://api.open-meteo.com/v1/forecast', {
                     params: {
                         latitude: lat,
                         longitude: lon,
-                        hourly: LEAN_MAP_HOURLY_VARS.join(','),
-                        current: LEAN_MAP_CURRENT_VARS.join(','),
+                        hourly: CONSENSUS_HOURLY_VARS.join(','),
+                        current: 'wind_speed_10m',
                         forecast_days: 2,
                         timezone,
                         wind_speed_unit: 'mph',
-                        models: spec.openMeteoModel,
+                        models: combinedModelsParam,
                     },
-                    timeout: 5000,
+                    timeout: 7000,
                 });
-                return { spec, data: response.data };
-            })
-        );
+                combinedData = response.data;
+                break;
+            } catch (err) {
+                if (attempt === 0 && isRetryableUpstreamError(err)) {
+                    await sleepMs(650);
+                    continue;
+                }
+                console.warn('[getModelConsensus] Combined 4-model fetch failed, falling back to per-model calls:', err.message);
+                break;
+            }
+        }
 
-        rawPayloads = CONSENSUS_MODELS.map((spec, idx) => {
-            const item = settled[idx];
-            return item.status === 'fulfilled'
-                ? { spec, data: item.value.data }
-                : { spec, data: null };
-        });
+        if (combinedData) {
+            rawPayloads = splitCombinedConsensusPayload(combinedData, CONSENSUS_MODELS);
+        }
+
+        // Fallback to per-model Promise.allSettled ONLY if the combined call failed completely
+        if (!rawPayloads || !rawPayloads.some((p) => p.data !== null)) {
+            const settled = await Promise.allSettled(
+                CONSENSUS_MODELS.map(async (spec) => {
+                    const response = await axios.get('https://api.open-meteo.com/v1/forecast', {
+                        params: {
+                            latitude: lat,
+                            longitude: lon,
+                            hourly: CONSENSUS_HOURLY_VARS.join(','),
+                            current: 'wind_speed_10m',
+                            forecast_days: 2,
+                            timezone,
+                            wind_speed_unit: 'mph',
+                            models: spec.openMeteoModel,
+                        },
+                        timeout: 6000,
+                    });
+                    return { spec, data: response.data };
+                })
+            );
+
+            rawPayloads = CONSENSUS_MODELS.map((spec, idx) => {
+                const item = settled[idx];
+                return item.status === 'fulfilled'
+                    ? { spec, data: item.value.data }
+                    : { spec, data: null };
+            });
+        }
 
         // Cache only if at least one model succeeded
         if (rawPayloads.some((p) => p.data !== null)) {

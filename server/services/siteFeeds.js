@@ -10,12 +10,14 @@
 import NodeCache from 'node-cache';
 import { getSiteLiveFeedConfig } from '../../shared/siteFeeds.js';
 import { degreesToCardinal } from '../utils/windUtils.js';
+import { getPilotFeedForSite } from './pilotFeed.js';
 
 export const MS_TO_MPH = 2.23694;
 const METERS_TO_FEET = 3.28084;
 const LIVE_FEED_TIMEOUT_MS = 4000;
 
 const NDBC_46026_URL = 'https://www.ndbc.noaa.gov/data/realtime2/46026.txt';
+const NDBC_46254_URL = 'https://www.ndbc.noaa.gov/data/realtime2/46254.txt';
 const SHARP_PARK_JSON_URL = 'https://www.mixdivr.org/wx/weewx/belchertown/json/homepage.json';
 
 const liveSourceCache = new NodeCache({ stdTTL: 300, checkperiod: 60, maxKeys: 100 });
@@ -222,13 +224,13 @@ export function parseBelchertownHomepageJson(json, nowMs = Date.now()) {
     };
 }
 
-async function fetchNdbc46026() {
+async function fetchNdbcStation(url) {
     try {
-        const res = await fetch(NDBC_46026_URL, {
+        const res = await fetch(url, {
             method: 'GET',
             headers: {
                 Accept: 'text/plain',
-                'User-Agent': 'SkyPilot-Paragliding/12.0 (+https://canifly.me)',
+                'User-Agent': 'SkyPilot-Paragliding/12.2 (+https://canifly.me)',
             },
             signal: AbortSignal.timeout(LIVE_FEED_TIMEOUT_MS),
         });
@@ -240,13 +242,21 @@ async function fetchNdbc46026() {
     }
 }
 
+async function fetchNdbc46026() {
+    return fetchNdbcStation(NDBC_46026_URL);
+}
+
+async function fetchNdbc46254() {
+    return fetchNdbcStation(NDBC_46254_URL);
+}
+
 async function fetchSharpPark() {
     try {
         const res = await fetch(SHARP_PARK_JSON_URL, {
             method: 'GET',
             headers: {
                 Accept: 'application/json',
-                'User-Agent': 'SkyPilot-Paragliding/12.0 (+https://canifly.me)',
+                'User-Agent': 'SkyPilot-Paragliding/12.2 (+https://canifly.me)',
             },
             signal: AbortSignal.timeout(LIVE_FEED_TIMEOUT_MS),
         });
@@ -260,6 +270,7 @@ async function fetchSharpPark() {
 
 const LIVE_SOURCE_FETCHERS = {
     'ndbc-46026': fetchNdbc46026,
+    'ndbc-46254': fetchNdbc46254,
     'sharp-park': fetchSharpPark,
 };
 
@@ -288,40 +299,87 @@ export async function fetchLiveSourceReading(sourceId) {
 }
 
 /**
- * Build the full `GET /api/sites/:id/feeds` payload for a catalog site,
- * hydrating any `liveSource` sensors in parallel with graceful degradation.
+ * Build the full `GET /api/sites/:id/feeds` payload for ANY catalog site:
+ * - Always returns `{ available: true, hasCamsOrSensors, pilotFeed, ... }` so EVERY
+ *   launch across all 2,366+ sites has live Pilot Check-Ins (and optional Telegram bridge).
+ * - For sites matched to a registered hub in `shared/siteFeeds.js`, hydrates any
+ *   `liveSource` sensors in parallel with graceful degradation.
  *
  * @param {any} site
  */
 export async function getLiveSiteFeedForSite(site) {
     const config = getSiteLiveFeedConfig(site);
+    const siteId = site?.id || config?.id || 'unknown';
+    const siteName = site?.name || config?.hubName || siteId;
+
+    const pilotFeedPromise = getPilotFeedForSite({
+        siteId,
+        siteName,
+        hubId: config?.id || null,
+        telegramChannel: config?.telegramChannel || null,
+    }).catch(() => ({
+        enabled: true,
+        siteId,
+        siteName,
+        consensusStatus: null,
+        latestReport: null,
+        groundPulse: null,
+        totalReports24h: 0,
+        sources: ['Launch Check-In'],
+        telegramChannel: null,
+        reports: [],
+    }));
+
     if (!config) {
-        return { available: false };
+        const pilotFeed = await pilotFeedPromise;
+        return {
+            available: true,
+            hasCamsOrSensors: false,
+            id: null,
+            hubName: `${siteName} Pilot Feed`,
+            hubUrl: null,
+            hubCredit: null,
+            cams: [],
+            sensors: [],
+            pilotFeed,
+            fetchedAt: new Date().toISOString(),
+        };
     }
 
     const uniqueSources = [...new Set(config.sensors.map((s) => s.liveSource).filter(Boolean))];
     const readingsBySource = new Map();
 
-    if (uniqueSources.length > 0) {
-        const settled = await Promise.allSettled(
-            uniqueSources.map(async (src) => [src, await fetchLiveSourceReading(src)])
-        );
-        for (const item of settled) {
-            if (item.status === 'fulfilled' && Array.isArray(item.value)) {
-                readingsBySource.set(item.value[0], item.value[1]);
-            }
-        }
-    }
+    const [pilotFeed] = await Promise.all([
+        pilotFeedPromise,
+        uniqueSources.length > 0
+            ? Promise.allSettled(
+                uniqueSources.map(async (src) => [src, await fetchLiveSourceReading(src)])
+            ).then((settled) => {
+                for (const item of settled) {
+                    if (item.status === 'fulfilled' && Array.isArray(item.value)) {
+                        readingsBySource.set(item.value[0], item.value[1]);
+                    }
+                }
+            })
+            : Promise.resolve(),
+    ]);
 
     const sensors = config.sensors.map((sensor) => ({
         ...sensor,
         live: sensor.liveSource ? (readingsBySource.get(sensor.liveSource) ?? null) : null,
     }));
 
+    const hasCamsOrSensors = (config.cams?.length || 0) > 0 || sensors.length > 0;
+
     return {
         available: true,
+        hasCamsOrSensors,
         ...config,
         sensors,
+        pilotFeed: {
+            ...(config.pilotFeed || {}),
+            ...pilotFeed,
+        },
         fetchedAt: new Date().toISOString(),
     };
 }

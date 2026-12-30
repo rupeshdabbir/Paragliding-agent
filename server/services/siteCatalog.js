@@ -270,6 +270,65 @@ export function getSiteGuide(siteId) {
 }
 
 /**
+ * Find sibling/nearby catalog launches sharing the same `siteGroup` OR within `maxDistanceKm`
+ * of `(site.lat, site.lng)`, excluding the site itself. Sorted by same-group first, then distance.
+ *
+ * @param {any} site
+ * @param {{ maxCount?: number, maxDistanceKm?: number }} [opts]
+ */
+export function getSiblingSites(site, { maxCount = 6, maxDistanceKm = 5 } = {}) {
+    if (!site || !Number.isFinite(Number(site.lat)) || !Number.isFinite(Number(site.lng))) {
+        return [];
+    }
+
+    const selfId = String(site.id || '').trim();
+    const selfGroup = String(site.siteGroup || '').trim().toLowerCase();
+    const lat = Number(site.lat);
+    const lng = Number(site.lng);
+    const maxDist = Math.max(Number(maxDistanceKm) || 5, 0.5);
+    const limit = Math.max(Number(maxCount) || 6, 1);
+
+    const candidates = [];
+    for (const entry of INDEXED_CATALOG) {
+        const s = entry.site;
+        if (!s || String(s.id) === selfId) continue;
+        if (s.siteTypes?.paragliding === false) continue;
+
+        const sameGroup = Boolean(selfGroup && entry.groupLower && entry.groupLower === selfGroup);
+        const distKm = haversineKm(lat, lng, s.lat, s.lng);
+        if (!sameGroup && distKm > maxDist) continue;
+
+        const idealDirs = CARDINALS.filter((c) => Number(s.windDirections?.[c]) >= 2);
+        const marginalDirs = CARDINALS.filter((c) => Number(s.windDirections?.[c]) === 1);
+        const fallbackArc = idealDirs.length > 0
+            ? idealDirs.join('/')
+            : (marginalDirs.length > 0 ? marginalDirs.join('/') : null);
+
+        candidates.push({
+            sameGroup,
+            distKm,
+            item: {
+                id: s.id,
+                name: s.name,
+                launchName: s.launchName || null,
+                altitude: Number(s.altitude) || 0,
+                windArc: s.windArc || fallbackArc,
+                lat: s.lat,
+                lng: s.lng,
+                distanceKm: Math.round(distKm * 100) / 100,
+            },
+        });
+    }
+
+    candidates.sort((a, b) => {
+        if (a.sameGroup !== b.sameGroup) return a.sameGroup ? -1 : 1;
+        return a.distKm - b.distKm;
+    });
+
+    return candidates.slice(0, limit).map((c) => c.item);
+}
+
+/**
  * Format compact, high-signal local site metadata & safety guide facts for LLM prompts
  * (`aiVerdict.js` and `gemini.js`), strictly capped so prompt tokens stay lean and fast.
  * @param {any} site

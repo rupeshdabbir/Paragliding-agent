@@ -1,8 +1,6 @@
 import { memo, useMemo, useState } from 'react';
 import { motion } from 'motion/react';
-import { ChevronLeft, ChevronRight, Layers, CheckCircle2, AlertTriangle, Compass } from 'lucide-react';
-import SiteGuideCard from '../forecast/SiteGuideCard.jsx';
-import { formatSupportedWindDirections } from '../../../../shared/pilotProfile.js';
+import { ChevronLeft, ChevronRight, Layers, CheckCircle2, AlertTriangle, RefreshCw, Loader2 } from 'lucide-react';
 
 const WG_COLUMN_COUNT = 12;
 
@@ -360,18 +358,19 @@ const EmagramSvg = memo(function EmagramSvg({ vpHour, launchElevFt = 0, isNight 
  * Vertical Profile Cockpit Section:
  * 1) Left: Interactive 9-Level (or 4-Level ECMWF) Windgram with `layoutId` Thermals | Wind toggle
  * 2) Right: Live Emagram Sounding SVG synced to `selectedHourIndex`
- * 3) Below: Multi-Model Consensus Comparison Table + Site Dossier & Hazards (`SiteGuideCard`)
+ * 3) Below: Full-width Multi-Model Consensus Comparison Table
  */
 function VerticalProfile({
     verticalProfile = null,
     hourly = [],
     site = null,
-    siteGuide = null,
     consensus = null,
     selectedHourIndex = 0,
     onSelectHour,
     activeModelId = 'auto',
     onSelectModel,
+    loading = false,
+    onRetryConsensus = null,
 }) {
     const [wgMode, setWgMode] = useState('thermals');
 
@@ -492,9 +491,6 @@ function VerticalProfile({
         const next = Math.max(0, Math.min(hourly.length - 1, selectedHourIndex + delta));
         onSelectHour?.(next);
     };
-
-    const windDirectionsKnown = site?.windDirectionsKnown !== false &&
-        Object.values(site?.windDirections || {}).some((v) => Number(v) >= 1);
 
     return (
         <div className="space-y-4">
@@ -803,10 +799,8 @@ function VerticalProfile({
                 )}
             </section>
 
-            {/* Bottom Row: Multi-Model Consensus Table + Site Dossier & Hazards */}
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 stagger-4">
-                {/* Multi-Model Comparison Table */}
-                <section className="lg:col-span-6 sp-card rounded-2xl p-4 sm:p-5 space-y-3 min-w-0 overflow-hidden" aria-label="Multi-Model Comparison">
+            {/* Bottom Row: Full-Width Multi-Model Consensus Table */}
+            <section className="sp-card rounded-2xl p-4 sm:p-5 space-y-3 min-w-0 overflow-hidden stagger-4" aria-label="Multi-Model Comparison">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex items-center gap-2">
                             <Layers size={15} style={{ color: 'var(--accent)' }} />
@@ -900,58 +894,41 @@ function VerticalProfile({
                                 </table>
                             </div>
                         </>
+                    ) : loading ? (
+                        <div
+                            className="py-6 flex items-center gap-2.5 text-xs"
+                            style={{ color: 'var(--text-secondary)' }}
+                            role="status"
+                            aria-live="polite"
+                        >
+                            <Loader2 size={14} className="animate-spin shrink-0" style={{ color: 'var(--accent)' }} />
+                            <span>Comparing HRRR 3km, ECMWF 9km, GFS 13km &amp; ICON 11km…</span>
+                        </div>
                     ) : (
-                        <div className="py-6 text-xs" style={{ color: 'var(--text-muted)' }}>
-                            Multi-model consensus summary is loading or unavailable for this location.
+                        <div
+                            className="py-5 flex flex-wrap items-center justify-between gap-3 text-xs"
+                            style={{ color: 'var(--text-secondary)' }}
+                        >
+                            <span className="leading-relaxed">
+                                Multi-model consensus temporarily unavailable (upstream weather service busy).
+                            </span>
+                            {typeof onRetryConsensus === 'function' && (
+                                <button
+                                    type="button"
+                                    onClick={onRetryConsensus}
+                                    className="press px-3 py-1.5 rounded-xl text-xs font-semibold sp-elevated inline-flex items-center gap-1.5 shrink-0"
+                                    style={{
+                                        color: 'var(--text-primary)',
+                                        border: '1px solid var(--border-strong)',
+                                    }}
+                                >
+                                    <RefreshCw size={12} style={{ color: 'var(--accent)' }} />
+                                    <span>Retry Models</span>
+                                </button>
+                            )}
                         </div>
                     )}
                 </section>
-
-                {/* Launch Dossier & SiteGuideCard */}
-                <section className="lg:col-span-6 space-y-3" aria-label="Site Guide and Hazards">
-                    <div className="sp-card rounded-2xl p-4 sm:p-5 space-y-2">
-                        <div className="flex items-center justify-between gap-2">
-                            <span className="text-[11px] font-semibold uppercase tracking-wider inline-flex items-center gap-1.5" style={{ color: 'var(--accent)' }}>
-                                <Compass size={12} />
-                                Launch Specifications
-                            </span>
-                            {site?.lat != null && site?.lng != null && (
-                                <span className="text-[11px] font-mono-tab" style={{ color: 'var(--text-muted)' }}>
-                                    {Number(site.lat).toFixed(4)}, {Number(site.lng).toFixed(4)}
-                                </span>
-                            )}
-                        </div>
-                        <h3 className="text-base font-semibold font-display m-0" style={{ color: 'var(--text-primary)' }}>
-                            {site?.name}
-                            {site?.region ? ` · ${site.region}` : ''}
-                        </h3>
-                        <div className="flex flex-wrap gap-2 text-xs font-mono-tab" style={{ color: 'var(--text-secondary)' }}>
-                            {site?.altitude > 0 && (
-                                <span className="px-2 py-0.5 rounded-md sp-elevated">
-                                    Launch {site.altitude.toLocaleString()} ft ASL
-                                </span>
-                            )}
-                            {site?.verticalDropFt > 0 && (
-                                <span className="px-2 py-0.5 rounded-md sp-elevated">
-                                    Drop Δ {site.verticalDropFt.toLocaleString()} ft
-                                </span>
-                            )}
-                            <span className="px-2 py-0.5 rounded-md sp-elevated">
-                                {windDirectionsKnown
-                                    ? `Faces ${formatSupportedWindDirections(site?.windDirections)}`
-                                    : 'Launch aspect unverified'}
-                            </span>
-                        </div>
-                        {site?.description && (
-                            <p className="text-[13px] leading-relaxed m-0 pt-1" style={{ color: 'var(--text-secondary)' }}>
-                                {site.description}
-                            </p>
-                        )}
-                    </div>
-
-                    <SiteGuideCard site={site} siteGuide={siteGuide} />
-                </section>
-            </div>
         </div>
     );
 }

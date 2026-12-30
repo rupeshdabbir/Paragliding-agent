@@ -20,6 +20,7 @@ import {
   normalizeOpenMeteoPayload,
   normalizeVerticalProfilePayload,
   computeModelConsensus,
+  splitCombinedConsensusPayload,
   summarizeWeatherForLlm,
   getWeatherForLlm,
   clearVerticalAndConsensusCachesForTests,
@@ -74,12 +75,16 @@ import {
 } from '../utils/modelHealth.js';
 import { runWithSmartFallback, isProviderBusyError } from '../utils/aiClient.js';
 import { wrapPcm16AsWav, extractInteractionAudio } from '../routes/live.js';
-import { SITE_LIVE_FEEDS, getSiteLiveFeedConfig } from '../../shared/siteFeeds.js';
+import { SITE_LIVE_FEEDS, getSiteLiveFeedConfig, getSiteFeedConfig } from '../../shared/siteFeeds.js';
 import {
   parseNdbcRealtimeText,
   parseBelchertownHomepageJson,
   clearSiteFeedsCacheForTests,
 } from '../services/siteFeeds.js';
+import {
+  parseTelegramPreviewHtml,
+  clearPilotFeedForTests,
+} from '../services/pilotFeed.js';
 import {
   parseCoordinates,
   parseBoundedNumber,
@@ -107,6 +112,7 @@ import {
   parseSiteGuideEnrichmentJson,
   ChatRequestBodySchema,
   LiveTtsBriefRequestSchema,
+  PilotReportCreateSchema,
   ObservationReportSchema,
   VerticalProfileSchema,
   ModelConsensusSchema,
@@ -1243,6 +1249,19 @@ describe('Express API Route Contracts (live ephemeral server)', () => {
     const slugBody = await slugRes.json();
     assert.equal(slugBody.site.name, 'Fort Funston');
     assert.equal(slugBody.site.id, 'fort-funston');
+    assert.ok(Array.isArray(slugBody.siblingSites));
+
+    // Mussel Rock · Dumps returns siblingSites[] with fellow Mussel Rock launches (e.g. Jungle / Lemmings) and excludes self
+    const dumpsRes = await fetch(`${baseUrl}/api/sites/pgs_37.6727_-122.4937`);
+    assert.equal(dumpsRes.status, 200);
+    const dumpsBody = await dumpsRes.json();
+    assert.equal(dumpsBody.site.id, 'pgs_37.6727_-122.4937');
+    assert.ok(Array.isArray(dumpsBody.siblingSites) && dumpsBody.siblingSites.length >= 2, 'Expected Mussel Rock siblingSites[]');
+    assert.ok(dumpsBody.siblingSites.every((s) => s.id !== 'pgs_37.6727_-122.4937'), 'siblingSites must exclude self');
+    assert.ok(
+      dumpsBody.siblingSites.some((s) => /jungle|lemmings|tomcat|perch/i.test(`${s.name} ${s.launchName || ''}`)),
+      'Expected Mussel Rock sibling launch in siblingSites[]'
+    );
 
     // Missing site returns clean 404 JSON
     const missingRes = await fetch(`${baseUrl}/api/sites/does-not-exist-999999`);
@@ -1251,12 +1270,16 @@ describe('Express API Route Contracts (live ephemeral server)', () => {
     assert.equal(missingBody.error, 'Site not found');
   });
 
-  it('GET /api/sites/:id/feeds hydrates Mussel Rock live cams/sensors, returns available:false for uncovered sites, and 404 for unknown IDs', async () => {
+  it('GET /api/sites/:id/feeds hydrates Mussel Rock & Ed Levin hubs, always enables pilotFeed for uncovered sites, and returns 404 for unknown IDs', async () => {
     clearSiteFeedsCacheForTests();
+    clearPilotFeedForTests();
     const musselTomcat = searchCatalogSites('Mussel Rock Tomcat', { limit: 1 }).results[0];
     const edLevin600 = searchCatalogSites('Ed Levin 600', { limit: 1 }).results[0];
+    const uncoveredSite = searchCatalogSites('Interlaken', { limit: 1 }).results[0]
+      || searchCatalogSites('Marshall', { limit: 1 }).results[0];
     assert.ok(musselTomcat?.id);
     assert.ok(edLevin600?.id);
+    assert.ok(uncoveredSite?.id);
 
     const originalFetch = globalThis.fetch;
     try {
@@ -1295,12 +1318,14 @@ describe('Express API Route Contracts (live ephemeral server)', () => {
       assert.equal(mrRes.status, 200);
       const mrBody = await mrRes.json();
       assert.equal(mrBody.available, true);
+      assert.equal(mrBody.hasCamsOrSensors, true);
       assert.equal(mrBody.id, 'mussel-rock');
       assert.equal(mrBody.hubCredit, 'musselrock.app');
       assert.equal(mrBody.cams.length, 4);
       assert.equal(mrBody.sensors.length, 6);
+      assert.equal(mrBody.pilotFeed?.enabled, true);
       assert.equal(mrBody.pilotFeed?.provider, 'telegram');
-      assert.equal(mrBody.pilotFeed?.status, 'coming_soon');
+      assert.equal(mrBody.pilotFeed?.status, 'live');
 
       const buoy = mrBody.sensors.find((s) => s.id === 'ndbc-46026');
       assert.equal(buoy?.live?.windSpeedMph, 20); // round(9.0 * 2.23694)
@@ -1313,11 +1338,21 @@ describe('Express API Route Contracts (live ephemeral server)', () => {
       assert.equal(sharp?.live?.windGustMph, 13);
       assert.equal(sharp?.live?.windDirCardinal, 'NW');
 
-      // Site without custom live feeds returns clean `{ available: false }`
+      // Ed Levin 600 resolves to the new v12.2 Ed Levin & Mission Peak Hub
       const edRes = await fetch(`${baseUrl}/api/sites/${encodeURIComponent(edLevin600.id)}/feeds`);
       assert.equal(edRes.status, 200);
       const edBody = await edRes.json();
-      assert.equal(edBody.available, false);
+      assert.equal(edBody.available, true);
+      assert.equal(edBody.hasCamsOrSensors, true);
+      assert.equal(edBody.id, 'ed-levin');
+
+      // Uncovered launch still gets available:true + pilotFeed (with hasCamsOrSensors:false)
+      const uncovRes = await fetch(`${baseUrl}/api/sites/${encodeURIComponent(uncoveredSite.id)}/feeds`);
+      assert.equal(uncovRes.status, 200);
+      const uncovBody = await uncovRes.json();
+      assert.equal(uncovBody.available, true);
+      assert.equal(uncovBody.hasCamsOrSensors, false);
+      assert.equal(uncovBody.pilotFeed?.enabled, true);
 
       // Unknown site ID returns 404
       const missingRes = await fetch(`${baseUrl}/api/sites/does-not-exist-999999/feeds`);
@@ -1325,6 +1360,115 @@ describe('Express API Route Contracts (live ephemeral server)', () => {
     } finally {
       globalThis.fetch = originalFetch;
       clearSiteFeedsCacheForTests();
+      clearPilotFeedForTests();
+    }
+  });
+
+  it('POST/GET /api/pilot-feed/:siteId and GET /api/pilot-feed?siteIds=... validate, sanitize, and aggregate community check-ins', async () => {
+    clearPilotFeedForTests();
+    try {
+      // Schema unit assertions
+      assert.equal(PilotReportCreateSchema.safeParse({
+        siteId: 'fort-funston',
+        status: 'FLYABLE',
+        windMph: 14,
+        windDir: 'W',
+        wingsInAir: 5,
+        note: 'Smooth laminar ridge lift on main ramp',
+      }).success, true);
+      assert.equal(PilotReportCreateSchema.safeParse({
+        siteId: 'fort-funston',
+        status: 'INVALID_STATUS',
+        note: 'Bad status',
+      }).success, false);
+      assert.equal(PilotReportCreateSchema.safeParse({
+        siteId: 'fort-funston',
+        status: 'INFO',
+        note: 'x',
+      }).success, false);
+
+      // Reject malformed check-in with 400
+      const badPost = await fetch(`${baseUrl}/api/pilot-feed/fort-funston`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: 'FLYABLE', note: 'a' }),
+      });
+      assert.equal(badPost.status, 400);
+
+      // Reject GET /api/pilot-feed without siteIds or lat/lng
+      const badRegional = await fetch(`${baseUrl}/api/pilot-feed`);
+      assert.equal(badRegional.status, 400);
+
+      // Post valid check-in (with HTML tags to verify plain-text sanitization)
+      const postRes = await fetch(`${baseUrl}/api/pilot-feed/fort-funston`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          status: 'FLYABLE',
+          pilotName: '<b>Alex P3</b>',
+          windMph: 14,
+          windDir: 'w',
+          wingsInAir: 5,
+          note: '<script>alert(1)</script>Smooth west cycles on main ramp!',
+        }),
+      });
+      assert.equal(postRes.status, 201);
+      const postBody = await postRes.json();
+      assert.equal(postBody.ok, true);
+      assert.equal(postBody.report.status, 'FLYABLE');
+      assert.equal(postBody.report.pilotName, 'Alex P3');
+      assert.equal(postBody.report.windDir, 'W');
+      assert.equal(postBody.report.wingsInAir, 5);
+      assert.ok(!postBody.report.note.includes('<script>'));
+      assert.equal(postBody.pilotFeed.consensusStatus, 'FLYABLE');
+      assert.equal(postBody.pilotFeed.totalReports24h, 1);
+      assert.ok(postBody.pilotFeed.groundPulse?.includes('Flyable · 14 mph W · 5 wings up'));
+
+      // GET /api/pilot-feed/:siteId reflects the live check-in
+      const siteGet = await fetch(`${baseUrl}/api/pilot-feed/fort-funston`);
+      assert.equal(siteGet.status, 200);
+      const siteBody = await siteGet.json();
+      assert.equal(siteBody.totalReports24h, 1);
+      assert.equal(siteBody.latestReport?.pilotName, 'Alex P3');
+
+      // GET /api/pilot-feed?siteIds=... batches regional reports for Dashboard
+      const regRes = await fetch(`${baseUrl}/api/pilot-feed?siteIds=fort-funston,nonexistent-id`);
+      assert.equal(regRes.status, 200);
+      const regBody = await regRes.json();
+      assert.equal(regBody.totalReports24h, 1);
+      assert.equal(regBody.latestReport?.siteId, 'fort-funston');
+      assert.equal(regBody.bySiteId['fort-funston']?.consensusStatus, 'FLYABLE');
+      assert.equal(regBody.bySiteId['nonexistent-id']?.totalReports24h, 0);
+
+      // Clustered sub-launch check-in (Mussel Rock · Jungle) is surfaced by BOTH lat/lng radius AND sibling-hub siteIds
+      const jungle = searchCatalogSites('Mussel Rock Jungle', { limit: 1 }).results[0];
+      const dumps = searchCatalogSites('Mussel Rock Dumps', { limit: 1 }).results[0];
+      assert.ok(jungle?.id && dumps?.id);
+      const junglePost = await fetch(`${baseUrl}/api/pilot-feed/${encodeURIComponent(jungle.id)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          status: 'FLYABLE',
+          pilotName: 'Bluff Pilot',
+          windMph: 13,
+          windDir: 'WNW',
+          wingsInAir: 4,
+          note: 'Laminar ridge lift at Jungle!',
+        }),
+      });
+      assert.equal(junglePost.status, 201);
+
+      const radiusRes = await fetch(`${baseUrl}/api/pilot-feed?lat=37.7749&lng=-122.4194&distance=50`);
+      assert.equal(radiusRes.status, 200);
+      const radiusBody = await radiusRes.json();
+      assert.ok(radiusBody.reports.some((r) => r.siteId === jungle.id), 'Expected Jungle check-in in lat/lng regional feed');
+
+      const siblingRes = await fetch(`${baseUrl}/api/pilot-feed?siteIds=${encodeURIComponent(dumps.id)}`);
+      assert.equal(siblingRes.status, 200);
+      const siblingBody = await siblingRes.json();
+      assert.ok(siblingBody.reports.some((r) => r.siteId === jungle.id), 'Expected Jungle check-in via sibling mussel-rock hub');
+    } finally {
+      clearPilotFeedForTests();
     }
   });
 
@@ -2036,15 +2180,74 @@ describe('SkyPilot v12 Shared Weather Models, METAR Observations, Vertical Profi
     assert.ok(splitConsensus.gustSpreadMph >= 14);
     assert.ok(splitConsensus.warning?.includes('Gust spread'));
 
+    // Single-request combined Open-Meteo multi-model payload parser (all 4 models in US + partial null HRRR in Europe)
+    const combinedUs = {
+      current: { time: '2026-12-30T13:00' },
+      hourly: {
+        time: ['2026-12-30T12:00', '2026-12-30T13:00'],
+        wind_speed_10m_gfs_hrrr: [12, 14],
+        wind_gusts_10m_gfs_hrrr: [15, 18],
+        wind_direction_10m_gfs_hrrr: [270, 275],
+        cloud_cover_gfs_hrrr: [10, 15],
+        precipitation_gfs_hrrr: [0, 0],
+        wind_speed_10m_ecmwf_ifs025: [11, 13],
+        wind_gusts_10m_ecmwf_ifs025: [14, 17],
+        wind_direction_10m_ecmwf_ifs025: [275, 280],
+        cloud_cover_ecmwf_ifs025: [20, 20],
+        precipitation_ecmwf_ifs025: [0, 0],
+        wind_speed_10m_gfs_global: [13, 15],
+        wind_gusts_10m_gfs_global: [16, 19],
+        wind_direction_10m_gfs_global: [268, 272],
+        cloud_cover_gfs_global: [25, 25],
+        precipitation_gfs_global: [0, 0],
+        wind_speed_10m_icon_seamless: [12, 13],
+        wind_gusts_10m_icon_seamless: [15, 16],
+        wind_direction_10m_icon_seamless: [272, 276],
+        cloud_cover_icon_seamless: [15, 18],
+        precipitation_icon_seamless: [0, 0],
+      },
+    };
+    const splitUs = splitCombinedConsensusPayload(combinedUs, CONSENSUS_MODELS);
+    assert.equal(splitUs.length, 4);
+    assert.ok(splitUs.every((entry) => entry.data !== null));
+    assert.equal(splitUs.find((e) => e.spec.id === 'hrrr')?.data?.hourly.wind_speed_10m[1], 14);
+    assert.equal(splitUs.find((e) => e.spec.id === 'ecmwf')?.data?.hourly.wind_gusts_10m[1], 17);
+    assert.equal(splitUs.find((e) => e.spec.id === 'gfs')?.data?.hourly.wind_direction_10m[1], 272);
+    assert.equal(splitUs.find((e) => e.spec.id === 'icon')?.data?.hourly.cloud_cover[1], 18);
+
+    // Europe: HRRR returns all-nulls while ECMWF/GFS/ICON return real values (must NOT leak other models into HRRR)
+    const combinedEu = {
+      current: { time: '2026-12-30T13:00' },
+      hourly: {
+        ...combinedUs.hourly,
+        wind_speed_10m_gfs_hrrr: [null, null],
+        wind_gusts_10m_gfs_hrrr: [null, null],
+        wind_direction_10m_gfs_hrrr: [null, null],
+      },
+    };
+    const splitEu = splitCombinedConsensusPayload(combinedEu, CONSENSUS_MODELS);
+    assert.equal(splitEu.find((e) => e.spec.id === 'hrrr')?.data, null);
+    assert.equal(splitEu.filter((e) => e.data !== null).length, 3);
+
     // Slugify and getSiteById unit assertions
     assert.equal(slugifySiteId('Interlaken - Beatenberg (Amisbühl)'), 'interlaken-beatenberg-amisbuhl');
     assert.equal(getSiteById('fort-funston')?.name, 'Fort Funston');
     assert.equal(getSiteById('nonexistent-site-id'), null);
   });
 
-  it('matches all 6 Mussel Rock launches, The Stables, and Fort Funston in shared/siteFeeds.js and parses NDBC/Belchertown telemetry', () => {
-    assert.ok(SITE_LIVE_FEEDS['mussel-rock']);
-    assert.ok(SITE_LIVE_FEEDS['fort-funston']);
+  it('matches all 8 US Live Launch Hubs in shared/siteFeeds.js and parses NDBC/Belchertown/Telegram telemetry', () => {
+    for (const hubId of [
+      'mussel-rock',
+      'fort-funston',
+      'ed-levin',
+      'torrey-pines',
+      'point-of-the-mountain',
+      'tiger-mountain',
+      'santa-barbara',
+      'dunlap',
+    ]) {
+      assert.ok(SITE_LIVE_FEEDS[hubId], `Expected hub ${hubId} in SITE_LIVE_FEEDS`);
+    }
 
     // All 6 Mussel Rock sub-launches in the local catalog must resolve to mussel-rock
     const mrSites = searchCatalogSites('Mussel Rock', { limit: 12 }).results.filter(
@@ -2058,7 +2261,7 @@ describe('SkyPilot v12 Shared Weather Models, METAR Observations, Vertical Profi
       assert.equal(cfg?.sensors.length, 6);
     }
 
-    // The Stables matches mussel-rock; Fort Funston matches fort-funston; Ed Levin has no live feed
+    // The Stables -> mussel-rock, Fort Funston -> fort-funston, Ed Levin -> ed-levin, Torrey Pines -> torrey-pines
     const stables = searchCatalogSites('The Stables', { limit: 3 }).results.find((s) => /stables/i.test(s.name));
     assert.equal(getSiteLiveFeedConfig(stables)?.id, 'mussel-rock');
 
@@ -2067,7 +2270,53 @@ describe('SkyPilot v12 Shared Weather Models, METAR Observations, Vertical Profi
     assert.equal(getSiteLiveFeedConfig(ff)?.cams.length, 3);
 
     const edLevin = searchCatalogSites('Ed Levin 600', { limit: 1 }).results[0];
-    assert.equal(getSiteLiveFeedConfig(edLevin), null);
+    assert.equal(getSiteFeedConfig(edLevin)?.id, 'ed-levin');
+    assert.equal(getSiteFeedConfig({ name: 'Torrey Pines Gliderport' })?.id, 'torrey-pines');
+    assert.equal(getSiteFeedConfig({ name: 'Point of the Mountain South Side' })?.id, 'point-of-the-mountain');
+    assert.equal(getSiteFeedConfig({ name: 'Poo Poo Point (Tiger Mountain)' })?.id, 'tiger-mountain');
+    assert.equal(getSiteFeedConfig({ name: 'Elings Park' })?.id, 'santa-barbara');
+    assert.equal(getSiteFeedConfig({ name: 'Dunlap Launch' })?.id, 'dunlap');
+    assert.equal(getSiteLiveFeedConfig({ name: 'Unmapped Remote Alps Launch', lat: 46.5, lng: 8.1 }), null);
+
+    // Telegram public /s/ HTML preview parser: strips HTML, infers status + wind + wings, drops >24h old posts
+    const tgNowMs = Date.UTC(2026, 11, 30, 18, 0, 0);
+    const tgHtml = `
+      <div class="tgme_widget_message_wrap js-widget_message_wrap">
+        <div class="tgme_widget_message" data-post="musselrock_flying/101">
+          <a class="tgme_widget_message_owner_name"><span dir="auto">Mussel Rock Pilots</span></a>
+          <div class="tgme_widget_message_text">Smooth <b>13 mph W</b> right now, 6 wings up soaring the bluff!</div>
+          <time datetime="2026-12-30T17:42:00+00:00"></time>
+        </div>
+      </div>
+      <div class="tgme_widget_message_wrap js-widget_message_wrap">
+        <div class="tgme_widget_message" data-post="musselrock_flying/100">
+          <a class="tgme_widget_message_owner_name"><span dir="auto">Mussel Rock Pilots</span></a>
+          <div class="tgme_widget_message_text">Blown out at 28 mph NW, stay grounded.</div>
+          <time datetime="2026-12-30T16:00:00+00:00"></time>
+        </div>
+      </div>
+      <div class="tgme_widget_message_wrap js-widget_message_wrap">
+        <div class="tgme_widget_message" data-post="musselrock_flying/90">
+          <div class="tgme_widget_message_text">Old post from 3 days ago</div>
+          <time datetime="2026-12-27T10:00:00+00:00"></time>
+        </div>
+      </div>
+    `;
+    const tgReports = parseTelegramPreviewHtml(tgHtml, {
+      channelUsername: 'musselrock_flying',
+      siteId: 'pgs_37.6718_-122.4932',
+      siteName: 'Mussel Rock',
+      nowMs: tgNowMs,
+    });
+    assert.equal(tgReports.length, 2);
+    assert.equal(tgReports[0].status, 'FLYABLE');
+    assert.equal(tgReports[0].windMph, 13);
+    assert.equal(tgReports[0].windDir, 'W');
+    assert.equal(tgReports[0].wingsInAir, 6);
+    assert.equal(tgReports[0].ageMinutes, 18);
+    assert.equal(tgReports[0].source, 'telegram');
+    assert.equal(tgReports[1].status, 'BLOWN_OUT');
+    assert.equal(tgReports[1].windMph, 28);
 
     // NDBC realtime2 parser: skips MM rows, converts m/s * 2.23694 -> mph, computes ageMinutes
     const nowMs = Date.UTC(2026, 11, 28, 8, 0, 0);

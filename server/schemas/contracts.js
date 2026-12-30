@@ -90,6 +90,17 @@ export const LiveTtsBriefRequestSchema = z.object({
     voice: z.string().trim().optional(),
 });
 
+export const PilotReportCreateSchema = z.object({
+    siteId: z.string().trim().min(1).max(120),
+    siteName: z.string().trim().min(1).max(160).optional(),
+    status: z.enum(['FLYABLE', 'PARAWAITING', 'BLOWN_OUT', 'INFO']),
+    pilotName: z.string().trim().max(40).optional(),
+    windMph: z.coerce.number().min(0).max(100).optional(),
+    windDir: z.string().trim().max(6).optional(),
+    wingsInAir: z.coerce.number().int().min(0).max(100).optional(),
+    note: z.string().trim().min(2).max(280),
+});
+
 const SkillRatingEnum = z
     .string()
     .nullable()

@@ -8,6 +8,7 @@ import {
 import { formatSupportedWindDirections } from '../../../../shared/pilotProfile.js';
 import { toast } from '../UpdateToast.jsx';
 import SkyPilotLoader from '../SkyPilotLoader.jsx';
+import WindGustReadout from '../WindGustReadout.jsx';
 import { getCanonicalSiteId, normalizeForecastDay } from './MapHelpers.jsx';
 import { prefetchRoute } from '../../utils/routePrefetch.js';
 import { cachedFetchJson } from '../../utils/fastCache.js';
@@ -118,8 +119,6 @@ function QuickLookCardBody({
         const dirScore = dirKnown && windDir && windDir !== '—'
             ? Number(site.windDirections?.[windDir] ?? 0)
             : null;
-        const avgSpd = normDay?.avgWindMph != null ? Math.round(normDay.avgWindMph) : null;
-        const maxGst = normDay?.maxGustMph != null ? Math.round(normDay.maxGustMph) : null;
 
         const parts = [];
         if (dirScore === 0 && windDir && windDir !== '—') {
@@ -139,11 +138,8 @@ function QuickLookCardBody({
 
         if (normDay?.bestWindow) {
             parts.push(`Peak ${normDay.bestWindow}`);
-        }
-        if (avgSpd != null && maxGst != null) {
-            parts.push(`Daylight avg ${avgSpd} G ${maxGst} mph`);
-        } else if (avgSpd != null) {
-            parts.push(`Daylight avg ${avgSpd} mph`);
+        } else if (normDay && normDay.totalDaylightHours > 0) {
+            parts.push(`${normDay.goHours}/${normDay.totalDaylightHours}h flyable daylight`);
         }
 
         if (parts.length > 0) {
@@ -151,6 +147,8 @@ function QuickLookCardBody({
         }
         return { isAi: false, text: 'Syncing hourly winds, aspect alignment, and cloudbase…' };
     }, [activeDay, normDay, activeDayOffset, forecast, site.windDirections, site.windDirectionsKnown, supportedDirs, windDir, windMph, gustMph]);
+
+    const isNowSlot = activeDayOffset === 0 && (timeSlot?.id === 'now' || !timeSlot);
 
     const lclText = activeDay?.soaring?.avgCloudbaseAglFt
         ? `${(activeDay.soaring.avgCloudbaseAglFt / 1000).toFixed(1)}k ft`
@@ -296,87 +294,80 @@ function QuickLookCardBody({
                 </div>
             </div>
 
-            {/* Hairline-Divided Precision Telemetry Strip (Zero Nested Bubbles) */}
+            {/* Unified Wind & Gust Surge Tiles (100% synced with Map Pin) */}
+            <WindGustReadout
+                variant="tiles"
+                windMph={windMph}
+                gustMph={gustMph}
+                windDir={windDir === '—' ? '' : windDir}
+                windDeg={windDeg}
+                timeLabel={isNowSlot ? 'now' : 'est'}
+            />
+
+            {/* Clean 3-Column Secondary Bar: Window | Base | Day Peak */}
             <div
-                className="py-3 border-y flex items-center gap-3"
-                style={{ borderColor: 'var(--border-hairline)' }}
+                className="grid grid-cols-3 rounded-xl py-2.5 text-center sp-elevated"
             >
-                {/* Primary Left Metric: Wind Speed + Gust + Heading */}
-                <div className="min-w-0 pr-1">
-                    <div className="flex items-baseline gap-1.5 font-mono-tab whitespace-nowrap">
-                        <span
-                            className="text-[26px] font-bold leading-none tracking-tight"
-                            style={{ color: 'var(--text-primary)' }}
-                        >
-                            {windMph != null ? Math.round(windMph) : '—'}
-                        </span>
-                        {windMph != null && (
-                            <span
-                                className="text-xs font-medium"
-                                style={{ color: 'var(--text-secondary)' }}
-                            >
-                                {gustMph != null && Math.round(gustMph) > Math.round(windMph) + 1
-                                    ? `G ${Math.round(gustMph)} mph`
-                                    : 'mph'}
-                            </span>
-                        )}
+                <div className="px-2 min-w-0">
+                    <div
+                        className="text-[10px] uppercase tracking-wider font-medium"
+                        style={{ color: 'var(--text-muted)' }}
+                    >
+                        Window
                     </div>
                     <div
-                        className="text-xs font-mono-tab font-medium mt-1"
-                        style={{ color: 'var(--accent)' }}
+                        className="text-xs font-semibold font-mono-tab mt-0.5 truncate"
+                        style={{
+                            color: normDay?.bestWindow
+                                ? 'var(--go)'
+                                : loadingForecast && !normDay
+                                    ? 'var(--text-secondary)'
+                                    : 'var(--marg)',
+                        }}
                     >
-                        {windDir}{windDeg != null ? ` ${Math.round(windDeg)}°` : ''}
+                        {loadingForecast && !normDay
+                            ? '…'
+                            : normDay?.bestWindow || 'None'}
                     </div>
                 </div>
 
-                {/* Right Quiet Columns Separated by 1px Vertical Hairlines */}
-                <div className="flex-1 grid grid-cols-2 min-w-0">
+                <div
+                    className="px-2 min-w-0 border-l"
+                    style={{ borderColor: 'var(--border-hairline)' }}
+                >
                     <div
-                        className="pl-3 pr-2 border-l min-w-0"
-                        style={{ borderColor: 'var(--border-hairline)' }}
+                        className="text-[10px] uppercase tracking-wider font-medium"
+                        style={{ color: 'var(--text-muted)' }}
                     >
-                        <div
-                            className="text-[10px] uppercase tracking-wider font-medium"
-                            style={{ color: 'var(--text-muted)' }}
-                        >
-                            Window
-                        </div>
-                        <div
-                            className="text-xs font-semibold font-mono-tab mt-0.5 truncate"
-                            style={{ color: effectiveRating === 'GO' ? 'var(--go)' : 'var(--text-primary)' }}
-                        >
-                            {loadingForecast && !normDay
-                                ? '…'
-                                : normDay?.bestWindow || (effectiveRating === 'NO_GO' ? 'None' : 'Check')}
-                        </div>
-                        <div className="text-[11px] font-mono-tab truncate mt-0.5" style={{ color: 'var(--text-muted)' }}>
-                            {normDay
-                                ? `${normDay.goHours}/${normDay.totalDaylightHours}h GO`
-                                : timeSlot?.label || 'Live'}
-                        </div>
+                        Base
                     </div>
-
                     <div
-                        className="pl-3 border-l min-w-0"
-                        style={{ borderColor: 'var(--border-hairline)' }}
+                        className="text-xs font-semibold font-mono-tab mt-0.5 truncate"
+                        style={{ color: 'var(--text-primary)' }}
                     >
-                        <div
-                            className="text-[10px] uppercase tracking-wider font-medium"
-                            style={{ color: 'var(--text-muted)' }}
-                        >
-                            Base
-                        </div>
-                        <div
-                            className="text-xs font-semibold font-mono-tab mt-0.5 truncate"
-                            style={{ color: 'var(--text-primary)' }}
-                        >
-                            {loadingForecast && !activeDay ? '…' : lclText}
-                        </div>
-                        <div className="text-[11px] truncate mt-0.5" style={{ color: 'var(--text-muted)' }}>
-                            {activeDay?.soaring?.thermalLevel
-                                ? activeDay.soaring.thermalLevel.toLowerCase()
-                                : 'soaring'}
-                        </div>
+                        {loadingForecast && !activeDay ? '…' : lclText}
+                    </div>
+                </div>
+
+                <div
+                    className="px-2 min-w-0 border-l"
+                    style={{ borderColor: 'var(--border-hairline)' }}
+                >
+                    <div
+                        className="text-[10px] uppercase tracking-wider font-medium"
+                        style={{ color: 'var(--text-muted)' }}
+                    >
+                        Day Peak
+                    </div>
+                    <div
+                        className="text-xs font-semibold font-mono-tab mt-0.5 truncate"
+                        style={{ color: 'var(--text-primary)' }}
+                    >
+                        {loadingForecast && !normDay
+                            ? '…'
+                            : normDay?.maxGustMph != null
+                                ? `G ${Math.round(normDay.maxGustMph)} mph`
+                                : '—'}
                     </div>
                 </div>
             </div>

@@ -23,5 +23,6 @@ client/.env
 .vercel/
 playwright-report/
 test-results/
+server/data/pilotReports.json
 *.log
 npm-debug.log*

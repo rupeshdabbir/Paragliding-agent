@@ -13,6 +13,7 @@ import {
     CheckCircle2,
     ChevronDown,
     Layers,
+    Info,
 } from 'lucide-react';
 import TopCommandDock from '../components/TopCommandDock.jsx';
 import SkyPilotLoader from '../components/SkyPilotLoader.jsx';
@@ -21,9 +22,10 @@ import AiCommandBrief from '../components/spot/AiCommandBrief.jsx';
 import SiteLiveHub from '../components/spot/SiteLiveHub.jsx';
 import WindyMeteogram from '../components/spot/WindyMeteogram.jsx';
 import VerticalProfile from '../components/spot/VerticalProfile.jsx';
+import SiteInfoDossier from '../components/spot/SiteInfoDossier.jsx';
 import { useAppConfig } from '../context/AppConfigContext.jsx';
 import { getAIHeaders } from '../utils/aiHeaders.jsx';
-import { cachedFetchJson, getCachedJson } from '../utils/fastCache.js';
+import { cachedFetchJson, getCachedJson, setCachedJson } from '../utils/fastCache.js';
 import { generateLocalWeeklyVerdicts } from '../services/aiOrchestrator.js';
 import { trackEvent } from '../utils/analytics.js';
 import { WEATHER_MODEL_LIST, resolveWeatherModel } from '../../../shared/weatherModels.js';
@@ -265,6 +267,9 @@ export default function SpotPage({ hideDock = false }) {
 
     const [site, setSite] = useState(initialPassedSite);
     const [siteGuide, setSiteGuide] = useState(cachedSiteEntry?.siteGuide || null);
+    const [siblingSites, setSiblingSites] = useState(
+        Array.isArray(cachedSiteEntry?.siblingSites) ? cachedSiteEntry.siblingSites : []
+    );
     const [siteLoading, setSiteLoading] = useState(!initialPassedSite);
     const [notFound, setNotFound] = useState(false);
     const [siteError, setSiteError] = useState(null);
@@ -273,7 +278,9 @@ export default function SpotPage({ hideDock = false }) {
 
     // Parallel telemetry states
     const [forecast, setForecast] = useState(initialCachedForecast);
-    const [forecastLoading, setForecastLoading] = useState(!initialCachedForecast);
+    const [forecastLoading, setForecastLoading] = useState(
+        !initialCachedForecast || !initialCachedForecast.consensus?.available
+    );
     const [forecastError, setForecastError] = useState(null);
 
     const [observation, setObservation] = useState(initialCachedObs);
@@ -378,6 +385,7 @@ export default function SpotPage({ hideDock = false }) {
         if (cachedEntry?.site) {
             setSite(cachedEntry.site);
             setSiteGuide(cachedEntry.siteGuide || null);
+            setSiblingSites(Array.isArray(cachedEntry.siblingSites) ? cachedEntry.siblingSites : []);
             setSiteLoading(false);
             if (cachedEntry.site?.name) {
                 document.title = `${cachedEntry.site.name} · SkyPilot Cockpit`;
@@ -397,6 +405,7 @@ export default function SpotPage({ hideDock = false }) {
         if (!initialPassedSite || String(initialPassedSite.id) !== String(id)) {
             setSite(null);
             setSiteGuide(null);
+            setSiblingSites([]);
             setForecast(null);
             setObservation(null);
             setSiteFeed(null);
@@ -413,6 +422,7 @@ export default function SpotPage({ hideDock = false }) {
                 if (controller.signal.aborted || !data) return;
                 setSite(data.site);
                 setSiteGuide(data.siteGuide || null);
+                setSiblingSites(Array.isArray(data.siblingSites) ? data.siblingSites : []);
                 setSiteLoading(false);
                 if (data.site?.name) {
                     document.title = `${data.site.name} · SkyPilot Cockpit`;
@@ -698,6 +708,7 @@ export default function SpotPage({ hideDock = false }) {
         const feedsUrl = buildSpotFeedsUrl(site.id || id);
 
         const cachedForecast = !force ? getCachedJson(forecastCacheKey, SPOT_CACHE_TTL_MS) : null;
+        const needsConsensusRefresh = Boolean(cachedForecast && !cachedForecast.consensus?.available);
         const cachedObs = !force ? getCachedJson(obsUrl, SPOT_CACHE_TTL_MS) : null;
         const cachedNearby = !force ? getCachedJson(nearbyUrl, SPOT_CACHE_TTL_MS) : null;
         const cachedFeed = !force && feedsUrl ? getCachedJson(feedsUrl, SPOT_CACHE_TTL_MS) : null;
@@ -709,10 +720,15 @@ export default function SpotPage({ hideDock = false }) {
 
         trackEvent('spot_cockpit_loaded', { siteId: site.id, model: activeModelId, cached: Boolean(cachedForecast) });
 
-        const applyForecastData = (data) => {
-            setForecast(data);
+        const applyForecastData = (data, { keepLoading = false, isBackgroundRefresh = false } = {}) => {
+            setForecast((prev) => {
+                if (isBackgroundRefresh && prev && !data.aiVerdict && !data.aiVerdicts && (prev.aiVerdict || prev.aiVerdicts)) {
+                    return { ...data, aiVerdict: prev.aiVerdict, aiVerdicts: prev.aiVerdicts };
+                }
+                return data;
+            });
             if (data.siteGuide && !siteGuide) setSiteGuide(data.siteGuide);
-            setForecastLoading(false);
+            if (!keepLoading) setForecastLoading(false);
 
             const nextHourly = data.hourly || [];
             if (!didInitHourRef.current) {
@@ -735,7 +751,7 @@ export default function SpotPage({ hideDock = false }) {
             }
 
             // Trigger non-blocking AI verdict right away (hits 0ms localStorage cache if already computed!)
-            if (!data.aiVerdict && !data.aiVerdicts) {
+            if (!isBackgroundRefresh && !data.aiVerdict && !data.aiVerdicts) {
                 runAsyncVerdict(data, data.site || site, controller.signal);
             }
         };
@@ -745,8 +761,12 @@ export default function SpotPage({ hideDock = false }) {
         let forecastTimeoutId = null;
 
         if (cachedForecast) {
-            applyForecastData(cachedForecast);
-        } else {
+            // Hydrate charts immediately; if consensus was missing in the degraded cache entry,
+            // keep loading state active for consensus while refreshing cleanly in the background.
+            applyForecastData(cachedForecast, { keepLoading: needsConsensusRefresh });
+        }
+
+        if (!cachedForecast || needsConsensusRefresh) {
             setForecastLoading(true);
             const forecastController = new AbortController();
             const onCockpitAbort = () => forecastController.abort();
@@ -763,7 +783,7 @@ export default function SpotPage({ hideDock = false }) {
                     ttlMs: SPOT_CACHE_TTL_MS,
                     cacheKey: forecastCacheKey,
                     signal: forecastController.signal,
-                    force,
+                    force: force || needsConsensusRefresh,
                     headers: {
                         ...getAIHeaders(),
                         ...(pilotProfileRaw ? { 'x-pilot-profile': pilotProfileRaw } : {}),
@@ -771,9 +791,14 @@ export default function SpotPage({ hideDock = false }) {
                 })
                     .then((data) => {
                         if (controller.signal.aborted || forecastController.signal.aborted || !data) return;
-                        applyForecastData(data);
+                        applyForecastData(data, { isBackgroundRefresh: needsConsensusRefresh });
                     })
                     .catch((err) => {
+                        if (needsConsensusRefresh) {
+                            // Keep the cached charts visible; clear loading so the Retry Models button surfaces cleanly.
+                            if (!controller.signal.aborted) setForecastLoading(false);
+                            return;
+                        }
                         if (forecastTimedOut && !controller.signal.aborted) {
                             setForecastError('Forecast timed out waiting on Open-Meteo (12s). Please retry.');
                             setForecastLoading(false);
@@ -996,6 +1021,14 @@ export default function SpotPage({ hideDock = false }) {
         setIsPlaying((prev) => !prev);
     }, []);
 
+    const handleRetryConsensus = useCallback(() => {
+        loadCockpitData({ force: true });
+    }, [loadCockpitData]);
+
+    const handleScrollToSiteInfo = useCallback(() => {
+        document.getElementById('site')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, []);
+
     const handleShare = useCallback(async () => {
         try {
             const url = window.location.href;
@@ -1047,6 +1080,34 @@ export default function SpotPage({ hideDock = false }) {
     const effectiveSite = forecast?.site || site;
     const effectiveGuide = siteGuide || forecast?.siteGuide || null;
     const isFav = Boolean(effectiveSite && isFavorite(effectiveSite));
+
+    // Smoothly scroll to #site or #live-hub when arriving via deep link hash once the cockpit renders
+    useEffect(() => {
+        if (isColdLoading || notFound || !location.hash) return;
+        const targetId = location.hash.replace(/^#/, '');
+        if (targetId !== 'site' && targetId !== 'live-hub') return;
+        const timer = setTimeout(() => {
+            document.getElementById(targetId)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }, 120);
+        return () => clearTimeout(timer);
+    }, [isColdLoading, notFound, location.hash, effectiveSite?.id]);
+
+    const effectiveSiblings = useMemo(() => {
+        if (Array.isArray(siblingSites) && siblingSites.length > 0) {
+            return siblingSites;
+        }
+        if (!effectiveSite || effectiveSite.lat == null || effectiveSite.lng == null || !Array.isArray(nearbySites)) {
+            return [];
+        }
+        const selfId = String(effectiveSite.id || '');
+        return nearbySites
+            .filter((ns) => {
+                if (!ns?.id || String(ns.id) === selfId || ns.lat == null || ns.lng == null) return false;
+                const distKm = computeDistanceMi(effectiveSite.lat, effectiveSite.lng, ns.lat, ns.lng) * 1.60934;
+                return Number.isFinite(distKm) && distKm <= 5;
+            })
+            .slice(0, 6);
+    }, [siblingSites, effectiveSite, nearbySites]);
 
     const switcherOptions = useMemo(() => {
         const list = [];
@@ -1286,7 +1347,19 @@ export default function SpotPage({ hideDock = false }) {
                                 )}
                             </div>
 
-                            <div className="flex items-center gap-2 shrink-0">
+                            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+                                <button
+                                    type="button"
+                                    onClick={handleScrollToSiteInfo}
+                                    aria-label="Site Info"
+                                    title="Jump to Site Info & Launch Dossier"
+                                    className="press sp-elevated hover:border-[var(--accent-border)] rounded-xl px-2.5 py-1.5 text-xs font-medium inline-flex items-center gap-1.5 shrink-0"
+                                    style={{ color: 'var(--text-secondary)' }}
+                                >
+                                    <Info size={13} style={{ color: 'var(--accent)' }} />
+                                    <span className="hidden sm:inline">Site Info</span>
+                                </button>
+
                                 <button
                                     type="button"
                                     onClick={handleToggleFav}
@@ -1445,8 +1518,30 @@ export default function SpotPage({ hideDock = false }) {
                             </div>
                         )}
 
-                        {/* LIVE AT LAUNCH HUB (Slim calm bar when site has live cams/sensors, null otherwise) */}
-                        <SiteLiveHub feed={siteFeed} />
+                        {/* LIVE AT LAUNCH 3-PILLAR GROUND-TRUTH HUB */}
+                        <SiteLiveHub
+                            feed={siteFeed}
+                            site={effectiveSite}
+                            selectedHour={selectedHour}
+                            dayRating={effectiveDayRating}
+                            observation={observation}
+                            onPilotFeedUpdated={(nextPilotFeed) => {
+                                setSiteFeed((prev) => {
+                                    const updated = prev
+                                        ? { ...prev, available: true, pilotFeed: nextPilotFeed }
+                                        : {
+                                            available: true,
+                                            hasCamsOrSensors: false,
+                                            cams: [],
+                                            sensors: [],
+                                            pilotFeed: nextPilotFeed,
+                                        };
+                                    const feedsUrl = buildSpotFeedsUrl(effectiveSite?.id || id);
+                                    if (feedsUrl) setCachedJson(feedsUrl, updated);
+                                    return updated;
+                                });
+                            }}
+                        />
 
                         {/* Forecast Error Banner */}
                         {forecastError && (
@@ -1497,20 +1592,31 @@ export default function SpotPage({ hideDock = false }) {
                                     onJumpToNow={handleJumpToNow}
                                 />
 
-                                {/* SECTION 3: Vertical Profile (Windgram + Emagram) + Multi-Model Table + SiteGuideCard */}
+                                {/* SECTION 3: Vertical Profile (Windgram + Emagram) + Full-Width Multi-Model Consensus */}
                                 <VerticalProfile
                                     verticalProfile={forecast.verticalProfile}
                                     hourly={hourly}
                                     site={effectiveSite}
-                                    siteGuide={effectiveGuide}
                                     consensus={forecast.consensus}
                                     selectedHourIndex={clampedHourIdx}
                                     onSelectHour={handleSelectHour}
                                     activeModelId={activeModelId}
                                     onSelectModel={handleSelectModel}
+                                    loading={forecastLoading}
+                                    onRetryConsensus={handleRetryConsensus}
                                 />
                             </>
                         ) : null}
+
+                        {/* SECTION 4: #site Flagship Site Intelligence & Launch Dossier */}
+                        <SiteInfoDossier
+                            site={effectiveSite}
+                            siteGuide={effectiveGuide}
+                            siteFeed={siteFeed}
+                            observation={observation}
+                            selectedHour={selectedHour}
+                            siblingSites={effectiveSiblings}
+                        />
 
                         {/* Safety Disclaimer Footer */}
                         <footer

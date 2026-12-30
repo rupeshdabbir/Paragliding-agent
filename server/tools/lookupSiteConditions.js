@@ -280,8 +280,9 @@ export async function lookupSiteConditions({
         };
     }
 
-    // Build compact local live feeds summary
-    const liveSensorsWithReadings = liveFeeds?.available
+    // Build compact local live feeds summary (cams/sensors hub + community Pilot Feed)
+    const hasHubCamsOrSensors = Boolean(liveFeeds?.hasCamsOrSensors);
+    const liveSensorsWithReadings = hasHubCamsOrSensors
         ? (liveFeeds.sensors || [])
             .filter((s) => s.live?.summary)
             .map((s) => ({
@@ -292,16 +293,38 @@ export async function lookupSiteConditions({
                 note: s.note || null,
             }))
         : [];
-    const compactLiveFeeds = liveFeeds?.available
+    const compactLiveFeeds = hasHubCamsOrSensors
         ? {
             available: true,
+            hasCamsOrSensors: true,
             hubName: liveFeeds.hubName,
             hubCredit: liveFeeds.hubCredit,
             camCount: liveFeeds.cams?.length || 0,
             liveSensors: liveSensorsWithReadings,
             sensorNames: (liveFeeds.sensors || []).map((s) => s.name),
         }
-        : { available: false };
+        : { available: false, hasCamsOrSensors: false };
+
+    const rawPilotFeed = liveFeeds?.pilotFeed || null;
+    const compactPilotFeed = rawPilotFeed
+        ? {
+            totalReports24h: rawPilotFeed.totalReports24h || 0,
+            consensusStatus: rawPilotFeed.consensusStatus || null,
+            groundPulse: rawPilotFeed.groundPulse || null,
+            latestReport: rawPilotFeed.latestReport
+                ? {
+                    status: rawPilotFeed.latestReport.status,
+                    pilotName: rawPilotFeed.latestReport.pilotName,
+                    windMph: rawPilotFeed.latestReport.windMph,
+                    windDir: rawPilotFeed.latestReport.windDir,
+                    wingsInAir: rawPilotFeed.latestReport.wingsInAir,
+                    note: rawPilotFeed.latestReport.note,
+                    ageMinutes: rawPilotFeed.latestReport.ageMinutes,
+                    source: rawPilotFeed.latestReport.source,
+                }
+                : null,
+        }
+        : null;
 
     // Build compact Site Dossier summary (zero raw Object.keys!)
     const siteDossier = siteGuide
@@ -363,6 +386,9 @@ export async function lookupSiteConditions({
             ? liveSensorsWithReadings.map((s) => s.name).join(', ')
             : compactLiveFeeds.hubName;
         sources.push(`Local Live Feeds (${sensorList} via ${compactLiveFeeds.hubCredit})`);
+    }
+    if (compactPilotFeed && compactPilotFeed.totalReports24h > 0) {
+        sources.push(`Pilot Ground Reports (${compactPilotFeed.totalReports24h} in 24h)`);
     }
 
     return {
@@ -429,5 +455,6 @@ export async function lookupSiteConditions({
         consensus: compactConsensus,
         siteDossier,
         liveFeeds: compactLiveFeeds,
+        pilotFeed: compactPilotFeed,
     };
 }

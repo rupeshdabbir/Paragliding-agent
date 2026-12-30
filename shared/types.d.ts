@@ -338,7 +338,7 @@ export interface SiteLiveCam {
   id: string;
   label: string;
   sublabel: string;
-  type: 'youtube' | 'image';
+  type: 'youtube' | 'image' | 'link';
   embedUrl?: string;
   imageUrl?: string;
   watchUrl: string;
@@ -367,10 +367,11 @@ export interface SiteLiveSensor {
 }
 
 export interface SitePilotFeed {
-  provider: 'telegram' | string;
-  channelName: string;
-  status: 'live' | 'coming_soon' | string;
-  description: string;
+  enabled?: boolean;
+  provider?: 'telegram' | string;
+  channelName?: string;
+  status?: 'live' | 'coming_soon' | string;
+  description?: string;
 }
 
 export interface SiteLiveFeedConfig {
@@ -378,6 +379,7 @@ export interface SiteLiveFeedConfig {
   hubName: string;
   hubUrl: string;
   hubCredit: string;
+  telegramChannel?: string | null;
   cams: SiteLiveCam[];
   sensors: SiteLiveSensor[];
   pilotFeed: SitePilotFeed | null;
@@ -385,7 +387,40 @@ export interface SiteLiveFeedConfig {
 
 export interface SiteLiveFeedResponse extends Partial<SiteLiveFeedConfig> {
   available: boolean;
+  hasCamsOrSensors?: boolean;
+  pilotFeed?: PilotFeedSummary | SitePilotFeed | null;
   fetchedAt?: string;
+}
+
+export type PilotReportStatus = 'FLYABLE' | 'PARAWAITING' | 'BLOWN_OUT' | 'INFO';
+
+export interface PilotReport {
+  id: string;
+  siteId: string;
+  siteName: string;
+  source: 'checkin' | 'telegram';
+  status: PilotReportStatus;
+  pilotName: string;
+  windMph: number | null;
+  windDir: string | null;
+  wingsInAir: number | null;
+  note: string;
+  createdAt: string;
+  ageMinutes: number;
+  url?: string | null;
+}
+
+export interface PilotFeedSummary {
+  enabled: boolean;
+  siteId: string;
+  siteName: string;
+  consensusStatus: PilotReportStatus | null;
+  latestReport: PilotReport | null;
+  groundPulse: string | null;
+  totalReports24h: number;
+  sources: string[];
+  telegramChannel: string | null;
+  reports: PilotReport[];
 }
 
 export interface ChangelogAction {

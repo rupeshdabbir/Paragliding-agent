@@ -4,10 +4,11 @@ import { motion } from 'motion/react';
 import {
     Sparkles, Map as MapIcon, RefreshCw, AlertTriangle, Radio,
     Star, ArrowRight, ArrowUpRight, Wind, Clock, Compass, Mountain,
-    Volume2, Square, AudioLines, LocateFixed, Loader2
+    Volume2, Square, AudioLines, LocateFixed, Loader2, Video, Users
 } from 'lucide-react';
 import TopCommandDock from '../components/TopCommandDock.jsx';
 import SkyPilotLoader from '../components/SkyPilotLoader.jsx';
+import WindGustReadout from '../components/WindGustReadout.jsx';
 import { useGeolocation } from '../hooks/useGeolocation.js';
 import { useAppConfig } from '../context/AppConfigContext.jsx';
 import { getAIHeaders, getAIProvider, isWebAIActive } from '../utils/aiHeaders.jsx';
@@ -239,6 +240,54 @@ function getRatingMeta(rating) {
     };
 }
 
+function getPilotStatusMeta(status) {
+    if (status === 'FLYABLE') {
+        return {
+            label: 'Flyable',
+            color: 'var(--go)',
+            bg: 'var(--go-soft)',
+            border: 'var(--go-border)',
+        };
+    }
+    if (status === 'PARAWAITING') {
+        return {
+            label: 'Parawaiting',
+            color: 'var(--marg)',
+            bg: 'var(--marg-soft)',
+            border: 'var(--marg-border)',
+        };
+    }
+    if (status === 'BLOWN_OUT') {
+        return {
+            label: 'Blown Out',
+            color: 'var(--nogo)',
+            bg: 'var(--nogo-soft)',
+            border: 'var(--nogo-border)',
+        };
+    }
+    return {
+        label: 'Report',
+        color: 'var(--accent)',
+        bg: 'var(--accent-soft)',
+        border: 'var(--accent-border)',
+    };
+}
+
+function formatRelativeAge(ageMinutes, createdAt) {
+    let mins = Number.isFinite(Number(ageMinutes)) ? Number(ageMinutes) : null;
+    if (mins == null && createdAt) {
+        const parsed = Date.parse(createdAt);
+        if (Number.isFinite(parsed)) {
+            mins = Math.max(0, Math.round((Date.now() - parsed) / 60000));
+        }
+    }
+    if (mins == null) return '';
+    if (mins < 2) return 'just now';
+    if (mins < 60) return `${Math.round(mins)}m ago`;
+    const hrs = Math.round(mins / 60);
+    return `${hrs}h ago`;
+}
+
 function getAgreementColor(agreement) {
     if (agreement === 'matches') return 'var(--go)';
     if (agreement === 'stronger') return 'var(--nogo)';
@@ -320,6 +369,8 @@ export default function DashboardPage({ hideCommandDock = false }) {
     const [matrixError, setMatrixError] = useState(null);
     const [error, setError] = useState(null);
     const [ttsState, setTtsState] = useState('idle'); // 'idle' | 'loading' | 'playing'
+    const [regionalPilotFeed, setRegionalPilotFeed] = useState(null);
+    const [topSiteFeed, setTopSiteFeed] = useState(null);
 
     const abortRef = useRef(null);
     const aiAbortRef = useRef(null);
@@ -985,9 +1036,12 @@ export default function DashboardPage({ hideCommandDock = false }) {
         const siteId = getCanonicalSiteId(siteObj);
         const matrixToday = normalizeForecastDay(matrixMatch?.days?.[0]);
         const rating = topRank?.rating || matchedSite?.rating || summaryMatch?.ruleRating || matrixToday?.rating || 'MARGINAL';
-        const windMph = matchedSite?.currentWindMph ?? summaryMatch?.avgWindMph ?? matrixToday?.avgWindMph ?? null;
-        const gustMph = matchedSite?.currentGustMph ?? summaryMatch?.maxGustMph ?? matrixToday?.maxGustMph ?? null;
+        const avgWindMph = matrixToday?.avgWindMph ?? summaryMatch?.avgWindMph ?? null;
+        const maxGustMph = matrixToday?.maxGustMph ?? summaryMatch?.maxGustMph ?? null;
+        const windMph = matchedSite?.currentWindMph ?? avgWindMph ?? null;
+        const gustMph = matchedSite?.currentGustMph ?? maxGustMph ?? null;
         const windDir = matchedSite?.currentWindDir || summaryMatch?.windDirsToday || '';
+        const windDeg = matchedSite?.currentWindDeg ?? null;
         const bestWindow = topRank?.bestWindow || matrixToday?.bestWindow || summaryMatch?.bestWindow || 'Check hourly';
         const reasoning = topRank?.reasoning || briefData?.regionHeadline || 'Favorable local conditions detected for your pilot profile.';
         const matchingObs = observations.find((o) => o.nearSiteId === siteId) || observations[0] || null;
@@ -999,6 +1053,9 @@ export default function DashboardPage({ hideCommandDock = false }) {
             windMph,
             gustMph,
             windDir,
+            windDeg,
+            avgWindMph,
+            maxGustMph,
             bestWindow,
             reasoning,
             isStarred: Boolean(topRank?.isStarred),
@@ -1008,6 +1065,52 @@ export default function DashboardPage({ hideCommandDock = false }) {
             matchingObs,
         };
     }, [briefData, nearbySites, matrixRows, observations]);
+
+    // Non-blocking Ground-Truth Snapshot fetch: regional Pilot Feed + top pick Live Cams/Sensors
+    const regionalSiteIdsKey = useMemo(() => {
+        const ids = [];
+        if (topPick?.siteId) ids.push(topPick.siteId);
+        for (const s of nearbySites.slice(0, 10)) {
+            const id = getCanonicalSiteId(s);
+            if (id && !ids.includes(id)) ids.push(id);
+        }
+        return ids.slice(0, 10).join(',');
+    }, [topPick?.siteId, nearbySites]);
+
+    useEffect(() => {
+        const topId = topPick?.siteId;
+        if (!topId) {
+            setRegionalPilotFeed(null);
+            setTopSiteFeed(null);
+            return undefined;
+        }
+        const controller = new AbortController();
+        const feedIdsParam = regionalSiteIdsKey || topId;
+        const hasCoords = activeCoords?.lat != null && activeCoords?.lng != null;
+        const pilotFeedUrl = hasCoords
+            ? `/api/pilot-feed?lat=${encodeURIComponent(activeCoords.lat)}&lng=${encodeURIComponent(activeCoords.lng)}&distance=50`
+            : `/api/pilot-feed?siteIds=${encodeURIComponent(feedIdsParam)}`;
+
+        const pilotFeedReq = fetch(pilotFeedUrl, {
+            signal: controller.signal,
+        })
+            .then((r) => (r.ok ? r.json() : null))
+            .catch(() => null);
+
+        const siteFeedsReq = fetch(`/api/sites/${encodeURIComponent(topId)}/feeds`, {
+            signal: controller.signal,
+        })
+            .then((r) => (r.ok ? r.json() : null))
+            .catch(() => null);
+
+        Promise.all([pilotFeedReq, siteFeedsReq]).then(([pilotRes, siteFeedRes]) => {
+            if (controller.signal.aborted) return;
+            setRegionalPilotFeed(pilotRes);
+            setTopSiteFeed(siteFeedRes);
+        });
+
+        return () => controller.abort();
+    }, [topPick?.siteId, regionalSiteIdsKey, activeCoords?.lat, activeCoords?.lng]);
 
     // Enrich saved favorites with live telemetry from nearbySites / matrixRows
     const enrichedFavorites = useMemo(() => {
@@ -1039,11 +1142,12 @@ export default function DashboardPage({ hideCommandDock = false }) {
         }
     }, []);
 
-    const openSpot = useCallback((site, dayDate = null) => {
+    const openSpot = useCallback((site, dayDate = null, hash = '') => {
         if (!site) return;
         const id = getCanonicalSiteId(site);
         const qs = dayDate ? `?day=${encodeURIComponent(dayDate)}` : '';
-        navigate(`/spot/${encodeURIComponent(id)}${qs}`, { state: { site } });
+        const cleanHash = hash ? (hash.startsWith('#') ? hash : `#${hash}`) : '';
+        navigate(`/spot/${encodeURIComponent(id)}${qs}${cleanHash}`, { state: { site } });
     }, [navigate]);
 
     const handlePlayVoiceBrief = useCallback(async () => {
@@ -1409,8 +1513,8 @@ export default function DashboardPage({ hideCommandDock = false }) {
                                     </div>
                                 ) : topPick ? (
                                     <>
-                                        <div className="flex flex-wrap items-start justify-between gap-4">
-                                            <div className="space-y-2 max-w-xl min-w-0">
+                                        <div className="flex flex-col md:flex-row md:items-start md:justify-between gap-4">
+                                            <div className="space-y-2 flex-1 min-w-0">
                                                 <div className="flex flex-wrap items-center gap-2">
                                                     {(() => {
                                                         const rm = getRatingMeta(topPick.rating);
@@ -1567,28 +1671,219 @@ export default function DashboardPage({ hideCommandDock = false }) {
                                                 </p>
                                             </div>
 
-                                            {/* Peak Window + Wind/Gust Readout */}
-                                            <div className="sp-card rounded-xl px-4 py-3 text-right font-mono-tab shrink-0 min-w-[164px]">
-                                                <div className="text-[11px] uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
-                                                    Peak Window
-                                                </div>
+                                            {/* Unified Peak Window + Synced Wind & Gust Surge Readout */}
+                                            <div className="sp-card rounded-xl px-4 py-3.5 shrink-0 w-full md:w-[292px] space-y-2.5">
                                                 <div
-                                                    className="text-base font-semibold mt-0.5 flex items-center justify-end gap-1.5"
-                                                    style={{ color: topPick.rating === 'GO' ? 'var(--go)' : 'var(--marg)' }}
+                                                    className="pb-2 border-b flex items-center justify-between gap-2"
+                                                    style={{ borderColor: 'var(--border-hairline)' }}
                                                 >
-                                                    <Clock size={14} />
-                                                    <span>{topPick.bestWindow}</span>
-                                                </div>
-                                                <div className="text-xs mt-1.5 flex items-center justify-end gap-1" style={{ color: 'var(--text-secondary)' }}>
-                                                    <Wind size={12} style={{ color: 'var(--accent)' }} />
-                                                    <span>
-                                                        {topPick.windMph != null ? `${Math.round(topPick.windMph)}` : '—'}
-                                                        {topPick.gustMph != null ? ` G ${Math.round(topPick.gustMph)}` : ''} mph
-                                                        {topPick.windDir ? ` ${topPick.windDir}` : ''}
+                                                    <span
+                                                        className="text-[10.5px] font-semibold uppercase tracking-wider"
+                                                        style={{ color: 'var(--text-muted)' }}
+                                                    >
+                                                        Peak Window
+                                                    </span>
+                                                    <span
+                                                        className="text-sm font-semibold font-mono-tab inline-flex items-center gap-1.5"
+                                                        style={{ color: topPick.rating === 'GO' ? 'var(--go)' : topPick.rating === 'NO_GO' ? 'var(--nogo)' : 'var(--marg)' }}
+                                                    >
+                                                        <Clock size={13} />
+                                                        <span>{topPick.bestWindow}</span>
                                                     </span>
                                                 </div>
+
+                                                <WindGustReadout
+                                                    variant="dashboard"
+                                                    windMph={topPick.windMph}
+                                                    gustMph={topPick.gustMph}
+                                                    windDir={topPick.windDir}
+                                                    windDeg={topPick.windDeg}
+                                                    dayAvgMph={topPick.avgWindMph}
+                                                    dayPeakGustMph={topPick.maxGustMph}
+                                                />
                                             </div>
                                         </div>
+
+                                        {/* 3-Pillar Ground-Truth Snapshot: Forecast · Live Cams/Sensors · Pilots on Launch */}
+                                        {(() => {
+                                            const rm = getRatingMeta(topPick.rating);
+                                            const windTxt = topPick.windMph != null ? Math.round(topPick.windMph) : null;
+                                            const gustTxt = topPick.gustMph != null ? Math.round(topPick.gustMph) : null;
+                                            const forecastLine = windTxt != null
+                                                ? `${rm.label} · ${windTxt}${gustTxt != null && gustTxt > windTxt ? ` G ${gustTxt}` : ''} mph${topPick.windDir ? ` ${topPick.windDir}` : ''}`
+                                                : `${rm.label} · ${topPick.bestWindow}`;
+
+                                            const hasHubFeeds = Boolean(topSiteFeed?.hasCamsOrSensors);
+                                            const camCount = Array.isArray(topSiteFeed?.cams) ? topSiteFeed.cams.length : 0;
+                                            const liveSensor = Array.isArray(topSiteFeed?.sensors)
+                                                ? topSiteFeed.sensors.find((s) => s?.live?.summary) || topSiteFeed.sensors[0] || null
+                                                : null;
+
+                                            let sensorMain = 'Open Live Hub';
+                                            let sensorSub = 'Cams, local sensors & wind links';
+                                            if (hasHubFeeds) {
+                                                const parts = [];
+                                                if (liveSensor?.live?.windSpeedMph != null) {
+                                                    const sName = liveSensor.shortName || liveSensor.name || 'Sensor';
+                                                    const sGust = liveSensor.live.windGustMph != null && liveSensor.live.windGustMph > liveSensor.live.windSpeedMph
+                                                        ? ` G ${liveSensor.live.windGustMph}`
+                                                        : '';
+                                                    parts.push(`${sName} ${liveSensor.live.windSpeedMph}${sGust} mph`);
+                                                } else if (topSiteFeed?.hubName) {
+                                                    parts.push(topSiteFeed.hubName);
+                                                }
+                                                if (camCount > 0) {
+                                                    parts.push(`${camCount} Live Cam${camCount === 1 ? '' : 's'}`);
+                                                }
+                                                sensorMain = parts.join(' · ') || 'Live Hub Ready';
+                                                sensorSub = liveSensor?.live?.ageMinutes != null
+                                                    ? `Live sensor · ${formatRelativeAge(liveSensor.live.ageMinutes)}`
+                                                    : (topSiteFeed?.hubCredit || 'Local bluff sensors & cameras');
+                                            } else if (topPick.matchingObs) {
+                                                const obs = topPick.matchingObs;
+                                                const oGust = obs.windGustMph ? ` G ${obs.windGustMph}` : '';
+                                                sensorMain = `${obs.stationId} ${obs.windSpeedMph ?? 0}${oGust} mph ${obs.windDirCardinal || ''} · Live`.replace(/\s+/g, ' ').trim();
+                                                sensorSub = obs.summary || 'NOAA airport ground truth';
+                                            }
+
+                                            const topReport =
+                                                topSiteFeed?.pilotFeed?.latestReport ||
+                                                regionalPilotFeed?.bySiteId?.[topPick.siteId]?.latestReport ||
+                                                regionalPilotFeed?.latestReport ||
+                                                null;
+                                            const topGroundPulse =
+                                                topSiteFeed?.pilotFeed?.groundPulse ||
+                                                regionalPilotFeed?.bySiteId?.[topPick.siteId]?.groundPulse ||
+                                                null;
+                                            const reportStatus = topReport ? getPilotStatusMeta(topReport.status) : null;
+                                            const reportAge = topReport ? formatRelativeAge(topReport.ageMinutes, topReport.createdAt) : '';
+                                            const isOtherSiteReport = Boolean(
+                                                topReport?.siteId &&
+                                                topReport.siteId !== topPick.siteId &&
+                                                topReport.siteName
+                                            );
+
+                                            return (
+                                                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                                                    {/* Pillar 1: Forecast */}
+                                                    <div className="sp-elevated rounded-xl px-3 py-2.5 flex flex-col justify-between gap-1 min-w-0">
+                                                        <div className="flex items-center justify-between gap-1.5 text-[10.5px] font-semibold uppercase tracking-wider">
+                                                            <span className="inline-flex items-center gap-1 truncate" style={{ color: 'var(--text-muted)' }}>
+                                                                <Wind size={11} className="shrink-0" style={{ color: 'var(--accent)' }} />
+                                                                <span>Forecast</span>
+                                                            </span>
+                                                            <span
+                                                                className="px-1.5 py-0.5 rounded text-[9.5px] font-mono-tab normal-case tracking-normal shrink-0"
+                                                                style={{
+                                                                    background: 'var(--bg-subtle)',
+                                                                    color: 'var(--text-muted)',
+                                                                    border: '1px solid var(--border-hairline)',
+                                                                }}
+                                                            >
+                                                                Open-Meteo Auto
+                                                            </span>
+                                                        </div>
+                                                        <div className="text-xs font-semibold font-mono-tab truncate" style={{ color: 'var(--text-primary)' }}>
+                                                            {forecastLine}
+                                                        </div>
+                                                        <div className="text-[11px] truncate" style={{ color: 'var(--text-muted)' }}>
+                                                            Window {topPick.bestWindow}
+                                                        </div>
+                                                    </div>
+
+                                                    {/* Pillar 2: Live Cams & Sensors */}
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => openSpot(topPick.site, null, 'live-hub')}
+                                                        onMouseEnter={() => prefetchSpot(topPick.site)}
+                                                        className="group press sp-elevated rounded-xl px-3 py-2.5 flex flex-col justify-between gap-1 min-w-0 text-left transition-colors hover:border-[var(--accent-border)]"
+                                                    >
+                                                        <div className="flex items-center justify-between gap-1.5 text-[10.5px] font-semibold uppercase tracking-wider">
+                                                            <span className="inline-flex items-center gap-1 truncate" style={{ color: 'var(--text-muted)' }}>
+                                                                <Video size={11} className="shrink-0" style={{ color: 'var(--accent)' }} />
+                                                                <span>Live Cams &amp; Sensors</span>
+                                                            </span>
+                                                            <ArrowUpRight
+                                                                size={12}
+                                                                className="shrink-0 opacity-60 group-hover:opacity-100 transition-opacity"
+                                                                style={{ color: 'var(--accent)' }}
+                                                            />
+                                                        </div>
+                                                        <div className="text-xs font-semibold font-mono-tab truncate" style={{ color: 'var(--text-primary)' }}>
+                                                            {sensorMain}
+                                                        </div>
+                                                        <div className="text-[11px] truncate" style={{ color: 'var(--text-muted)' }}>
+                                                            {sensorSub}
+                                                        </div>
+                                                    </button>
+
+                                                    {/* Pillar 3: Pilots on Launch */}
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => {
+                                                            if (isOtherSiteReport && topReport?.siteId) {
+                                                                navigate(`/spot/${encodeURIComponent(topReport.siteId)}#live-hub`);
+                                                            } else {
+                                                                openSpot(topPick.site, null, 'live-hub');
+                                                            }
+                                                        }}
+                                                        onMouseEnter={() => prefetchSpot(topPick.site)}
+                                                        className="group press sp-elevated rounded-xl px-3 py-2.5 flex flex-col justify-between gap-1 min-w-0 text-left transition-colors hover:border-[var(--accent-border)]"
+                                                    >
+                                                        <div className="flex items-center justify-between gap-1.5 text-[10.5px] font-semibold uppercase tracking-wider">
+                                                            <span className="inline-flex items-center gap-1 truncate" style={{ color: 'var(--text-muted)' }}>
+                                                                <Users size={11} className="shrink-0" style={{ color: 'var(--accent)' }} />
+                                                                <span>Pilots on Launch</span>
+                                                            </span>
+                                                            {reportStatus ? (
+                                                                <span
+                                                                    className="px-1.5 py-0.5 rounded-full text-[9.5px] font-semibold normal-case tracking-normal shrink-0"
+                                                                    style={{
+                                                                        background: reportStatus.bg,
+                                                                        color: reportStatus.color,
+                                                                        border: `1px solid ${reportStatus.border}`,
+                                                                    }}
+                                                                >
+                                                                    {reportStatus.label}
+                                                                </span>
+                                                            ) : (
+                                                                <ArrowUpRight
+                                                                    size={12}
+                                                                    className="shrink-0 opacity-60 group-hover:opacity-100 transition-opacity"
+                                                                    style={{ color: 'var(--accent)' }}
+                                                                />
+                                                            )}
+                                                        </div>
+
+                                                        {topReport ? (
+                                                            <>
+                                                                <div
+                                                                    className="text-xs font-medium truncate"
+                                                                    style={{ color: 'var(--text-primary)' }}
+                                                                    title={topReport.note || topGroundPulse || ''}
+                                                                >
+                                                                    {topReport.note ? `“${topReport.note}”` : topGroundPulse}
+                                                                </div>
+                                                                <div className="text-[11px] font-mono-tab truncate" style={{ color: 'var(--text-muted)' }}>
+                                                                    {topReport.pilotName || 'Pilot'}
+                                                                    {isOtherSiteReport ? ` · ${topReport.siteName}` : ''}
+                                                                    {reportAge ? ` · ${reportAge}` : ''}
+                                                                </div>
+                                                            </>
+                                                        ) : (
+                                                            <>
+                                                                <div className="text-xs font-medium truncate" style={{ color: 'var(--text-secondary)' }}>
+                                                                    No launch reports yet
+                                                                </div>
+                                                                <div className="text-[11px] font-semibold truncate" style={{ color: 'var(--accent)' }}>
+                                                                    Check in →
+                                                                </div>
+                                                            </>
+                                                        )}
+                                                    </button>
+                                                </div>
+                                            );
+                                        })()}
 
                                         <div
                                             className="pt-3 border-t flex flex-wrap items-center justify-between gap-3"

@@ -23,6 +23,7 @@ import validateRouter from './routes/validate.js';
 import modelsRouter from './routes/models.js';
 import liveRouter from './routes/live.js';
 import observationsRouter from './routes/observations.js';
+import pilotFeedRouter from './routes/pilotFeed.js';
 import { requestTelemetryMiddleware, logTelemetry } from './utils/telemetry.js';
 import { getCatalogStats } from './services/siteCatalog.js';
 import { getFreeTierConfig } from './services/freeTier.js';
@@ -71,6 +72,7 @@ app.use('/api/validate', validateRouter);
 app.use('/api/models', modelsRouter);
 app.use('/api/live', liveRouter);
 app.use('/api/observations', observationsRouter);
+app.use('/api/pilot-feed', pilotFeedRouter);
 
 // Edge IP geolocation hint (0ms on Vercel production, zero stale localStorage)
 app.get('/api/location', (req, res) => {

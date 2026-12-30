@@ -1,7 +1,7 @@
 import express from 'express';
 import { getSites } from '../tools/getSites.js';
 import { getWeather, getLeanMapWeatherBatch } from '../tools/getWeather.js';
-import { getSiteById, getSiteGuide } from '../services/siteCatalog.js';
+import { getSiteById, getSiteGuide, getSiblingSites } from '../services/siteCatalog.js';
 import { getLiveSiteFeedForSite } from '../services/siteFeeds.js';
 import {
     degreesToCardinal,
@@ -211,7 +211,7 @@ router.get('/:id/feeds', async (req, res) => {
         const t0 = Date.now();
         const feedPayload = await getLiveSiteFeedForSite(site);
         res.setHeader('Server-Timing', `feeds;dur=${Date.now() - t0}`);
-        res.setHeader('Cache-Control', 'public, s-maxage=120, stale-while-revalidate=300');
+        res.setHeader('Cache-Control', 'no-store');
         return res.json(feedPayload);
     } catch (err) {
         console.error('[sites/:id/feeds] Error:', err.message);
@@ -233,10 +233,12 @@ router.get('/:id', async (req, res) => {
         }
 
         const siteGuide = getSiteGuide(site.id);
+        const siblingSites = getSiblingSites(site);
         res.setHeader('Cache-Control', 'public, s-maxage=3600, stale-while-revalidate=86400');
         return res.json({
             site,
             siteGuide: siteGuide || null,
+            siblingSites,
         });
     } catch (err) {
         console.error('[sites/:id] Error:', err.message);
