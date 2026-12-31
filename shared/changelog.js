@@ -294,9 +294,11 @@ export function getLatestPublicRelease(entries = CHANGELOG) {
 }
 
 /**
- * Determine whether the user has not yet seen the latest PUBLIC SkyPilot release.
- * Compares against `getLatestPublicRelease(entries)?.version` so silent `public: false`
- * security/internal bumps never flash the unseen version pill or fire a release toast.
+ * Determine whether the user has an unseen MAJOR public SkyPilot release.
+ * Triggers the "What's New" popup toast & unseen top-bar badge strictly on MAJOR
+ * public version bumps (`latestMajor > seenMajor`, e.g. `12.x -> 13.0.0`, or first
+ * visit with no `lastSeenVersion`), while minor releases stay cleanly browsable in
+ * Settings & ⌘K and `public: false` silent/internal releases never notify.
  *
  * @param {string | null | undefined} lastSeenVersion
  * @param {import('./types.d.ts').ChangelogRelease[]} [entries=CHANGELOG]
@@ -306,7 +308,9 @@ export function hasUnseenRelease(lastSeenVersion, entries = CHANGELOG) {
     const latestPublic = getLatestPublicRelease(entries);
     if (!latestPublic?.version) return false;
     if (!lastSeenVersion || !String(lastSeenVersion).trim()) return true;
-    return compareSemver(latestPublic.version, lastSeenVersion) > 0;
+    const [latestMajor] = parseSemver(latestPublic.version);
+    const [seenMajor] = parseSemver(lastSeenVersion);
+    return latestMajor > seenMajor;
 }
 
 /**

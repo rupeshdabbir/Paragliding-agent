@@ -2736,10 +2736,14 @@ describe('SkyPilot v12 Shared Weather Models, METAR Observations, Vertical Profi
     assert.equal(compareSemver('12.1.0', '12.1.0'), 0);
     assert.equal(compareSemver('12.1.0', '12.2.0'), -1);
 
-    assert.equal(hasUnseenRelease('12.0.0'), true);
-    assert.equal(hasUnseenRelease('11.0.0'), true);
+    // Minor bumps within the same major (e.g. 12.0.0 / 12.1.0 -> 12.2.0) do NOT trigger popup/pill
+    assert.equal(hasUnseenRelease('12.1.0'), false);
+    assert.equal(hasUnseenRelease('12.0.0'), false);
     assert.equal(hasUnseenRelease(CURRENT_VERSION), false);
     assert.equal(hasUnseenRelease('99.0.0'), false);
+
+    // Major bump from v11 -> v12.x and null/empty lastSeenVersion DO trigger
+    assert.equal(hasUnseenRelease('11.0.0'), true);
     assert.equal(hasUnseenRelease(null), true);
     assert.equal(hasUnseenRelease(''), true);
 
@@ -2748,23 +2752,25 @@ describe('SkyPilot v12 Shared Weather Models, METAR Observations, Vertical Profi
     assert.equal(isPublicRelease({ version: '12.1.0' }), true);
     assert.equal(isPublicRelease({ version: '12.1.1', public: false }), false);
 
-    const mockWithSilentTop = [
-      { version: '12.1.1', codename: 'Security & Maintenance', date: 'December 2026', badge: 'Internal', public: false, headline: 'Internal', changes: [] },
-      { version: '12.1.0', codename: 'Zero-Friction Cockpit', date: 'December 2026', badge: 'New Release', public: true, headline: 'Public', changes: [] },
+    const mockWithSilentMajor = [
+      { version: '13.0.0', codename: 'Internal Security', date: 'January 2027', badge: 'Internal', public: false, headline: 'Internal', changes: [] },
+      { version: '12.2.0', codename: 'Ground-Truth Cockpit', date: 'December 2026', badge: 'New Release', public: true, headline: 'Public', changes: [] },
       { version: '12.0.0', codename: 'Stratosphere Cockpit', date: 'December 2026', badge: 'Major Release', headline: 'Major', changes: [] },
     ];
-    const pubList = getPublicChangelog(mockWithSilentTop);
-    assert.deepEqual(pubList.map((r) => r.version), ['12.1.0', '12.0.0']);
-    assert.equal(getLatestPublicRelease(mockWithSilentTop)?.version, '12.1.0');
-    assert.equal(hasUnseenRelease('12.1.0', mockWithSilentTop), false);
-    assert.equal(hasUnseenRelease('12.0.0', mockWithSilentTop), true);
+    const pubList = getPublicChangelog(mockWithSilentMajor);
+    assert.deepEqual(pubList.map((r) => r.version), ['12.2.0', '12.0.0']);
+    assert.equal(getLatestPublicRelease(mockWithSilentMajor)?.version, '12.2.0');
+    assert.equal(hasUnseenRelease('12.2.0', mockWithSilentMajor), false);
+    assert.equal(hasUnseenRelease('12.0.0', mockWithSilentMajor), false);
+    assert.equal(hasUnseenRelease('11.0.0', mockWithSilentMajor), true);
 
-    const mockSubsequentPublic = [
-      { version: '12.2.0', codename: 'Next Public', date: 'January 2027', badge: 'New Release', headline: 'Next', changes: [] },
-      ...mockWithSilentTop,
+    const mockPublicMajor = [
+      { version: '13.0.0', codename: 'Next Generation', date: 'January 2027', badge: 'Major Release', headline: 'Major', changes: [] },
+      ...mockWithSilentMajor.slice(1),
     ];
-    assert.equal(getLatestPublicRelease(mockSubsequentPublic)?.version, '12.2.0');
-    assert.equal(hasUnseenRelease('12.1.1', mockSubsequentPublic), true);
+    assert.equal(getLatestPublicRelease(mockPublicMajor)?.version, '13.0.0');
+    assert.equal(hasUnseenRelease('12.2.0', mockPublicMajor), true);
+    assert.equal(hasUnseenRelease('13.0.0', mockPublicMajor), false);
   });
 
   it('decodes WMO weather codes, flags rain/storm NO-GO immediately, and surfaces rainWarning across tools and deterministic briefs', async () => {
