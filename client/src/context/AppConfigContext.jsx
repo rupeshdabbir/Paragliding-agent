@@ -56,6 +56,7 @@ export function AppConfigProvider({ children }) {
     const [configVersion, setConfigVersion] = useState(0);
     const [favorites, setFavorites] = useState(readFavorites);
     const [settingsOpen, setSettingsOpen] = useState(false);
+    const [settingsIntent, setSettingsIntent] = useState(null);
     const [profileOpen, setProfileOpen] = useState(false);
     const [lastSeenVersion, setLastSeenVersion] = useState(readLastSeenVersion);
     const [whatsNewOpen, setWhatsNewOpen] = useState(false);
@@ -137,6 +138,22 @@ export function AppConfigProvider({ children }) {
         setAiUpsellContext(null);
     }, []);
 
+    const openSettings = useCallback((options = null) => {
+        const isValidIntent = Boolean(
+            options
+            && typeof options === 'object'
+            && !('nativeEvent' in options)
+            && !('preventDefault' in options)
+        );
+        setSettingsIntent(isValidIntent ? options : null);
+        setSettingsOpen(true);
+    }, []);
+
+    const closeSettings = useCallback(() => {
+        setSettingsOpen(false);
+        setSettingsIntent(null);
+    }, []);
+
     useEffect(() => {
         const syncAi = () => {
             setAiState(readAiSnapshot());
@@ -151,7 +168,7 @@ export function AppConfigProvider({ children }) {
                 setLastSeenVersion(readLastSeenVersion());
             }
         };
-        const handleOpenSettings = () => setSettingsOpen(true);
+        const handleOpenSettings = (e) => openSettings(e?.detail || null);
         const handleOpenProfile = () => setProfileOpen(true);
         const handleOpenWhatsNew = () => openWhatsNew();
         const handleStartTour = () => startTour();
@@ -174,7 +191,7 @@ export function AppConfigProvider({ children }) {
             window.removeEventListener('start-cockpit-tour', handleStartTour);
             window.removeEventListener('open-ai-upsell', handleOpenAiUpsell);
         };
-    }, [openWhatsNew, startTour, openAiUpsell]);
+    }, [openSettings, openWhatsNew, startTour, openAiUpsell]);
 
     const toggleFavorite = useCallback((site) => {
         if (!site) return;
@@ -192,8 +209,6 @@ export function AppConfigProvider({ children }) {
         [favorites]
     );
 
-    const openSettings = useCallback(() => setSettingsOpen(true), []);
-    const closeSettings = useCallback(() => setSettingsOpen(false), []);
     const openProfile = useCallback(() => setProfileOpen(true), []);
     const closeProfile = useCallback(() => setProfileOpen(false), []);
 
@@ -209,6 +224,7 @@ export function AppConfigProvider({ children }) {
             toggleFavorite,
             isFavorite,
             settingsOpen,
+            settingsIntent,
             openSettings,
             closeSettings,
             profileOpen,
@@ -236,6 +252,7 @@ export function AppConfigProvider({ children }) {
             toggleFavorite,
             isFavorite,
             settingsOpen,
+            settingsIntent,
             openSettings,
             closeSettings,
             profileOpen,

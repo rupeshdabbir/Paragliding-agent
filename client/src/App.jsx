@@ -63,6 +63,7 @@ function AppShell() {
     const location = useLocation();
     const {
         settingsOpen,
+        settingsIntent,
         closeSettings,
         profileOpen,
         closeProfile,
@@ -196,7 +197,7 @@ function AppShell() {
 
             {/* Global Command Palette & Modals (UpdateToast + Sonner Toaster mounted once at root in main.jsx) */}
             <CommandPalette />
-            <SettingsModal open={settingsOpen} onClose={closeSettings} />
+            <SettingsModal open={settingsOpen} onClose={closeSettings} settingsIntent={settingsIntent} />
             <PilotProfileModal open={profileOpen} onClose={closeProfile} />
             <WhatsNewModal open={whatsNewOpen} onClose={closeWhatsNew} />
             <AiUpsellModal open={aiUpsellOpen} context={aiUpsellContext} onClose={closeAiUpsell} />

@@ -2720,7 +2720,9 @@ describe('SkyPilot v12 Shared Weather Models, METAR Observations, Vertical Profi
     assert.ok(Array.isArray(CHANGELOG) && CHANGELOG.length >= 4);
     assert.equal(CHANGELOG[0].version, CURRENT_VERSION);
     assert.ok(CHANGELOG[0].codename.length > 0);
-    assert.ok(Array.isArray(CHANGELOG[0].changes) && CHANGELOG[0].changes.length >= 3);
+    assert.ok(Array.isArray(CHANGELOG[0].changes));
+    const latestPublic = getLatestPublicRelease();
+    assert.ok(latestPublic && Array.isArray(latestPublic.changes) && latestPublic.changes.length >= 3);
     assert.equal(getLatestRelease().version, CURRENT_VERSION);
     assert.equal(getReleaseByVersion('12.0.0')?.codename, 'Stratosphere Cockpit');
     assert.equal(getReleaseByVersion('11.0.0')?.codename, 'Key-Only Smart AI');

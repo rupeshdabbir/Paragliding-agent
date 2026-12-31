@@ -6,10 +6,19 @@
  * to match root, server, and client `package.json` versions.
  */
 
-export const CURRENT_VERSION = '12.2.0';
+export const CURRENT_VERSION = '12.2.1';
 
 /** @type {import('./types.d.ts').ChangelogRelease[]} */
 export const CHANGELOG = [
+    {
+        version: '12.2.1',
+        codename: 'Security & Maintenance',
+        date: 'December 2026',
+        badge: 'Internal',
+        public: false,
+        headline: 'Internal security and stability maintenance.',
+        changes: [],
+    },
     {
         version: '12.2.0',
         codename: 'Ground-Truth Cockpit',

@@ -140,16 +140,17 @@ function readHomeView() {
  *  - Mobile (< 768px): full-width 90dvh cockpit with pinned header, 4-tab compact bar (zero truncation), & scrollable pane
  *  - 4 dedicated tabs: Pilot Profile, AI Engine, Voice Co-Pilot, Display & Updates
  */
-export default function SettingsModal({ open, onClose, initialTab = null }) {
+export default function SettingsModal({ open, onClose, initialTab = null, settingsIntent = null }) {
     const dialogRef = useRef(null);
     const { theme, setTheme } = useTheme();
     const { hasUnseenChangelog, openWhatsNew, startTour } = useAppConfig();
     const latestPublicRelease = getLatestPublicRelease();
     const { profile, saveProfile } = usePilotProfile();
 
-    const [activeTab, setActiveTab] = useState(() =>
-        initialTab && VALID_TABS.includes(initialTab) ? initialTab : 'ai'
-    );
+    const [activeTab, setActiveTab] = useState(() => {
+        const target = settingsIntent?.tab || initialTab;
+        return target && VALID_TABS.includes(target) ? target : 'ai';
+    });
     const [localProfile, setLocalProfile] = useState(() => ({ ...profile }));
     const [homeView, setHomeView] = useState(readHomeView);
     const [checkingUpdate, setCheckingUpdate] = useState(false);
@@ -177,8 +178,9 @@ export default function SettingsModal({ open, onClose, initialTab = null }) {
 
     useEffect(() => {
         if (open) {
-            if (initialTab && VALID_TABS.includes(initialTab)) {
-                setActiveTab(initialTab);
+            const requestedTab = settingsIntent?.tab || initialTab;
+            if (requestedTab && VALID_TABS.includes(requestedTab)) {
+                setActiveTab(requestedTab);
             }
             setLocalProfile({ ...profile });
             setHomeView(readHomeView());
@@ -190,7 +192,7 @@ export default function SettingsModal({ open, onClose, initialTab = null }) {
             stopVoicePreview();
             setPreviewState({ voice: null, phase: 'idle' });
         }
-    }, [open, initialTab, profile]);
+    }, [open, initialTab, settingsIntent, profile]);
 
     useEffect(() => {
         const dialog = dialogRef.current;
@@ -736,7 +738,19 @@ export default function SettingsModal({ open, onClose, initialTab = null }) {
 
                                 {/* ── TAB 2: AI ENGINE (Clean, Zero Unwanted Banners, Fits Above Fold) ── */}
                                 <Tabs.Content value="ai" className="outline-none">
-                                    <AIModelStudio variant="settings" onSuccess={onClose} />
+                                    <AIModelStudio
+                                        variant="settings"
+                                        initialTab={settingsIntent?.aiTab || null}
+                                        initialProvider={settingsIntent?.aiProvider || null}
+                                        contextHint={settingsIntent?.aiHint || null}
+                                        onSuccess={() => {
+                                            const cb = settingsIntent?.onAiSuccess;
+                                            onClose?.();
+                                            if (typeof cb === 'function') {
+                                                window.setTimeout(cb, 60);
+                                            }
+                                        }}
+                                    />
                                 </Tabs.Content>
 
                                 {/* ── TAB 3: VOICE CO-PILOT (Dedicated Spacious Audio Cockpit) ── */}

@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import {
     Cloud, Cpu, Key, ExternalLink, Check,
     Loader2, AlertTriangle, Trash2, Eye, EyeOff, Sparkles, ShieldCheck
@@ -26,18 +26,24 @@ const WEBAI_MODELS = PROVIDER_MODELS.webai || [];
 export default function AIModelStudio({
     variant = 'settings', // 'settings' | 'onboarding'
     initialTab = null,    // null -> auto ('cloud' default, or 'local' if user already chose webai in settings)
+    initialProvider = null, // optional cloud provider ID ('gemini' | 'anthropic' | 'openai' | 'grok')
+    contextHint = null,     // optional 1-line aviation-grade notice above provider dock on Cloud tab
     onSuccess,
 }) {
     const isOnboarding = variant === 'onboarding';
+    const keyInputRef = useRef(null);
 
     // Default to Cloud AI; only open on Chrome AI in Settings if user's active engine is already webai
     const [activeTab, setActiveTab] = useState(() => {
-        if (initialTab) return initialTab;
+        if (initialTab === 'cloud' || initialTab === 'local') return initialTab;
         if (!isOnboarding && getAIProvider() === 'webai') return 'local';
         return 'cloud';
     });
 
     const [selectedProviderId, setSelectedProviderId] = useState(() => {
+        if (initialProvider && CLOUD_PROVIDERS.some((p) => p.id === initialProvider)) {
+            return initialProvider;
+        }
         const current = getAIProvider();
         return CLOUD_PROVIDERS.some((p) => p.id === current) ? current : 'gemini';
     });
@@ -71,6 +77,32 @@ export default function AIModelStudio({
         const unsub = subscribeWebAiState(setWebAiState);
         return unsub;
     }, []);
+
+    useEffect(() => {
+        if (initialTab === 'cloud' || initialTab === 'local') {
+            setActiveTab(initialTab);
+        }
+        if (initialProvider && CLOUD_PROVIDERS.some((p) => p.id === initialProvider)) {
+            setSelectedProviderId(initialProvider);
+        }
+    }, [initialTab, initialProvider]);
+
+    // On desktop fine-pointer only, gently focus empty key input when explicitly directed to a provider (e.g. Gemini for Live Voice)
+    useEffect(() => {
+        if (!initialProvider || activeTab !== 'cloud') return undefined;
+        const isDesktopFine =
+            typeof window !== 'undefined'
+            && window.matchMedia?.('(pointer: fine)')?.matches
+            && window.innerWidth >= 768;
+        if (!isDesktopFine) return undefined;
+        const existingKey = (keyValues[selectedProviderId] || '').trim();
+        if (existingKey) return undefined;
+
+        const timer = window.setTimeout(() => {
+            keyInputRef.current?.focus();
+        }, 80);
+        return () => window.clearTimeout(timer);
+    }, [initialProvider, activeTab, selectedProviderId]); // eslint-disable-line react-hooks/exhaustive-deps
 
     useEffect(() => {
         detectWebAiCapabilities({ forceRefresh: !isOnboarding }).then((caps) => {
@@ -208,6 +240,20 @@ export default function AIModelStudio({
             {/* ── TAB 1: CLOUD AI (JUST PASTE KEY — AUTO-SELECTS BEST MODEL) ── */}
             {activeTab === 'cloud' && (
                 <div className="ai-studio-panel">
+                    {contextHint && (
+                        <div
+                            className="rounded-xl px-3 py-2 flex items-center gap-2 text-xs leading-snug"
+                            style={{
+                                background: 'var(--accent-soft)',
+                                border: '1px solid var(--accent-border)',
+                                color: 'var(--text-primary)',
+                            }}
+                        >
+                            <Sparkles size={13} className="shrink-0" style={{ color: 'var(--accent)' }} />
+                            <span>{contextHint}</span>
+                        </div>
+                    )}
+
                     {/* Provider Dock */}
                     <div className="ai-provider-dock" role="radiogroup" aria-label="Cloud AI provider">
                         {CLOUD_PROVIDERS.map((provider) => {
@@ -263,6 +309,7 @@ export default function AIModelStudio({
                         <div className="ai-key-input-wrap">
                             <Key size={14} className="ai-key-leading-icon" />
                             <input
+                                ref={keyInputRef}
                                 id="ai-studio-key-input"
                                 type={showKey ? 'text' : 'password'}
                                 value={currentKeyInput}

@@ -224,6 +224,23 @@ export default function LiveVoiceStage({
         };
     }, [setLiveModel, setVoice]);
 
+    // Clear "Connect Free Gemini Key" error automatically as soon as user saves a Gemini key
+    useEffect(() => {
+        if (!error?.needsGeminiKey) return undefined;
+        const onAiConfigChanged = () => {
+            try {
+                const key = (
+                    localStorage.getItem('geminiApiKey')
+                    || localStorage.getItem('skypilot_api_key_gemini')
+                    || ''
+                ).trim();
+                if (key) clearError();
+            } catch { /* ignore */ }
+        };
+        window.addEventListener('ai-config-changed', onAiConfigChanged);
+        return () => window.removeEventListener('ai-config-changed', onAiConfigChanged);
+    }, [error?.needsGeminiKey, clearError]);
+
     // Clean up any preview audio on unmount
     useEffect(() => () => stopVoicePreview(), []);
 
@@ -907,7 +924,21 @@ export default function LiveVoiceStage({
                         <p className="live-error-msg">{error.message}</p>
                         <div className="live-error-actions">
                             {error.needsGeminiKey && onOpenSettings && (
-                                <button type="button" className="live-error-primary press" onClick={onOpenSettings}>
+                                <button
+                                    type="button"
+                                    className="live-error-primary press"
+                                    onClick={() =>
+                                        onOpenSettings({
+                                            tab: 'ai',
+                                            aiTab: 'cloud',
+                                            aiProvider: 'gemini',
+                                            aiHint: 'Gemini Live Voice requires a free Google AI Studio API key (20 free sessions/day). Paste your key below to connect.',
+                                            onAiSuccess: () => {
+                                                clearError();
+                                            },
+                                        })
+                                    }
+                                >
                                     <Key size={12} /> Open AI Settings
                                 </button>
                             )}

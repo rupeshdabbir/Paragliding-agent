@@ -83,6 +83,7 @@ export default function AiUpsellModal({ open, context = null, onClose }) {
 
     if (!open) return null;
 
+    const isLiveVoiceUpsell = context?.feature === 'live-voice';
     const title = resolveUpsellTitle(context);
 
     const handleConnected = () => {
@@ -146,7 +147,9 @@ export default function AiUpsellModal({ open, context = null, onClose }) {
                                 className="text-xs leading-relaxed"
                                 style={{ color: 'var(--text-secondary)' }}
                             >
-                                Maps, 5 weather models, Windgrams &amp; METAR are free forever. Connect a key in 15s or use Free Chrome AI.
+                                {isLiveVoiceUpsell
+                                    ? 'Gemini Live Voice requires a free Google AI Studio API key (20 free sessions/day) — works on mobile, tablet & desktop.'
+                                    : 'Maps, 5 weather models, Windgrams & METAR are free forever. Connect a key in 15s or use Free Chrome AI.'}
                             </p>
                         </div>
                     </div>
@@ -163,8 +166,8 @@ export default function AiUpsellModal({ open, context = null, onClose }) {
 
                 {/* Scrollable Body */}
                 <div className="flex-1 min-h-0 overflow-y-auto px-5 sm:px-6 py-4 space-y-3.5">
-                    {/* Smart Browser Capability Banner: 1-Click Free Chrome Gemini Nano if supported */}
-                    {capabilities?.supported && (
+                    {/* Smart Browser Capability Banner: 1-Click Free Chrome Gemini Nano if supported (omitted for Live Voice since Gemini Nano cannot power WebRTC voice) */}
+                    {!isLiveVoiceUpsell && capabilities?.supported && (
                         <div
                             className="rounded-xl px-3.5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
                             style={{
@@ -204,7 +207,7 @@ export default function AiUpsellModal({ open, context = null, onClose }) {
                     )}
 
                     {/* Helpful Tip on Mobile / Safari / Firefox */}
-                    {capabilities && !capabilities.supported && (
+                    {!isLiveVoiceUpsell && capabilities && !capabilities.supported && (
                         <div
                             className="rounded-xl px-3.5 py-2.5 flex items-start gap-2 text-xs leading-snug"
                             style={{
@@ -221,7 +224,13 @@ export default function AiUpsellModal({ open, context = null, onClose }) {
                     )}
 
                     {/* Unified Key-Only Cloud BYOK + Chrome AI Studio */}
-                    <AIModelStudio variant="onboarding" onSuccess={handleConnected} />
+                    <AIModelStudio
+                        variant="onboarding"
+                        initialTab={isLiveVoiceUpsell ? 'cloud' : null}
+                        initialProvider={isLiveVoiceUpsell ? 'gemini' : null}
+                        contextHint={null}
+                        onSuccess={handleConnected}
+                    />
                 </div>
 
                 {/* Pinned Quiet Footer */}

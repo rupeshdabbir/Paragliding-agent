@@ -100,11 +100,13 @@ export default function TopCommandDock({
     const handleOpenPilotBadge = useCallback(() => {
         if (typeof onOpenProfile === 'function') {
             onOpenProfile();
-        } else {
+        } else if (typeof onOpenSettings === 'function') {
             window.dispatchEvent(new CustomEvent('open-settings', { detail: { tab: 'pilot' } }));
-            handleOpenSettings();
+            onOpenSettings();
+        } else {
+            openSettings({ tab: 'pilot' });
         }
-    }, [onOpenProfile, handleOpenSettings]);
+    }, [onOpenProfile, onOpenSettings, openSettings]);
 
     return (
         <header
